@@ -3549,14 +3549,15 @@ int main(int argc, const char* argv[])
         const closed_loop_config cfg{ .name = "dama_policy", .policies = true };
         build_closed_loop(m, cfg);
 
-        const auto r = run_closed_loop(m, cfg, 1u, 1000.0);
+        // 100 units of burst after t = 500.
+        const auto r = run_closed_loop(m, cfg, 1u, 600.0);
         expect(r.error == irt::error_code{});
 
         int pairs = 0;
         for (std::size_t i = 0; i < cfg.actions_up.size(); ++i)
             pairs += (r.choices[0][i] + r.choices[1][i]) > 0;
 
-        fmt::print("closed loop (dama_policy, seed 1, T=1000): L={:.3f} "
+        fmt::print("closed loop (dama_policy, seed 1, T=600): L={:.3f} "
                    "mu2={:.3f} switches={} decisions={} ({:.0f} ms)\n",
                    r.L, r.frac_mu2, r.switches, r.decisions, r.total_ms);
         for (int p = 0; p < 2; ++p)
@@ -3564,7 +3565,7 @@ int main(int argc, const char* argv[])
                        r.choices[p][1], r.choices[p][2], r.choices[p][3],
                        r.choices[p][4]);
 
-        expect(eq(r.decisions, 249));
+        expect(eq(r.decisions, 149));
         expect(pairs >= 2);
     };
 
@@ -3613,17 +3614,23 @@ int main(int argc, const char* argv[])
         // The failure is the expected result.
         const auto callback    = irt::on_error_callback;
         irt::on_error_callback = nullptr;
-        const auto r           = run_closed_loop(m, cfg, 1u, 2000.0);
+        const auto r           = run_closed_loop(m, cfg, 11u, 2000.0);
         irt::on_error_callback = callback;
 
-        fmt::print("grad_without_C (seed 1): error={} at t={} lambda={} "
+        fmt::print("grad_without_C (seed 11): error={} at t={} lambda={} "
                    "first lambda <= 0 at t={} ({} -> {})\n",
                    error_name(r.error), r.failure_time, r.lambda_at_end,
                    r.first_negative_t, r.negative_before, r.negative_after);
-        // The step can drive lambda far from 0.4 before a long
-        // inter-arrival: the failure is not certain on one seed.
-        expect(not std::isnan(r.lambda_min));
-        expect(r.error or r.lambda_min > 0.0);
+        // The first inter-arrival of the seed 11 is 6.03 > 5.7: lambda
+        // becomes negative, the next decision fails.
+        expect(r.negative_before == 0.4);
+        expect(r.negative_after < 0.0);
+        expect(
+          r.error ==
+          irt::error_code(
+            irt::simulation_errc::
+              simulation_wrapper_embedded_simulation_initialization_error));
+        expect(eq(r.failure_time, 8.0));
     };
 
     "closed_loop: Omega_pi without C on the model of theorem 3.9(b)"_test = [] {
