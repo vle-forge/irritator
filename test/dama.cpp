@@ -74,6 +74,8 @@ struct supervisor_result {
     std::vector<irt::embedded_simulation::scenario_result> results;
     std::size_t                                            best_scenario = 0;
     double                                                 decision_ms   = 0;
+    double                                                 init_ms       = 0;
+    irt::embedded_simulation::statistics                   stats;
 };
 
 /// The simulation component of the supervisor and the positions of the
@@ -375,6 +377,10 @@ static supervisor_result run_supervisor(const supervisor_config& cfg) noexcept
         return result;
     }
 
+    result.init_ms = std::chrono::duration<double, std::milli>(
+                       std::chrono::steady_clock::now() - begin)
+                       .count();
+
     do {
         if (auto ret = pj.sim.run(); not ret) {
             result.error = ret.error();
@@ -443,6 +449,7 @@ static supervisor_result run_supervisor(const supervisor_config& cfg) noexcept
         for (const auto& r : embed.results)
             result.results.push_back(r);
         result.best_scenario = embed.best_scenario;
+        result.stats         = embed.stats;
     }
 
     return result;
@@ -2663,6 +2670,13 @@ int main(int argc, const char* argv[])
         }
 
         expect(eq(r.selected_mu, mu[r.best_scenario]));
+
+        // One decision: the copies at the initialization, one reset and one
+        // run of the 6 sub-simulations.
+        expect(eq(r.stats.decisions, irt::u64{ 1u }));
+        expect(r.stats.transitions > r.stats.steps / 2u);
+        expect(r.stats.alloc_ns > 0u and r.stats.reset_ns > 0u and
+               r.stats.run_ns > 0u and r.stats.eval_ns > 0u);
     };
 
     "simulation_wrapper: the supervisor with 30 replications"_test = [] {

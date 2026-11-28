@@ -22,3 +22,5 @@
 * test: the projections of the closed loop start from the clients believed
   present (n_B), with the sensitivity to W and three hysteresis baselines.
 * test: the closed loop agent chooses threshold policies (dama_policy).
+* simulation_wrapper: measures its decisions (copies, resets, runs,
+  evaluations, internal transitions) in `embedded_simulation::stats`.

@@ -2771,6 +2771,19 @@ struct embedded_simulation {
     vector<scenario_result> results;
     sz                      best_scenario = 0u;
 
+    /// Measures of the work of the wrapper, wall clock in nanoseconds, not
+    /// saved in the snapshots. A transition is an imminent model of a step
+    /// of a sub-simulation.
+    struct statistics {
+        u64 decisions   = 0u; //!< Evaluations of the objective.
+        u64 steps       = 0u; //!< Steps of the sub-simulations.
+        u64 transitions = 0u; //!< Internal transitions.
+        u64 alloc_ns    = 0u; //!< Copies of the sub-simulations.
+        u64 reset_ns    = 0u; //!< Parameters copy and initialization.
+        u64 run_ns      = 0u; //!< Runs of the sub-simulations.
+        u64 eval_ns     = 0u; //!< Criteria, objective and outputs.
+    } stats;
+
     std::array<u64, 6> seed = {
         0x1357209348203948u, ///! user defined value
         0u,                  ///! ID: from root simulator

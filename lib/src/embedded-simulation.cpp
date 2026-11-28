@@ -5,7 +5,34 @@
 #include <irritator/core.hpp>
 #include <irritator/format.hpp>
 
+#include <chrono>
+
 namespace irt {
+
+/// Adds the wall clock duration of its life to a counter of nanoseconds.
+class scoped_timer
+{
+public:
+    explicit scoped_timer(u64& ns) noexcept
+      : m_ns(ns)
+      , m_start(std::chrono::steady_clock::now())
+    {}
+
+    scoped_timer(const scoped_timer&)            = delete;
+    scoped_timer& operator=(const scoped_timer&) = delete;
+
+    ~scoped_timer() noexcept
+    {
+        m_ns += static_cast<u64>(
+          std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::steady_clock::now() - m_start)
+            .count());
+    }
+
+private:
+    u64&                                  m_ns;
+    std::chrono::steady_clock::time_point m_start;
+};
 
 static void update_observations(simulation& sim) noexcept
 {
@@ -71,6 +98,8 @@ template<typename Predicate>
 static status run_each(embedded_simulation& embed_sims,
                        Predicate&&          keep_running) noexcept
 {
+    const scoped_timer timer(embed_sims.stats.run_ns);
+
     auto& sims    = embed_sims.embedded_sims.get<simulation>();
     auto& sim_obs = embed_sims.embedded_sims
                       .get<embedded_simulation::simulation_observation>();
@@ -92,6 +121,9 @@ static status run_each(embedded_simulation& embed_sims,
              not is_over(sim) and keep_running(sim, start, steps); ++steps) {
             irt_check(sim.run());
             update_observations(sim);
+
+            ++embed_sims.stats.steps;
+            embed_sims.stats.transitions += sim.immediate_models.size();
 
             if (steps % drain_period == drain_period - 1)
                 irt_check(copy_history(sim, sim_o));
@@ -555,9 +587,13 @@ status simulation_wrapper::initialize(simulation& sim) noexcept
     if (*nb_sims == 0)
         return make_error(simulation_errc::simulation_wrapper_input_error);
 
-    irt_check(embedded_sims_alloc(*embed_sims, *nb_sims)
-                .and_then(embedded_sims_copy_parameters, *embed_sims)
-                .and_then(embedded_sims_init, *embed_sims));
+    embed_sims->stats = embedded_simulation::statistics{};
+    {
+        const scoped_timer timer(embed_sims->stats.alloc_ns);
+        irt_check(embedded_sims_alloc(*embed_sims, *nb_sims)
+                    .and_then(embedded_sims_copy_parameters, *embed_sims)
+                    .and_then(embedded_sims_init, *embed_sims));
+    }
 
     state = run_state::initialized;
 
@@ -592,6 +628,7 @@ status simulation_wrapper::transition(simulation&           sim,
     }
 
     if (not init_msg.empty()) {
+        const scoped_timer timer(embed_sims->stats.reset_ns);
         const auto ret = embedded_sims_copy_parameters(*embed_sims)
                            .and_then(embedded_sims_init, *embed_sims);
 
@@ -608,6 +645,7 @@ status simulation_wrapper::transition(simulation&           sim,
     // The factors are copied into the sub-simulations at their
     // initialization: a new factor value restarts them.
     if (state == run_state::input_changed) {
+        const scoped_timer timer(embed_sims->stats.reset_ns);
         const auto ret = embedded_sims_copy_parameters(*embed_sims)
                            .and_then(embedded_sims_init, *embed_sims);
 
@@ -1359,6 +1397,9 @@ status simulation_wrapper::lambda(simulation& sim) noexcept
     if (not embed_sims)
         return make_error(
           simulation_errc::simulation_wrapper_embedded_simulation_search_error);
+
+    const scoped_timer timer(embed_sims->stats.eval_ns);
+    ++embed_sims->stats.decisions;
 
     switch (embed_sims->objective.method) {
     case optimization_method::epsilon_constrained:
