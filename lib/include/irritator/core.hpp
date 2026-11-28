@@ -2782,6 +2782,12 @@ struct embedded_simulation {
         u64 reset_ns    = 0u; //!< Parameters copy and initialization.
         u64 run_ns      = 0u; //!< Runs of the sub-simulations.
         u64 eval_ns     = 0u; //!< Criteria, objective and outputs.
+
+        /// A decision: the resets and the runs since the previous one, then
+        /// its evaluation.
+        u64    decision_max_ns = 0u;
+        double decision_sq_ns  = 0.0; //!< Sum of the squared durations.
+        u64    decision_mark   = 0u;  //!< reset + run + eval at the last one.
     } stats;
 
     std::array<u64, 6> seed = {

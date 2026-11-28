@@ -1398,21 +1398,33 @@ status simulation_wrapper::lambda(simulation& sim) noexcept
         return make_error(
           simulation_errc::simulation_wrapper_embedded_simulation_search_error);
 
-    const scoped_timer timer(embed_sims->stats.eval_ns);
-    ++embed_sims->stats.decisions;
+    auto& stats = embed_sims->stats;
+    ++stats.decisions;
 
-    switch (embed_sims->objective.method) {
-    case optimization_method::epsilon_constrained:
-        return do_epsilon_constrained_optimization(*embed_sims, *this, sim);
+    const auto ret = [&]() noexcept -> status {
+        const scoped_timer timer(stats.eval_ns);
 
-    case optimization_method::simple:
-        return do_simple_optimization(*embed_sims, *this, sim);
+        switch (embed_sims->objective.method) {
+        case optimization_method::epsilon_constrained:
+            return do_epsilon_constrained_optimization(*embed_sims, *this, sim);
 
-    case optimization_method::weighted_sum:
-        return do_weighted_sum_optimization(*embed_sims, *this, sim);
-    }
+        case optimization_method::simple:
+            return do_simple_optimization(*embed_sims, *this, sim);
 
-    return success();
+        case optimization_method::weighted_sum:
+            return do_weighted_sum_optimization(*embed_sims, *this, sim);
+        }
+
+        return success();
+    }();
+
+    const auto total      = stats.reset_ns + stats.run_ns + stats.eval_ns;
+    const auto d          = total - stats.decision_mark;
+    stats.decision_mark   = total;
+    stats.decision_max_ns = std::max(stats.decision_max_ns, d);
+    stats.decision_sq_ns += static_cast<double>(d) * static_cast<double>(d);
+
+    return ret;
 }
 
 status simulation_wrapper::finalize(simulation& sim) noexcept
