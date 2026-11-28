@@ -24,3 +24,5 @@
 * test: the closed loop agent chooses threshold policies (dama_policy).
 * simulation_wrapper: measures its decisions (copies, resets, runs,
   evaluations, internal transitions) in `embedded_simulation::stats`.
+* test: the experiments of the review of DEVS-DAMA (control without
+  simulation, grid of thresholds, gradient Omega_theta, Omega_pi, 100 seeds).

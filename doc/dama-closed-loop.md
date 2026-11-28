@@ -137,3 +137,46 @@ Configurations: `dama_policy` (T_d = 4), `dama_policy_T16` (T_d = 16) and
 `dama_policy_no_omega_b` (epsilon_0 = 1e9). The CSV gives the choices of the
 threshold pairs by phase (columns `choices_*`: mu1, mu2, (3,1), (5,2),
 (8,3)).
+
+## Experiments of the review
+
+The test `closed_loop: the experiments of the review` (with
+`IRRITATOR_DAMA_CLOSED_LOOP_CSV`, and `IRRITATOR_DAMA_GRID_CSV` for the raw
+data of the grid) runs:
+
+- **belief_threshold**: Omega_B (W = 25, epsilon_0 = 0.25, prior period
+  2.5) without simulation. A selector HSM sends to the real threshold policy
+  always mu2 (-1, -2) while the believed rate is above mu1 (period
+  < 1 / 0.6), otherwise (3, 1), or the best pair of the grid for
+  `belief_threshold_best`.
+- **the grid**: the hysteresis (up, down) for up in {1, 2, 3, 4, 5, 6, 8}
+  and down < up on the seeds 1 to 30. The comparisons are strict: mu2 if
+  n > up, mu1 if n < down. (1, 0) switches to mu2 as soon as n >= 2 and
+  never comes back: n < 0 is impossible, every (up, 0) never returns to mu1.
+  `dama_policy_grid` has the actions mu1, mu2 and the 3 best pairs, and is
+  evaluated on the seeds 31 to 130.
+- **the gradient of Omega_theta**: lambda -= eta 2 (a - 1/lambda) /
+  lambda^2 at each inter-arrival a, eta = 0.01, lambda = 0.4 at start. A HSM
+  has no clock: a timer armed at 1e6 is a stopwatch, a = 1e6 - the remaining
+  time read in the `else` branch of the waiting state. The step is computed
+  as (a lambda - 1) / lambda^3 with the existing actions. `grad_with_C`
+  projects lambda on [0.05, 5] (the active projections are counted) then
+  fuses 0.8 lambda_B + 0.2 lambda; `grad_without_C` sends 1 / lambda to the
+  factor.
+- **Omega_pi**: a clock HSM (period r1 = T_d, a tick of value 0: d_r = 0)
+  and a HSM which measures at each tick the anticipation error
+  e = |n observed - L predicted by the last decision for its action| (the
+  output of the selection of the queue of the wrapper). The mean of e on
+  blocks of K = 3 decisions (a block, not a sliding window: no register
+  left) halves T_d above A_high = 2 and doubles it below A_low = 0.5. C
+  bounds T_d in [1, 16] (`halving_with_C`) or not (`halving_without_C`).
+  The model of theorem 3.9(b) (an environment sends 1 at each unit, the
+  prediction is 0) is the test `Omega_pi without C on the model of theorem
+  3.9(b)`.
+- **the guard**: a replication stops after 2e6 steps or 30 s of wall clock.
+
+The measures of the decisions come from `embedded_simulation::stats`: the
+copies of the sub-simulations at the initialization, the reset (factors and
+initialization) and the run of each decision, the evaluation of the
+objective, and the internal transitions (imminent models of the steps of the
+sub-simulations). The replications run one after the other on one thread.

@@ -10,6 +10,7 @@
 
 #include <boost/ut.hpp>
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cmath>
@@ -464,11 +465,26 @@ static supervisor_result run_supervisor(const supervisor_config& cfg) noexcept
  * * * * * * * * */
 
 enum class closed_loop_policy {
-    agent,      //!< DEVS-DAMA: Omega_B, Omega_theta, C, Psi + Delta.
-    mu1,        //!< Always mu1.
-    mu2,        //!< Always mu2.
-    hysteresis, //!< mu2 if n > up, back to mu1 if n < down.
+    agent,            //!< DEVS-DAMA: Omega_B, Omega_theta, C, Psi + Delta.
+    mu1,              //!< Always mu1.
+    mu2,              //!< Always mu2.
+    hysteresis,       //!< mu2 if n > up, back to mu1 if n < down.
+    belief_threshold, //!< Omega_B, then (up, down) or always mu2.
 };
+
+/// The slow estimate of the agent.
+enum class closed_loop_theta {
+    smoothing,         //!< p_hat += eta (p_w - p_hat) by window, then C.
+    gradient_with_c,   //!< The gradient step on lambda, projected by C.
+    gradient_without_c //!< The gradient step sent as is to the factor.
+};
+
+/// The candidate policies: (up, down) of the factors n-up and n-down.
+static constexpr irt::real policy_up[]   = { 1e9, -1, 3, 5, 8 };
+static constexpr irt::real policy_down[] = { 1e9, -2, 1, 2, 3 };
+
+/// The number of candidate policies at most.
+static constexpr std::size_t max_policies = 8u;
 
 /// A configuration of the experiment: a policy and its parameters.
 struct closed_loop_config {
@@ -484,6 +500,11 @@ struct closed_loop_config {
     int                down            = 2;
     bool               policies        = false; //!< Actions: threshold pairs.
     irt::real          decision        = 4.0;   //!< T_d.
+    std::span<const irt::real> actions_up      = policy_up;
+    std::span<const irt::real> actions_down    = policy_down;
+    closed_loop_theta          theta           = closed_loop_theta::smoothing;
+    bool                       halving         = false; //!< Omega_pi.
+    bool                       halving_bounds  = true;  //!< T_d in [1, 16].
 };
 
 /// The parameters of the agent, see doc/dama-closed-loop.md.
@@ -843,10 +864,6 @@ static void fill_policy(irt::hierarchical_state_machine& m) noexcept
     st[8].if_transition = 1u;
 }
 
-/// The candidate policies: (up, down) of the factors n-up and n-down.
-static constexpr irt::real policy_up[]   = { 1e9, -1, 3, 5, 8 };
-static constexpr irt::real policy_down[] = { 1e9, -2, 1, 2, 3 };
-
 /// The ports of the wrapper of the policy supervisor.
 struct policy_supervisor_model {
     irt::component_id sim_compo  = irt::undefined<irt::component_id>();
@@ -855,6 +872,7 @@ struct policy_supervisor_model {
     int               mode_pos   = -1;
     int               up_pos     = -1;
     int               down_pos   = -1;
+    int               queue_out  = -1; //!< Output: the mean of n.
 };
 
 /// The projected model of the policy agent: the arrivals of the factor
@@ -863,10 +881,12 @@ struct policy_supervisor_model {
 /// The criteria are the time means of n and of the rate: 0.6 L + 2 mean(mu)
 /// equals U = 0.6 L + 0.4 * 3 (mean(mu) - 0.6) / 0.6 plus 1.2.
 static policy_supervisor_model build_policy_supervisor(
-  irt::modeling&          mod,
-  const irt::dir_path_id  dir_id,
-  const irt::component_id count_hsm,
-  const irt::component_id policy_hsm) noexcept
+  irt::modeling&             mod,
+  const irt::dir_path_id     dir_id,
+  const irt::component_id    count_hsm,
+  const irt::component_id    policy_hsm,
+  std::span<const irt::real> actions_up,
+  std::span<const irt::real> actions_down) noexcept
 {
     using P = closed_loop_parameters;
 
@@ -934,8 +954,8 @@ static policy_supervisor_model build_policy_supervisor(
           .set_single_server_queue_rate(P::mu1);
         param(nb).set_constant(0.0, 0.0);
         param(mode0).set_constant(P::mu1, 0.0);
-        param(up).set_constant(policy_up[0], 0.0);
-        param(down).set_constant(policy_down[0], 0.0);
+        param(up).set_constant(actions_up[0], 0.0);
+        param(down).set_constant(actions_down[0], 0.0);
         param(rate).integers[irt::counter_tag::i_obs_type] = ordinal(
           irt::counter::observation_type::last_value);
         param(count).set_hsm_wrapper(ordinal(count_hsm));
@@ -1032,10 +1052,10 @@ static policy_supervisor_model build_policy_supervisor(
                 single(fid, P::mu1);
             } else if (name == "n-up") {
                 r.up_pos = pos;
-                fixed(fid, policy_up);
+                fixed(fid, actions_up);
             } else if (name == "n-down") {
                 r.down_pos = pos;
-                fixed(fid, policy_down);
+                fixed(fid, actions_down);
             }
             ++pos;
         }
@@ -1051,6 +1071,8 @@ static policy_supervisor_model build_policy_supervisor(
         obj.weighted_sum_params.weights.resize(2);
         obj.weighted_sum_params.types.resize(2);
 
+        // The outputs of the wrapper: the factors, then the selections.
+        int out = static_cast<int>(sim.factors.size());
         for (const auto sid : sim.selections) {
             const auto idx  = get_index(sid);
             const auto name = sim.selections.template get<irt::name_str>(sid);
@@ -1061,6 +1083,9 @@ static policy_supervisor_model build_policy_supervisor(
               .types[idx] = irt::optimization_type::minimize;
             obj.weighted_sum_params.weights[idx] = name.sv() == "queue" ? 0.6
                                                                         : 2.0;
+            if (name.sv() == "queue")
+                r.queue_out = out;
+            ++out;
         }
 
         sim.replications                        = 10u;
@@ -1079,6 +1104,342 @@ static policy_supervisor_model build_policy_supervisor(
     return r;
 }
 
+/// The markers of the HSM read by the measures: a register the machine never
+/// writes.
+static constexpr irt::real marker_real_policy = 101.0; //!< r2.
+static constexpr irt::i32  marker_gradient    = 202;   //!< i2.
+static constexpr irt::i32  marker_clock       = 303;   //!< i2.
+static constexpr irt::i32  marker_fusion      = 404;   //!< i2.
+
+/// belief_threshold: the belief (a period, port 0) selects the thresholds of
+/// the real policy: always mu2 (-1, -2) if 1 / period > mu1, otherwise
+/// (up, down). The thresholds go out on the ports 0 and 1.
+static void fill_selector(irt::hierarchical_state_machine& m,
+                          const irt::real                  up,
+                          const irt::real                  down) noexcept
+{
+    constexpr auto none = irt::hierarchical_state_machine::invalid_state_id;
+
+    m.constants[0] = 1.0 / closed_loop_parameters::mu1;
+    m.constants[1] = -1.0;
+    m.constants[2] = -2.0;
+    m.constants[3] = up;
+    m.constants[4] = down;
+
+    auto& st = m.states;
+
+    expect(!!m.set_state(0u, none, 1u));
+
+    expect(!!m.set_state(1u, 0u));
+    st[1].condition.set(0b1000u, 0b1000u);
+    st[1].if_transition = 2u;
+
+    expect(!!m.set_state(2u, 0u)); // lambda_hat > mu1
+    st[2].condition.set_less(hsm_var::port_0, hsm_var::hsm_constant_0);
+    st[2].if_transition   = 3u;
+    st[2].else_transition = 4u;
+
+    expect(!!m.set_state(3u, 0u));
+    st[3].enter_action.set_output(hsm_var::port_0, hsm_var::hsm_constant_1);
+    st[3].exit_action.set_output(hsm_var::port_1, hsm_var::hsm_constant_2);
+    st[3].if_transition = 1u;
+
+    expect(!!m.set_state(4u, 0u));
+    st[4].enter_action.set_output(hsm_var::port_0, hsm_var::hsm_constant_3);
+    st[4].exit_action.set_output(hsm_var::port_1, hsm_var::hsm_constant_4);
+    st[4].if_transition = 1u;
+}
+
+/// Omega_theta by gradient: lambda -= eta 2 (a - 1 / lambda) / lambda^2 at
+/// each arrival (port 0), the new lambda goes out on port 0. A HSM has no
+/// clock: a timer armed at T0 = 1e6 is a stopwatch, the inter-arrival is
+/// a = T0 - remaining. (a - 1/l) / l^2 is computed as (a l - 1) / l^3.
+static void fill_gradient(irt::hierarchical_state_machine& m,
+                          const irt::real                  eta) noexcept
+{
+    constexpr auto none = irt::hierarchical_state_machine::invalid_state_id;
+
+    m.constants[0] = 1e6;
+    m.constants[1] = 2.0 * eta;
+    m.constants[2] = 1.0;
+
+    auto& st = m.states;
+
+    expect(!!m.set_state(0u, none, 1u));
+
+    expect(!!m.set_state(1u, 0u)); // start the stopwatch
+    st[1].enter_action.set_affect(hsm_var::var_timer, hsm_var::hsm_constant_0);
+    st[1].if_transition = 2u;
+
+    expect(!!m.set_state(2u, 0u));
+    st[2].condition.set_timer();
+    st[2].if_transition   = 1u;
+    st[2].else_transition = 3u;
+
+    expect(!!m.set_state(3u, 0u)); // r2 = a
+    st[3].enter_action.set_affect(hsm_var::var_r2, hsm_var::hsm_constant_0);
+    st[3].exit_action.set_minus(hsm_var::var_r2, hsm_var::var_timer);
+    st[3].if_transition = 4u;
+
+    expect(!!m.set_state(4u, 0u)); // r2 = a l - 1
+    st[4].enter_action.set_multiplies(hsm_var::var_r2, hsm_var::var_r1);
+    st[4].exit_action.set_minus(hsm_var::var_r2, hsm_var::hsm_constant_2);
+    st[4].if_transition = 5u;
+
+    expect(!!m.set_state(5u, 0u));
+    st[5].enter_action.set_divides(hsm_var::var_r2, hsm_var::var_r1);
+    st[5].exit_action.set_divides(hsm_var::var_r2, hsm_var::var_r1);
+    st[5].if_transition = 6u;
+
+    expect(!!m.set_state(6u, 0u)); // r2 = 2 eta (a l - 1) / l^3
+    st[6].enter_action.set_divides(hsm_var::var_r2, hsm_var::var_r1);
+    st[6].exit_action.set_multiplies(hsm_var::var_r2, hsm_var::hsm_constant_1);
+    st[6].if_transition = 7u;
+
+    expect(!!m.set_state(7u, 0u));
+    st[7].enter_action.set_minus(hsm_var::var_r1, hsm_var::var_r2);
+    st[7].exit_action.set_output(hsm_var::port_0, hsm_var::var_r1);
+    st[7].if_transition = 1u;
+}
+
+/// C for the gradient: the belief (a period, port 0) gives lambda_B = 1 /
+/// period (0.4 before the first belief), lambda (port 1) is projected on
+/// [0.05, 5] (i1 counts the active projections), the fusion 0.8 lambda_B +
+/// 0.2 lambda goes out on port 0 as a period.
+static void fill_gradient_fusion(irt::hierarchical_state_machine& m) noexcept
+{
+    constexpr auto none = irt::hierarchical_state_machine::invalid_state_id;
+
+    m.constants[0] = 0.05;
+    m.constants[1] = 5.0;
+    m.constants[2] = closed_loop_parameters::w_belief;
+    m.constants[3] = closed_loop_parameters::w_slow;
+    m.constants[4] = 1.0 / closed_loop_parameters::prior_period;
+    m.constants[5] = 1.0;
+
+    auto& st = m.states;
+
+    expect(!!m.set_state(0u, none, 1u));
+
+    expect(!!m.set_state(1u, 0u)); // a belief or a lambda
+    st[1].condition.set(0b1000u, 0b1000u);
+    st[1].if_transition   = 2u;
+    st[1].else_transition = 2u;
+
+    expect(!!m.set_state(2u, 0u));
+    st[2].condition.set_equal_to(hsm_var::port_0, 0.0f);
+    st[2].if_transition   = 3u;
+    st[2].else_transition = 4u;
+
+    expect(!!m.set_state(3u, 0u)); // no belief yet: the prior
+    st[3].enter_action.set_affect(hsm_var::var_r2, hsm_var::hsm_constant_4);
+    st[3].if_transition = 5u;
+
+    expect(!!m.set_state(4u, 0u)); // lambda_B
+    st[4].enter_action.set_affect(hsm_var::var_r2, hsm_var::hsm_constant_5);
+    st[4].exit_action.set_divides(hsm_var::var_r2, hsm_var::port_0);
+    st[4].if_transition = 5u;
+
+    expect(!!m.set_state(5u, 0u));
+    st[5].enter_action.set_multiplies(hsm_var::var_r2, hsm_var::hsm_constant_2);
+    st[5].exit_action.set_affect(hsm_var::var_r1, hsm_var::port_1);
+    st[5].if_transition = 6u;
+
+    expect(!!m.set_state(6u, 0u));
+    st[6].condition.set_less(hsm_var::var_r1, hsm_var::hsm_constant_0);
+    st[6].if_transition   = 7u;
+    st[6].else_transition = 8u;
+
+    expect(!!m.set_state(7u, 0u));
+    st[7].enter_action.set_affect(hsm_var::var_r1, hsm_var::hsm_constant_0);
+    st[7].exit_action.set_plus(hsm_var::var_i1, 1);
+    st[7].if_transition = 10u;
+
+    expect(!!m.set_state(8u, 0u));
+    st[8].condition.set_greater(hsm_var::var_r1, hsm_var::hsm_constant_1);
+    st[8].if_transition   = 9u;
+    st[8].else_transition = 10u;
+
+    expect(!!m.set_state(9u, 0u));
+    st[9].enter_action.set_affect(hsm_var::var_r1, hsm_var::hsm_constant_1);
+    st[9].exit_action.set_plus(hsm_var::var_i1, 1);
+    st[9].if_transition = 10u;
+
+    expect(!!m.set_state(10u, 0u)); // 0.8 lambda_B + 0.2 lambda
+    st[10].enter_action.set_multiplies(hsm_var::var_r1,
+                                       hsm_var::hsm_constant_3);
+    st[10].exit_action.set_plus(hsm_var::var_r2, hsm_var::var_r1);
+    st[10].if_transition = 11u;
+
+    expect(!!m.set_state(11u, 0u)); // the period
+    st[11].enter_action.set_affect(hsm_var::var_r1, hsm_var::hsm_constant_5);
+    st[11].exit_action.set_divides(hsm_var::var_r1, hsm_var::var_r2);
+    st[11].if_transition = 12u;
+
+    expect(!!m.set_state(12u, 0u));
+    st[12].enter_action.set_output(hsm_var::port_0, hsm_var::var_r1);
+    st[12].if_transition = 1u;
+}
+
+/// Without C: the period 1 / lambda (port 0) goes out as is.
+static void fill_inverse(irt::hierarchical_state_machine& m) noexcept
+{
+    constexpr auto none = irt::hierarchical_state_machine::invalid_state_id;
+
+    m.constants[0] = 1.0;
+
+    auto& st = m.states;
+
+    expect(!!m.set_state(0u, none, 1u));
+
+    expect(!!m.set_state(1u, 0u));
+    st[1].condition.set(0b1000u, 0b1000u);
+    st[1].if_transition = 2u;
+
+    expect(!!m.set_state(2u, 0u));
+    st[2].enter_action.set_affect(hsm_var::var_r2, hsm_var::hsm_constant_0);
+    st[2].exit_action.set_divides(hsm_var::var_r2, hsm_var::port_0);
+    st[2].if_transition = 3u;
+
+    expect(!!m.set_state(3u, 0u));
+    st[3].enter_action.set_output(hsm_var::port_0, hsm_var::var_r2);
+    st[3].if_transition = 1u;
+}
+
+/// The clock of the decisions with a period r1 = T_d: a tick of value 0
+/// (d_r = 0) on port 0, T_d on port 1. A new T_d on port 0 applies to the
+/// next period.
+static void fill_clock(irt::hierarchical_state_machine& m) noexcept
+{
+    constexpr auto none = irt::hierarchical_state_machine::invalid_state_id;
+
+    auto& st = m.states;
+
+    expect(!!m.set_state(0u, none, 1u));
+
+    expect(!!m.set_state(1u, 0u));
+    st[1].enter_action.set_affect(hsm_var::var_timer, hsm_var::var_r1);
+    st[1].if_transition = 2u;
+
+    expect(!!m.set_state(2u, 0u));
+    st[2].condition.set_timer();
+    st[2].if_transition   = 3u;
+    st[2].else_transition = 4u;
+
+    expect(!!m.set_state(3u, 0u)); // the tick
+    st[3].enter_action.set_output(hsm_var::port_0, 0);
+    st[3].exit_action.set_output(hsm_var::port_1, hsm_var::var_r1);
+    st[3].if_transition = 1u;
+
+    expect(!!m.set_state(4u, 0u)); // a new period
+    st[4].enter_action.set_affect(hsm_var::var_r1, hsm_var::port_0);
+    st[4].if_transition = 2u;
+}
+
+/// Omega_pi: at each tick (port 2 gives T_d), the anticipation error is
+/// e = |n (port 0) - L predicted by the last decision (port 1)|. Its mean on
+/// blocks of K = 3 decisions halves T_d if > a_high, doubles it if < a_low;
+/// the new T_d is bounded in [t_min, t_max] (C) and goes out on port 0.
+static void fill_omega_pi(irt::hierarchical_state_machine& m,
+                          const irt::real                  a_high,
+                          const irt::real                  a_low,
+                          const irt::real                  t_min,
+                          const irt::real                  t_max) noexcept
+{
+    constexpr auto none = irt::hierarchical_state_machine::invalid_state_id;
+
+    m.constants[0] = 3.0; // K
+    m.constants[1] = a_high;
+    m.constants[2] = a_low;
+    m.constants[3] = 2.0;
+    m.constants[4] = t_min;
+    m.constants[5] = t_max;
+
+    auto& st = m.states;
+
+    expect(!!m.set_state(0u, none, 1u));
+
+    expect(!!m.set_state(1u, 0u)); // a tick
+    st[1].condition.set(0b0010u, 0b0010u);
+    st[1].if_transition = 2u;
+
+    expect(!!m.set_state(2u, 0u)); // r1 = n - L
+    st[2].enter_action.set_affect(hsm_var::var_r1, hsm_var::port_0);
+    st[2].exit_action.set_minus(hsm_var::var_r1, hsm_var::port_1);
+    st[2].if_transition = 3u;
+
+    expect(!!m.set_state(3u, 0u)); // |r1|
+    st[3].condition.set_less(hsm_var::var_r1, 0.0f);
+    st[3].if_transition   = 4u;
+    st[3].else_transition = 5u;
+
+    expect(!!m.set_state(4u, 0u));
+    st[4].enter_action.set_negate(hsm_var::var_r1, hsm_var::var_r1);
+    st[4].if_transition = 5u;
+
+    expect(!!m.set_state(5u, 0u));
+    st[5].enter_action.set_plus(hsm_var::var_r2, hsm_var::var_r1);
+    st[5].exit_action.set_plus(hsm_var::var_i1, 1);
+    st[5].if_transition = 6u;
+
+    expect(!!m.set_state(6u, 0u)); // a block of K decisions
+    st[6].condition.set_less(hsm_var::var_i1, 3);
+    st[6].if_transition   = 1u;
+    st[6].else_transition = 7u;
+
+    expect(!!m.set_state(7u, 0u)); // A_K
+    st[7].enter_action.set_divides(hsm_var::var_r2, hsm_var::hsm_constant_0);
+    st[7].exit_action.set_affect(hsm_var::var_i1, 0);
+    st[7].if_transition = 8u;
+
+    expect(!!m.set_state(8u, 0u));
+    st[8].condition.set_greater(hsm_var::var_r2, hsm_var::hsm_constant_1);
+    st[8].if_transition   = 9u;
+    st[8].else_transition = 10u;
+
+    expect(!!m.set_state(9u, 0u)); // halve
+    st[9].enter_action.set_affect(hsm_var::var_r2, hsm_var::port_2);
+    st[9].exit_action.set_divides(hsm_var::var_r2, hsm_var::hsm_constant_3);
+    st[9].if_transition = 12u;
+
+    expect(!!m.set_state(10u, 0u));
+    st[10].condition.set_less(hsm_var::var_r2, hsm_var::hsm_constant_2);
+    st[10].if_transition   = 11u;
+    st[10].else_transition = 15u;
+
+    expect(!!m.set_state(11u, 0u)); // double
+    st[11].enter_action.set_affect(hsm_var::var_r2, hsm_var::port_2);
+    st[11].exit_action.set_multiplies(hsm_var::var_r2, hsm_var::hsm_constant_3);
+    st[11].if_transition = 12u;
+
+    expect(!!m.set_state(12u, 0u)); // C: lower bound
+    st[12].condition.set_less(hsm_var::var_r2, hsm_var::hsm_constant_4);
+    st[12].if_transition   = 13u;
+    st[12].else_transition = 14u;
+
+    expect(!!m.set_state(13u, 0u));
+    st[13].enter_action.set_affect(hsm_var::var_r2, hsm_var::hsm_constant_4);
+    st[13].if_transition = 14u;
+
+    expect(!!m.set_state(14u, 0u)); // C: upper bound
+    st[14].condition.set_greater(hsm_var::var_r2, hsm_var::hsm_constant_5);
+    st[14].if_transition   = 16u;
+    st[14].else_transition = 17u;
+
+    expect(!!m.set_state(16u, 0u));
+    st[16].enter_action.set_affect(hsm_var::var_r2, hsm_var::hsm_constant_5);
+    st[16].if_transition = 17u;
+
+    expect(!!m.set_state(17u, 0u)); // the new T_d
+    st[17].enter_action.set_output(hsm_var::port_0, hsm_var::var_r2);
+    st[17].exit_action.set_affect(hsm_var::var_r2, 0.0f);
+    st[17].if_transition = 1u;
+
+    expect(!!m.set_state(15u, 0u)); // T_d unchanged
+    st[15].enter_action.set_affect(hsm_var::var_r2, 0.0f);
+    st[15].if_transition = 1u;
+}
+
 /// The modeling of a variant: its top component and the temporary
 /// directory of its files.
 struct closed_loop_model {
@@ -1090,10 +1451,13 @@ struct closed_loop_model {
 static void build_closed_loop(closed_loop_model&        m,
                               const closed_loop_config& cfg) noexcept
 {
-    const auto agent  = cfg.policy == closed_loop_policy::agent;
-    const auto policy = agent and cfg.policies;
-
     using P = closed_loop_parameters;
+    using T = closed_loop_theta;
+
+    const auto agent    = cfg.policy == closed_loop_policy::agent;
+    const auto belief   = cfg.policy == closed_loop_policy::belief_threshold;
+    const auto policy   = agent and cfg.policies;
+    const auto gradient = cfg.theta != T::smoothing;
 
     expect(fatal(m.temp_path.success()));
 
@@ -1128,33 +1492,46 @@ static void build_closed_loop(closed_loop_model&        m,
                                     .initial_clients = cfg.initial_clients })
                               : supervisor_model{};
 
-    const auto omega_b = make_hsm_component(
-      mod, dir_id, "omega-b.irt",
-      [&](auto& machine) { fill_omega_b(machine, cfg.window, cfg.epsilon); });
+    const auto hsm = [&](const char* file, auto&& fill) {
+        return make_hsm_component(mod, dir_id, file, fill);
+    };
 
-    const auto fusion = make_hsm_component(
-      mod, dir_id, "fusion.irt", [&](auto& machine) {
-          fill_fusion(machine, cfg.eta, cfg.bounds ? P::period_min : 0.0,
-                      cfg.bounds ? P::period_max : 1e30);
-      });
-
-    const auto hysteresis = make_hsm_component(
-      mod, dir_id, "hysteresis.irt",
-      [&](auto& machine) { fill_hysteresis(machine, cfg.up, cfg.down); });
-
-    const auto client_count = make_hsm_component(
-      mod, dir_id, "client-count.irt",
-      [](auto& machine) { fill_client_count(machine); });
-
-    const auto inner_count = make_hsm_component(
-      mod, dir_id, "inner-count.irt",
-      [](auto& machine) { fill_inner_count(machine); });
-
-    const auto threshold_policy = make_hsm_component(
-      mod, dir_id, "policy.irt", [](auto& machine) { fill_policy(machine); });
+    const auto omega_b      = hsm("omega-b.irt", [&](auto& machine) {
+        fill_omega_b(machine, cfg.window, cfg.epsilon);
+    });
+    const auto fusion       = hsm("fusion.irt", [&](auto& machine) {
+        fill_fusion(machine, cfg.eta, cfg.bounds ? P::period_min : 0.0,
+                    cfg.bounds ? P::period_max : 1e30);
+    });
+    const auto hysteresis   = hsm("hysteresis.irt", [&](auto& machine) {
+        fill_hysteresis(machine, cfg.up, cfg.down);
+    });
+    const auto client_count = hsm(
+      "client-count.irt", [](auto& machine) { fill_client_count(machine); });
+    const auto inner_count = hsm(
+      "inner-count.irt", [](auto& machine) { fill_inner_count(machine); });
+    const auto threshold_policy = hsm(
+      "policy.irt", [](auto& machine) { fill_policy(machine); });
+    const auto selector     = hsm("selector.irt", [&](auto& machine) {
+        fill_selector(machine, cfg.up, cfg.down);
+    });
+    const auto gradient_hsm = hsm(
+      "gradient.irt", [](auto& machine) { fill_gradient(machine, 0.01); });
+    const auto gradient_fusion = hsm("gradient-fusion.irt", [](auto& machine) {
+        fill_gradient_fusion(machine);
+    });
+    const auto inverse         = hsm("inverse.irt",
+                                     [](auto& machine) { fill_inverse(machine); });
+    const auto clock_hsm       = hsm("clock.irt",
+                                     [](auto& machine) { fill_clock(machine); });
+    const auto omega_pi        = hsm("omega-pi.irt", [&](auto& machine) {
+        fill_omega_pi(machine, 2.0, 0.5, cfg.halving_bounds ? 1.0 : 0.0,
+                      cfg.halving_bounds ? 16.0 : 1e300);
+    });
 
     const auto policies   = policy ? build_policy_supervisor(
-                                     mod, dir_id, inner_count, threshold_policy)
+                                     mod, dir_id, inner_count, threshold_policy,
+                                     cfg.actions_up, cfg.actions_down)
                                    : policy_supervisor_model{};
     const auto lambda_pos = policy ? policies.lambda_pos
                                    : supervisor.lambda_pos;
@@ -1198,6 +1575,17 @@ static void build_closed_loop(closed_loop_model&        m,
             return gen.children_parameters[gen.children.get_id(child)];
         };
 
+        constexpr auto never = irt::time_domain<irt::time>::infinity;
+
+        const auto hsm_wrapper = [&](const irt::component_id machine,
+                                     irt::i32 i1, irt::i32 i2, irt::real r1,
+                                     irt::real r2) -> auto& {
+            auto& w = gen.alloc(irt::dynamics_type::hsm_wrapper);
+            param(w).set_hsm_wrapper(ordinal(machine));
+            param(w).set_hsm_wrapper(i1, i2, r1, r2, never);
+            return w;
+        };
+
         // Two Poisson processes of rate 0.4: B runs only on [500, 1000).
         auto& gen_a = gen.alloc(irt::dynamics_type::generator);
         auto& gen_b = gen.alloc(irt::dynamics_type::generator);
@@ -1227,41 +1615,61 @@ static void build_closed_loop(closed_loop_model&        m,
                      .has_value());
         };
 
-        connect(gen_a, 0, queue, irt::single_server_queue::x_in);
-        connect(gen_b, 0, queue, irt::single_server_queue::x_in);
+        const auto arrivals_to = [&](auto& to, int in) noexcept {
+            connect(gen_a, 0, to, in);
+            connect(gen_b, 0, to, in);
+        };
+
+        arrivals_to(queue, irt::single_server_queue::x_in);
         connect(restart_b, 0, gen_b, irt::generator::x_t);
         connect(stop_b0, 0, gen_b, irt::generator::x_t);
         connect(stop_b1, 0, gen_b, irt::generator::x_t);
 
         // ---- The reactive baseline.
         if (cfg.policy == closed_loop_policy::hysteresis) {
-            auto& hsmw = gen.alloc(irt::dynamics_type::hsm_wrapper);
-            param(hsmw).set_hsm_wrapper(ordinal(hysteresis));
-            param(hsmw).set_hsm_wrapper(0, 0, 0.0, 0.0,
-                                        irt::time_domain<irt::time>::infinity);
-            connect(gen_a, 0, hsmw, 0);
-            connect(gen_b, 0, hsmw, 0);
-            connect(queue, 0, hsmw, 1);
-            connect(hsmw, 0, queue, irt::single_server_queue::x_rate);
+            auto& h = hsm_wrapper(hysteresis, 0, 0, 0.0, 0.0);
+            arrivals_to(h, 0);
+            connect(queue, 0, h, 1);
+            connect(h, 0, queue, irt::single_server_queue::x_rate);
+        }
+
+        // The real threshold policy: n from a counter, the thresholds on
+        // the ports 2 and 3, mu1 at the start.
+        const auto real_policy = [&](irt::real up, irt::real down) -> auto& {
+            auto& real  = hsm_wrapper(threshold_policy, 0, 0, 0.0,
+                                      marker_real_policy);
+            auto& up0   = gen.alloc(irt::dynamics_type::constant);
+            auto& down0 = gen.alloc(irt::dynamics_type::constant);
+            param(up0).set_constant(up, 0.0);
+            param(down0).set_constant(down, 0.0);
+            connect(up0, 0, real, 2);
+            connect(down0, 0, real, 3);
+            connect(real, 0, queue, irt::single_server_queue::x_rate);
+            return real;
+        };
+
+        const auto counter_of_clients = [&]() -> auto& {
+            auto& count = hsm_wrapper(client_count, 0, 0, 0.0, 0.0);
+            arrivals_to(count, 0);
+            connect(queue, 0, count, 1);
+            return count;
+        };
+
+        // ---- The control without simulation.
+        if (belief) {
+            auto& omega = hsm_wrapper(omega_b, 0, 0, P::prior_period, 0.0);
+            auto& sel   = hsm_wrapper(selector, 0, 0, 0.0, 0.0);
+            auto& real  = real_policy(cfg.up, cfg.down);
+            auto& count = counter_of_clients();
+            arrivals_to(omega, 0);
+            connect(omega, 0, sel, 0);
+            connect(sel, 0, real, 2);
+            connect(sel, 1, real, 3);
+            connect(count, 0, real, 0);
         }
 
         // ---- The agent.
         if (agent) {
-            auto& clock = gen.alloc(irt::dynamics_type::generator);
-            param(clock)
-              .set_generator_ta(cfg.decision)
-              .reals[irt::generator_tag::value] = P::latency;
-
-            auto& omega = gen.alloc(irt::dynamics_type::hsm_wrapper);
-            param(omega).set_hsm_wrapper(ordinal(omega_b));
-            param(omega).set_hsm_wrapper(0, 0, P::prior_period, 0.0,
-                                         irt::time_domain<irt::time>::infinity);
-
-            auto& c = gen.alloc(irt::dynamics_type::hsm_wrapper);
-            param(c).set_hsm_wrapper(ordinal(fusion));
-            param(c).set_hsm_wrapper(0, 0, P::prior_period, 0.0,
-                                     irt::time_domain<irt::time>::infinity);
-
             auto& sim_w = gen.alloc(irt::dynamics_type::simulation_wrapper);
             param(sim_w).integers[irt::simulation_wrapper_tag::run] = ordinal(
               irt::simulation_wrapper::run_type::complete);
@@ -1270,60 +1678,89 @@ static void build_closed_loop(closed_loop_model&        m,
 
             auto& decisions = gen.alloc(irt::dynamics_type::counter);
 
-            connect(gen_a, 0, omega, 0);
-            connect(gen_b, 0, omega, 0);
-            connect(omega, 0, c, 0);
-            connect(omega, 1, c, 1);
-            connect(c, 0, sim_w, 2 + lambda_pos);
-            connect(clock, 0, sim_w, 0);
-            connect(clock, 0, sim_w, 1);
+            // The belief and the slow estimate.
+            auto& omega = hsm_wrapper(omega_b, 0, 0, P::prior_period, 0.0);
+            arrivals_to(omega, 0);
+
+            switch (cfg.theta) {
+            case T::smoothing: {
+                auto& c = hsm_wrapper(fusion, 0, 0, P::prior_period, 0.0);
+                connect(omega, 0, c, 0);
+                connect(omega, 1, c, 1);
+                connect(c, 0, sim_w, 2 + lambda_pos);
+            } break;
+
+            case T::gradient_with_c: {
+                auto& g = hsm_wrapper(gradient_hsm, 0, marker_gradient,
+                                      1.0 / P::prior_period, 0.0);
+                auto& c = hsm_wrapper(gradient_fusion, 0, marker_fusion, 0.0,
+                                      0.0);
+                arrivals_to(g, 0);
+                connect(omega, 0, c, 0);
+                connect(g, 0, c, 1);
+                connect(c, 0, sim_w, 2 + lambda_pos);
+            } break;
+
+            case T::gradient_without_c: {
+                auto& g   = hsm_wrapper(gradient_hsm, 0, marker_gradient,
+                                        1.0 / P::prior_period, 0.0);
+                auto& inv = hsm_wrapper(inverse, 0, 0, 0.0, 0.0);
+                arrivals_to(g, 0);
+                connect(g, 0, inv, 0);
+                connect(inv, 0, sim_w, 2 + lambda_pos);
+            } break;
+            }
+
+            // The clock: a generator, or a HSM whose period Omega_pi changes.
+            std::remove_reference_t<decltype(gen.alloc(
+              irt::dynamics_type::constant))>* omega_pi_child = nullptr;
+
+            if (cfg.halving) {
+                auto& clock = hsm_wrapper(clock_hsm, 0, marker_clock,
+                                          cfg.decision, 0.0);
+                connect(clock, 0, sim_w, 0);
+                connect(clock, 0, sim_w, 1);
+
+                auto& pi = hsm_wrapper(omega_pi, 0, 0, 0.0, 0.0);
+                connect(clock, 1, pi, 2);
+                connect(pi, 0, clock, 0);
+
+                if (policy)
+                    connect(sim_w, policies.queue_out, pi, 1);
+                omega_pi_child = &pi;
+            } else {
+                auto& clock = gen.alloc(irt::dynamics_type::generator);
+                param(clock)
+                  .set_generator_ta(cfg.decision)
+                  .reals[irt::generator_tag::value] = P::latency;
+                connect(clock, 0, sim_w, 0);
+                connect(clock, 0, sim_w, 1);
+            }
 
             if (policy) {
-                // The real policy applies the chosen thresholds at each
-                // event; it starts in mu1 with the thresholds of mu1.
-                auto& real = gen.alloc(irt::dynamics_type::hsm_wrapper);
-                param(real).set_hsm_wrapper(ordinal(threshold_policy));
-                param(real).set_hsm_wrapper(
-                  0, 0, 0.0, 0.0, irt::time_domain<irt::time>::infinity);
+                auto& real  = real_policy(cfg.actions_up[0],
+                                          cfg.actions_down[0]);
+                auto& count = counter_of_clients();
 
-                auto& up0   = gen.alloc(irt::dynamics_type::constant);
-                auto& down0 = gen.alloc(irt::dynamics_type::constant);
-                param(up0).set_constant(policy_up[0], 0.0);
-                param(down0).set_constant(policy_down[0], 0.0);
-
-                auto& count = gen.alloc(irt::dynamics_type::hsm_wrapper);
-                param(count).set_hsm_wrapper(ordinal(client_count));
-                param(count).set_hsm_wrapper(
-                  0, 0, 0.0, 0.0, irt::time_domain<irt::time>::infinity);
-
-                connect(gen_a, 0, count, 0);
-                connect(gen_b, 0, count, 0);
-                connect(queue, 0, count, 1);
                 connect(count, 0, real, 0);
                 connect(count, 0, sim_w, 2 + policies.nb_pos);
-                connect(up0, 0, real, 2);
-                connect(down0, 0, real, 3);
                 connect(sim_w, policies.up_pos, real, 2);
                 connect(sim_w, policies.down_pos, real, 3);
-                connect(real, 0, queue, irt::single_server_queue::x_rate);
                 connect(real, 0, sim_w, 2 + policies.mode_pos);
                 connect(sim_w, policies.up_pos, decisions, 0);
+
+                if (cfg.halving)
+                    connect(count, 0, *omega_pi_child, 0);
             } else {
                 connect(sim_w, supervisor.mu_pos, queue,
                         irt::single_server_queue::x_rate);
                 connect(sim_w, supervisor.mu_pos, decisions, 0);
-            }
 
-            // n_B for the initial state of the projections.
-            if (not policy and cfg.initial_clients) {
-                auto& count = gen.alloc(irt::dynamics_type::hsm_wrapper);
-                param(count).set_hsm_wrapper(ordinal(client_count));
-                param(count).set_hsm_wrapper(
-                  0, 0, 0.0, 0.0, irt::time_domain<irt::time>::infinity);
-                connect(gen_a, 0, count, 0);
-                connect(gen_b, 0, count, 0);
-                connect(queue, 0, count, 1);
-                connect(count, 0, sim_w, 2 + supervisor.nb_pos);
+                // n_B for the initial state of the projections.
+                if (cfg.initial_clients) {
+                    auto& count = counter_of_clients();
+                    connect(count, 0, sim_w, 2 + supervisor.nb_pos);
+                }
             }
         }
 
@@ -1338,25 +1775,89 @@ static void build_closed_loop(closed_loop_model&        m,
 /// The measures of a replication on the environment.
 struct closed_loop_result {
     irt::error_code error;
-    double          L           = 0; //!< Time mean of the number of clients.
-    double          L_phase[3]  = { 0, 0, 0 }; //!< Before, during, after.
-    double          frac_mu2    = 0;
-    double          cost        = 0;
-    double          U           = 0;
-    int             switches    = 0;
-    double          detect_up   = std::numeric_limits<double>::quiet_NaN();
-    double          detect_down = std::numeric_limits<double>::quiet_NaN();
-    irt::i64        decisions   = 0;
-    double          total_ms    = 0;
+    bool            zeno         = false; //!< Stopped by the guard.
+    double          failure_time = std::numeric_limits<double>::quiet_NaN();
+    double          L            = 0; //!< Time mean of the number of clients.
+    double          L_phase[3]   = { 0, 0, 0 }; //!< Before, during, after.
+    double          frac_mu2     = 0;
+    double          cost         = 0;
+    double          U            = 0;
+    int             switches     = 0;
+    double          detect_up    = std::numeric_limits<double>::quiet_NaN();
+    double          detect_down  = std::numeric_limits<double>::quiet_NaN();
+    irt::i64        decisions    = 0;
+    double          total_ms     = 0;
+    irt::u64        steps        = 0;
 
     /// The choices of the policy agent by phase: the index of the threshold
-    /// pair in policy_up.
-    int choices[3][std::size(policy_up)] = {};
+    /// pair in the actions of the configuration.
+    int choices[3][max_policies] = {};
+
+    // The gradient Omega_theta.
+    double   lambda_min       = std::numeric_limits<double>::quiet_NaN();
+    double   lambda_max       = std::numeric_limits<double>::quiet_NaN();
+    double   lambda_at_end    = std::numeric_limits<double>::quiet_NaN();
+    double   first_negative_t = std::numeric_limits<double>::quiet_NaN();
+    double   negative_before  = std::numeric_limits<double>::quiet_NaN();
+    double   negative_after   = std::numeric_limits<double>::quiet_NaN();
+    irt::i32 projections      = 0; //!< Active projections of C.
+
+    // Omega_pi.
+    double td_min = std::numeric_limits<double>::quiet_NaN();
+    double td_end = std::numeric_limits<double>::quiet_NaN();
+
+    /// The statistics of the wrapper.
+    irt::embedded_simulation::statistics stats;
 };
 
-static closed_loop_result run_closed_loop(closed_loop_model& m,
-                                          const irt::u64     seed,
-                                          const double       horizon) noexcept
+/// The name of the errors of the experiment.
+static std::string error_name(const irt::error_code ec) noexcept
+{
+    using E = irt::simulation_errc;
+
+    if (not ec)
+        return {};
+
+    std::string_view name = "?";
+    if (ec.cat() == irt::category::simulation) {
+        switch (static_cast<E>(ec.value())) {
+        case E::ta_abnormal:
+            name = "ta_abnormal";
+            break;
+        case E::hsm_output_overflow_error:
+            name = "hsm_output_overflow_error";
+            break;
+        case E::hsm_run_to_completion_error:
+            name = "hsm_run_to_completion_error";
+            break;
+        case E::simulation_wrapper_embedded_simulation_initialization_error:
+            name = "simulation_wrapper_embedded_simulation_initialization_"
+                   "error";
+            break;
+        case E::queue_ta_error:
+            name = "queue_ta_error";
+            break;
+        default:
+            break;
+        }
+    }
+
+    return fmt::format("{}:{}:{}", irt::category_name(ec.cat()), ec.value(),
+                       name);
+}
+
+/// The guards against a Zeno run: the steps and the wall clock.
+struct closed_loop_guard {
+    irt::u64 max_steps = 2'000'000u;
+    double   max_ms    = 30'000.0;
+};
+
+static closed_loop_result run_closed_loop(
+  closed_loop_model&        m,
+  const closed_loop_config& cfg,
+  const irt::u64            seed,
+  const double              horizon,
+  const closed_loop_guard   guard = {}) noexcept
 {
     using P = closed_loop_parameters;
 
@@ -1373,7 +1874,12 @@ static closed_loop_result run_closed_loop(closed_loop_model& m,
     pj.sim.srcs.seed = 0x9E3779B97F4A7C15ull * (seed + 1u);
     pj.sim.limits.set_bound(0, horizon);
 
-    const auto begin = std::chrono::steady_clock::now();
+    const auto begin   = std::chrono::steady_clock::now();
+    const auto elapsed = [&]() {
+        return std::chrono::duration<double, std::milli>(
+                 std::chrono::steady_clock::now() - begin)
+          .count();
+    };
 
     if (auto ret = pj.simulation_init(m.mod); not ret) {
         r.error = ret.error();
@@ -1383,10 +1889,30 @@ static closed_loop_result run_closed_loop(closed_loop_model& m,
     for (auto& embed : pj.sim.sims)
         embed.seed[0] = 0xBF58476D1CE4E5B9ull * (seed + 1u);
 
-    const irt::single_server_queue* queue = nullptr;
-    for (const auto& mdl : pj.sim.models)
+    const irt::single_server_queue* queue      = nullptr;
+    const irt::counter*             decisions  = nullptr;
+    const irt::hsm_wrapper*         real       = nullptr;
+    const irt::hsm_wrapper*         gradient   = nullptr;
+    const irt::hsm_wrapper*         clock      = nullptr;
+    const irt::hsm_wrapper*         c_gradient = nullptr;
+
+    for (const auto& mdl : pj.sim.models) {
         if (mdl.type == irt::dynamics_type::single_server_queue)
             queue = &irt::get_dyn<irt::single_server_queue>(mdl);
+        if (mdl.type == irt::dynamics_type::counter)
+            decisions = &irt::get_dyn<irt::counter>(mdl);
+        if (mdl.type == irt::dynamics_type::hsm_wrapper) {
+            const auto& w = irt::get_dyn<irt::hsm_wrapper>(mdl);
+            if (w.exec.r2 == marker_real_policy)
+                real = &w;
+            else if (w.exec.i2 == marker_gradient)
+                gradient = &w;
+            else if (w.exec.i2 == marker_clock)
+                clock = &w;
+            else if (w.exec.i2 == marker_fusion)
+                c_gradient = &w;
+        }
+    }
     expect(fatal(queue != nullptr));
 
     constexpr double phase_end[3] = { 500.0, 1000.0, 2000.0 };
@@ -1397,6 +1923,7 @@ static closed_loop_result run_closed_loop(closed_loop_model& m,
     double area          = 0;
     double area_phase[3] = { 0, 0, 0 };
     double time_mu2      = 0;
+    double lambda_prev   = gradient ? gradient->exec.r1 : 0.0;
 
     const auto integrate = [&](const double t) noexcept {
         area += n_prev * (t - t_prev);
@@ -1414,31 +1941,56 @@ static closed_loop_result run_closed_loop(closed_loop_model& m,
         }
     };
 
-    // The decisions: the counter on the first output of the choice, its
-    // last value is n-up for the policy agent.
-    const irt::counter* decisions = nullptr;
-    for (const auto& mdl : pj.sim.models)
-        if (mdl.type == irt::dynamics_type::counter)
-            decisions = &irt::get_dyn<irt::counter>(mdl);
+    const auto observe = [&](const double t) noexcept {
+        if (gradient) {
+            const auto l = gradient->exec.r1;
+            r.lambda_min = std::isnan(r.lambda_min) ? l
+                                                    : std::min(r.lambda_min, l);
+            r.lambda_max = std::isnan(r.lambda_max) ? l
+                                                    : std::max(r.lambda_max, l);
+            if (std::isnan(r.first_negative_t) and l <= 0.0) {
+                r.first_negative_t = t;
+                r.negative_before  = lambda_prev;
+                r.negative_after   = l;
+            }
+            lambda_prev     = l;
+            r.lambda_at_end = l;
+        }
+
+        if (clock) {
+            const auto td = clock->exec.r1;
+            r.td_min      = std::isnan(r.td_min) ? td : std::min(r.td_min, td);
+            r.td_end      = td;
+        }
+    };
+
+    observe(0.0);
     irt::i64 seen = 0;
 
     do {
         if (auto ret = pj.sim.run(); not ret) {
-            r.error = ret.error();
+            r.error        = ret.error();
+            r.failure_time = pj.sim.current_time();
             break;
         }
 
+        ++r.steps;
         const auto t = std::min<double>(pj.sim.current_time(), horizon);
         integrate(t);
         t_prev = t;
         n_prev = queue->size;
+        observe(t);
 
         if (decisions and decisions->event_number != seen) {
-            seen             = decisions->event_number;
-            const auto phase = t < 500.0 ? 0 : t < 1000.0 ? 1 : 2;
-            for (std::size_t i = 0; i < std::size(policy_up); ++i)
-                if (decisions->last_value == policy_up[i])
-                    ++r.choices[phase][i];
+            seen = decisions->event_number;
+            if (real) {
+                const auto phase = t < 500.0 ? 0 : t < 1000.0 ? 1 : 2;
+                const auto up    = real->exec.ports[1];
+                const auto down  = real->exec.ports[0];
+                for (std::size_t i = 0; i < cfg.actions_up.size(); ++i)
+                    if (up == cfg.actions_up[i] and down == cfg.actions_down[i])
+                        ++r.choices[phase][i];
+            }
         }
 
         if (queue->rate != rate_prev) {
@@ -1450,11 +2002,15 @@ static closed_loop_result run_closed_loop(closed_loop_model& m,
             r.detect_up = t - 500.0;
         if (std::isnan(r.detect_down) and t >= 1000.0 and rate_prev == P::mu1)
             r.detect_down = t - 1000.0;
+
+        if (r.steps >= guard.max_steps or elapsed() >= guard.max_ms) {
+            r.zeno         = true;
+            r.failure_time = pj.sim.current_time();
+            break;
+        }
     } while (not pj.sim.current_time_expired());
 
-    r.total_ms = std::chrono::duration<double, std::milli>(
-                   std::chrono::steady_clock::now() - begin)
-                   .count();
+    r.total_ms = elapsed();
 
     const auto duration = t_prev;
     r.L                 = duration > 0 ? area / duration : 0;
@@ -1468,13 +2024,143 @@ static closed_loop_result run_closed_loop(closed_loop_model& m,
     r.cost     = 3.0 * r.frac_mu2;
     r.U        = 0.6 * r.L + 0.4 * r.cost;
 
-    for (const auto& mdl : pj.sim.models) {
-        if (mdl.type == irt::dynamics_type::counter)
-            r.decisions = irt::get_dyn<irt::counter>(mdl).event_number;
+    if (decisions)
+        r.decisions = decisions->event_number;
+    if (c_gradient)
+        r.projections = c_gradient->exec.i1;
+    for (const auto& embed : pj.sim.sims)
+        r.stats = embed.stats;
+
+    // A failed or stopped run is not finalized: its state can be invalid.
+    if (not r.error and not r.zeno)
+        (void)pj.sim.finalize();
+
+    return r;
+}
+
+/// The regularized incomplete beta function I_x(a, b) (continued fraction
+/// of Lentz).
+static double incomplete_beta(const double a,
+                              const double b,
+                              const double x) noexcept
+{
+    if (x <= 0.0)
+        return 0.0;
+    if (x >= 1.0)
+        return 1.0;
+
+    const auto front = std::exp(std::lgamma(a + b) - std::lgamma(a) -
+                                std::lgamma(b) + a * std::log(x) +
+                                b * std::log1p(-x));
+
+    if (x > (a + 1.0) / (a + b + 2.0))
+        return 1.0 - incomplete_beta(b, a, 1.0 - x);
+
+    constexpr double tiny = 1e-300;
+    double           f = 1.0, c = 1.0, d = 0.0;
+    for (int i = 0; i <= 400; ++i) {
+        const int m         = i / 2;
+        double    numerator = 0.0;
+        if (i == 0)
+            numerator = 1.0;
+        else if (i % 2 == 0)
+            numerator = (m * (b - m) * x) /
+                        ((a + 2.0 * m - 1.0) * (a + 2.0 * m));
+        else
+            numerator = -((a + m) * (a + b + m) * x) /
+                        ((a + 2.0 * m) * (a + 2.0 * m + 1.0));
+
+        d = 1.0 + numerator * d;
+        d = std::abs(d) < tiny ? tiny : d;
+        d = 1.0 / d;
+        c = 1.0 + numerator / c;
+        c = std::abs(c) < tiny ? tiny : c;
+
+        const auto cd = c * d;
+        f *= cd;
+        if (std::abs(1.0 - cd) < 1e-14)
+            break;
     }
 
-    (void)pj.sim.finalize();
+    return front * (f - 1.0) / a;
+}
+
+/// A paired comparison: the differences x - y without NaN.
+struct paired_test {
+    std::size_t n        = 0;
+    double      mean     = 0;
+    double      half     = 0; //!< Half width of the 95 % interval.
+    int         wins     = 0; //!< x < y: x is better (U is minimized).
+    int         losses   = 0;
+    double      p_t      = 1; //!< Paired t test, two-sided.
+    double      p_sign   = 1; //!< Exact sign test, two-sided, ties removed.
+    double      p_t_holm = 1;
+};
+
+static paired_test compare(const std::vector<double>& x,
+                           const std::vector<double>& y) noexcept
+{
+    paired_test         r;
+    std::vector<double> d;
+    for (std::size_t i = 0; i < std::min(x.size(), y.size()); ++i)
+        if (not std::isnan(x[i]) and not std::isnan(y[i])) {
+            d.push_back(x[i] - y[i]);
+            r.wins += x[i] < y[i];
+            r.losses += x[i] > y[i];
+        }
+
+    r.n = d.size();
+    if (r.n < 2)
+        return r;
+
+    for (const auto v : d)
+        r.mean += v / static_cast<double>(r.n);
+    double sq = 0;
+    for (const auto v : d)
+        sq += (v - r.mean) * (v - r.mean);
+
+    const auto nu = static_cast<double>(r.n - 1);
+    const auto sd = std::sqrt(sq / nu);
+    const auto se = sd / std::sqrt(static_cast<double>(r.n));
+
+    // The quantile 0.975 of Student by bisection on the distribution.
+    const auto p_two = [nu](const double t) {
+        return incomplete_beta(nu / 2.0, 0.5, nu / (nu + t * t));
+    };
+    double lo = 0.0, hi = 50.0;
+    for (int i = 0; i < 200; ++i) {
+        const auto mid                = (lo + hi) / 2.0;
+        (p_two(mid) > 0.05 ? lo : hi) = mid;
+    }
+    r.half = lo * se;
+    r.p_t  = se > 0 ? p_two(std::abs(r.mean) / se) : 1.0;
+
+    const auto n = r.wins + r.losses;
+    const auto k = std::min(r.wins, r.losses);
+    double     p = 0.0;
+    for (int i = 0; i <= k; ++i)
+        p += std::exp(std::lgamma(n + 1.0) - std::lgamma(i + 1.0) -
+                      std::lgamma(n - i + 1.0) - n * std::log(2.0));
+    r.p_sign = std::min(1.0, 2.0 * p);
+
     return r;
+}
+
+/// Holm-Bonferroni on the p values of the t tests.
+static void holm(std::vector<paired_test>& tests) noexcept
+{
+    std::vector<std::size_t> order(tests.size());
+    for (std::size_t i = 0; i < order.size(); ++i)
+        order[i] = i;
+    std::sort(order.begin(), order.end(),
+              [&](auto a, auto b) { return tests[a].p_t < tests[b].p_t; });
+
+    double running = 0.0;
+    for (std::size_t j = 0; j < order.size(); ++j) {
+        const auto m = static_cast<double>(order.size() - j);
+        running = std::max(running, std::min(1.0, m * tests[order[j]].p_t));
+        tests[order[j]].p_t_holm = running;
+    }
 }
 
 int main(int argc, const char* argv[])
@@ -2719,7 +3405,10 @@ int main(int argc, const char* argv[])
           fmt::print(csv, "lambda,h,R,mu,cost,runs,correct_rate,U_mean,U_sd,"
                           "U_sd_within_mean,diff_mean,diff_ci95_low,"
                           "diff_ci95_high,decision_ms_mean,"
-                          "internal_transitions_mean\n");
+                          "internal_transitions_mean,init_ms_mean,"
+                          "alloc_ms_mean,reset_ms_mean,run_ms_mean,"
+                          "eval_ms_mean,kernel_transitions_per_decision,"
+                          "run_us_per_sub_simulation\n");
 
           const irt::real mu[]   = { 0.6, 1.2 };
           const irt::real cost[] = { 0.0, 3.0 };
@@ -2750,6 +3439,7 @@ int main(int argc, const char* argv[])
                   for (const auto R : { 1u, 10u, 30u, 100u }) {
                       std::vector<double> u[2], within[2], transitions[2];
                       std::vector<double> diff, ms;
+                      std::vector<double> init, alloc, reset, run, eval, kt;
                       int                 correct = 0;
 
                       for (int seed = 1; seed <= runs; ++seed) {
@@ -2789,6 +3479,15 @@ int main(int argc, const char* argv[])
                           diff.push_back(-r.results[0].objective_mean +
                                          r.results[1].objective_mean);
                           ms.push_back(r.decision_ms);
+
+                          // The measures of the wrapper, by decision.
+                          const auto d = static_cast<double>(r.stats.decisions);
+                          init.push_back(r.init_ms);
+                          alloc.push_back(r.stats.alloc_ns / 1e6);
+                          reset.push_back(r.stats.reset_ns / 1e6 / d);
+                          run.push_back(r.stats.run_ns / 1e6 / d);
+                          eval.push_back(r.stats.eval_ns / 1e6 / d);
+                          kt.push_back(r.stats.transitions / d);
                       }
 
                       const auto [d_mean, d_sd] = mean_sd(diff);
@@ -2801,11 +3500,16 @@ int main(int argc, const char* argv[])
                           fmt::print(csv,
                                      "{},{},{},{},{},{},{:.4f},{:.6f},{:.6f},"
                                      "{:.6f},{:.6f},{:.6f},{:.6f},{:.4f},"
-                                     "{:.1f}\n",
+                                     "{:.1f},{:.4f},{:.4f},{:.4f},{:.4f},"
+                                     "{:.4f},{:.1f},{:.3f}\n",
                                      lambda, h, R, mu[sc], cost[sc], runs, rate,
                                      u_mean, u_sd, mean_sd(within[sc]).first,
                                      d_mean, d_mean - half, d_mean + half,
-                                     ms_mean, mean_sd(transitions[sc]).first);
+                                     ms_mean, mean_sd(transitions[sc]).first,
+                                     mean_sd(init).first, mean_sd(alloc).first,
+                                     mean_sd(reset).first, mean_sd(run).first,
+                                     mean_sd(eval).first, mean_sd(kt).first,
+                                     1e3 * mean_sd(run).first / (2.0 * R));
                       }
 
                       fmt::print("{:>6} {:>6} {:>4} {:>7.0f}% {:>9.4f} "
@@ -2821,10 +3525,11 @@ int main(int argc, const char* argv[])
           std::fclose(csv);
       };
     "closed_loop: the agent switches to mu2 during the burst"_test = [] {
-        closed_loop_model m;
-        build_closed_loop(m, { .name = "dama" });
+        closed_loop_model        m;
+        const closed_loop_config cfg{ .name = "dama" };
+        build_closed_loop(m, cfg);
 
-        const auto r = run_closed_loop(m, 1u, 1000.0);
+        const auto r = run_closed_loop(m, cfg, 1u, 1000.0);
         expect(r.error == irt::error_code{});
 
         fmt::print("closed loop (dama, seed 1, T=1000): L={:.3f} "
@@ -2840,14 +3545,15 @@ int main(int argc, const char* argv[])
     };
 
     "closed_loop: the policy agent chooses threshold pairs"_test = [] {
-        closed_loop_model m;
-        build_closed_loop(m, { .name = "dama_policy", .policies = true });
+        closed_loop_model        m;
+        const closed_loop_config cfg{ .name = "dama_policy", .policies = true };
+        build_closed_loop(m, cfg);
 
-        const auto r = run_closed_loop(m, 1u, 1000.0);
+        const auto r = run_closed_loop(m, cfg, 1u, 1000.0);
         expect(r.error == irt::error_code{});
 
         int pairs = 0;
-        for (std::size_t i = 0; i < std::size(policy_up); ++i)
+        for (std::size_t i = 0; i < cfg.actions_up.size(); ++i)
             pairs += (r.choices[0][i] + r.choices[1][i]) > 0;
 
         fmt::print("closed loop (dama_policy, seed 1, T=1000): L={:.3f} "
@@ -2862,8 +3568,145 @@ int main(int argc, const char* argv[])
         expect(pairs >= 2);
     };
 
-    "closed_loop: the experiment of the article"_test = [] {
-        // Seconds of computation: the campaign runs only with a CSV path.
+    "closed_loop: the control without simulation"_test = [] {
+        closed_loop_model        m;
+        const closed_loop_config cfg{
+            .name   = "belief_threshold",
+            .policy = closed_loop_policy::belief_threshold,
+            .up     = 3,
+            .down   = 1
+        };
+        build_closed_loop(m, cfg);
+
+        const auto r = run_closed_loop(m, cfg, 1u, 1000.0);
+        expect(r.error == irt::error_code{});
+        expect(r.switches > 0);
+        expect(eq(r.decisions, irt::i64{ 0 }));
+        fmt::print("belief_threshold (seed 1, T=1000): L={:.3f} mu2={:.3f} "
+                   "switches={}\n",
+                   r.L, r.frac_mu2, r.switches);
+    };
+
+    "closed_loop: the gradient of Omega_theta with C"_test = [] {
+        closed_loop_model        m;
+        const closed_loop_config cfg{
+            .name = "grad_with_C", .theta = closed_loop_theta::gradient_with_c
+        };
+        build_closed_loop(m, cfg);
+
+        const auto r = run_closed_loop(m, cfg, 1u, 1000.0);
+        expect(r.error == irt::error_code{});
+        expect(not std::isnan(r.lambda_min));
+        fmt::print("grad_with_C (seed 1, T=1000): L={:.3f} lambda in [{:.3f}, "
+                   "{:.3f}] projections={} decisions={}\n",
+                   r.L, r.lambda_min, r.lambda_max, r.projections, r.decisions);
+    };
+
+    "closed_loop: the gradient of Omega_theta without C"_test = [] {
+        closed_loop_model        m;
+        const closed_loop_config cfg{
+            .name  = "grad_without_C",
+            .theta = closed_loop_theta::gradient_without_c
+        };
+        build_closed_loop(m, cfg);
+
+        // The failure is the expected result.
+        const auto callback    = irt::on_error_callback;
+        irt::on_error_callback = nullptr;
+        const auto r           = run_closed_loop(m, cfg, 1u, 2000.0);
+        irt::on_error_callback = callback;
+
+        fmt::print("grad_without_C (seed 1): error={} at t={} lambda={} "
+                   "first lambda <= 0 at t={} ({} -> {})\n",
+                   error_name(r.error), r.failure_time, r.lambda_at_end,
+                   r.first_negative_t, r.negative_before, r.negative_after);
+        // The step can drive lambda far from 0.4 before a long
+        // inter-arrival: the failure is not certain on one seed.
+        expect(not std::isnan(r.lambda_min));
+        expect(r.error or r.lambda_min > 0.0);
+    };
+
+    "closed_loop: Omega_pi without C on the model of theorem 3.9(b)"_test = [] {
+        // An environment sends 1 at each unit of time, the prediction is
+        // always 0: the anticipation error is always 1 > A_high.
+        const auto run = [](const bool bounded) {
+            irt::simulation sim(irt::simulation_reserve_definition(),
+                                irt::external_source_reserve_definition{});
+            expect(fatal(sim.hsms.can_alloc(2)));
+
+            auto& clock_machine = sim.hsms.alloc();
+            fill_clock(clock_machine);
+            auto& pi_machine = sim.hsms.alloc();
+            fill_omega_pi(pi_machine, 0.5, 0.1, bounded ? 1.0 : 0.0,
+                          bounded ? 16.0 : 1e300);
+
+            auto& env   = sim.alloc<irt::generator>();
+            auto& clock = sim.alloc<irt::hsm_wrapper>();
+            auto& pi    = sim.alloc<irt::hsm_wrapper>();
+            get_p(sim, env)
+              .clear()
+              .set_generator_ta(1.0)
+              .reals[irt::generator_tag::value] = 1.0;
+            get_p(sim, clock)
+              .set_hsm_wrapper(ordinal(sim.hsms.get_id(clock_machine)))
+              .set_hsm_wrapper(0, marker_clock, 4.0, 0.0,
+                               irt::time_domain<irt::time>::infinity);
+            get_p(sim, pi).set_hsm_wrapper(
+              ordinal(sim.hsms.get_id(pi_machine)));
+
+            expect(!!sim.connect_dynamics(env, 0, pi, 0));
+            expect(!!sim.connect_dynamics(clock, 1, pi, 2));
+            expect(!!sim.connect_dynamics(pi, 0, clock, 0));
+
+            struct result {
+                irt::error_code error;
+                double          t       = 0;
+                double          td_min  = 1e300;
+                irt::u64        steps   = 0;
+                bool            stopped = false;
+            } r;
+
+            sim.limits.set_bound(0, 100);
+            expect(fatal(sim.srcs.prepare().has_value()));
+            expect(fatal(sim.initialize().has_value()));
+
+            const auto callback    = irt::on_error_callback;
+            irt::on_error_callback = nullptr;
+            do {
+                if (auto ret = sim.run(); not ret) {
+                    r.error = ret.error();
+                    break;
+                }
+                ++r.steps;
+                r.td_min = std::min(r.td_min, clock.exec.r1);
+                if (r.steps >= 1'000'000u) {
+                    r.stopped = true;
+                    break;
+                }
+            } while (not sim.current_time_expired());
+            irt::on_error_callback = callback;
+
+            r.t = sim.current_time();
+            return r;
+        };
+
+        const auto with_c = run(true);
+        expect(with_c.error == irt::error_code{});
+        expect(eq(with_c.td_min, 1.0));
+        expect(with_c.t >= 100.0);
+
+        const auto without_c = run(false);
+        fmt::print("theorem 3.9(b) with C: T_d min={} end t={} steps={}\n"
+                   "theorem 3.9(b) without C: error={} stopped={} t={} "
+                   "T_d min={:g} steps={}\n",
+                   with_c.td_min, with_c.t, with_c.steps,
+                   error_name(without_c.error), without_c.stopped, without_c.t,
+                   without_c.td_min, without_c.steps);
+        expect(without_c.t < 100.0);
+    };
+
+    "closed_loop: the experiments of the review"_test = [] {
+        // Minutes of computation: the campaign runs only with a CSV path.
         const auto* path = std::getenv("IRRITATOR_DAMA_CLOSED_LOOP_CSV");
         if (not path or *path == '\0') {
             std::puts("closed loop campaign skipped: "
@@ -2871,150 +3714,276 @@ int main(int argc, const char* argv[])
             return;
         }
 
-        auto* csv = std::fopen(path, "w");
-        expect(fatal(csv != nullptr));
+        using policy       = closed_loop_policy;
+        using theta        = closed_loop_theta;
+        constexpr auto nan = std::numeric_limits<double>::quiet_NaN();
 
-        fmt::print(
-          csv, "configuration,parameter,replication,error,L,L_before,"
-               "L_burst,L_after,frac_mu2,cost,U,switches,detect_up,"
-               "detect_down,decisions,total_ms,ms_per_decision,choices_before,"
-               "choices_burst,choices_after\n");
+        // ---- 2. The grid of thresholds on the seeds 1 to 30.
+        struct grid_entry {
+            int    up;
+            int    down;
+            double U;
+        };
+        std::vector<grid_entry> grid;
+        {
+            auto* grid_csv = [] {
+                const auto* p = std::getenv("IRRITATOR_DAMA_GRID_CSV");
+                return p and *p ? std::fopen(p, "w") : nullptr;
+            }();
+            if (grid_csv)
+                fmt::print(grid_csv, "up,down,seed,U,L,frac_mu2,switches\n");
 
-        using policy = closed_loop_policy;
+            for (const int up : { 1, 2, 3, 4, 5, 6, 8 }) {
+                for (int down = 0; down < up; ++down) {
+                    closed_loop_model        m;
+                    const closed_loop_config cfg{ .name   = "grid",
+                                                  .policy = policy::hysteresis,
+                                                  .up     = up,
+                                                  .down   = down };
+                    build_closed_loop(m, cfg);
 
-        const closed_loop_config configs[] = {
-            { .name = "dama", .parameter = "W=25" },
-            { .name            = "dama_empty",
-              .parameter       = "W=25 no n_B",
-              .initial_clients = false },
-            { .name = "dama_W10", .parameter = "W=10", .window = 10.0 },
-            { .name = "dama_W50", .parameter = "W=50", .window = 50.0 },
-            { .name      = "no_omega_b",
-              .parameter = "epsilon=1e9",
-              .epsilon   = 1e9 },
-            { .name = "no_omega_theta", .parameter = "eta=0", .eta = 0.0 },
-            { .name = "no_bounds", .parameter = "no bounds", .bounds = false },
-            { .name = "mu1", .parameter = "", .policy = policy::mu1 },
-            { .name = "mu2", .parameter = "", .policy = policy::mu2 },
-            { .name      = "hysteresis_3_1",
-              .parameter = "up=3 down=1",
-              .policy    = policy::hysteresis,
-              .up        = 3,
-              .down      = 1 },
-            { .name      = "hysteresis_5_2",
-              .parameter = "up=5 down=2",
-              .policy    = policy::hysteresis,
-              .up        = 5,
-              .down      = 2 },
-            { .name      = "hysteresis_8_3",
-              .parameter = "up=8 down=3",
-              .policy    = policy::hysteresis,
-              .up        = 8,
-              .down      = 3 },
-            { .name = "dama_policy", .parameter = "T_d=4", .policies = true },
-            { .name      = "dama_policy_T16",
-              .parameter = "T_d=16",
-              .policies  = true,
-              .decision  = 16.0 },
-            { .name      = "dama_policy_no_omega_b",
-              .parameter = "T_d=4 epsilon=1e9",
-              .epsilon   = 1e9,
-              .policies  = true },
+                    double sum = 0;
+                    for (int seed = 1; seed <= 30; ++seed) {
+                        const auto r = run_closed_loop(
+                          m, cfg, static_cast<irt::u64>(seed), 2000.0);
+                        sum += r.U / 30.0;
+                        if (grid_csv)
+                            fmt::print(grid_csv,
+                                       "{},{},{},{:.6f},{:.6f},"
+                                       "{:.6f},{}\n",
+                                       up, down, seed, r.U, r.L, r.frac_mu2,
+                                       r.switches);
+                    }
+                    grid.push_back({ up, down, sum });
+                }
+            }
+
+            if (grid_csv)
+                std::fclose(grid_csv);
+        }
+
+        std::sort(grid.begin(), grid.end(),
+                  [](const auto& a, const auto& b) { return a.U < b.U; });
+
+        fmt::print("grid of thresholds (seeds 1-30), best first:\n");
+        for (const auto& g : grid)
+            fmt::print("| ({}, {}) | {:.4f} |\n", g.up, g.down, g.U);
+
+        const auto best_up   = grid[0].up;
+        const auto best_down = grid[0].down;
+        const auto best_name = fmt::format("up={} down={}", best_up, best_down);
+
+        const irt::real grid_up[]   = { 1e9, -1,
+                                        static_cast<irt::real>(grid[0].up),
+                                        static_cast<irt::real>(grid[1].up),
+                                        static_cast<irt::real>(grid[2].up) };
+        const irt::real grid_down[] = { 1e9, -2,
+                                        static_cast<irt::real>(grid[0].down),
+                                        static_cast<irt::real>(grid[1].down),
+                                        static_cast<irt::real>(grid[2].down) };
+        const auto      grid_name   = fmt::format(
+          "({},{}) ({},{}) ({},{})", grid[0].up, grid[0].down, grid[1].up,
+          grid[1].down, grid[2].up, grid[2].down);
+
+        // ---- 1, 3, 4: the configurations and their seeds.
+        struct run_set {
+            closed_loop_config cfg;
+            int                first_seed;
+            int                runs;
+            std::string        parameter;
         };
 
-        constexpr int    runs = 30;
-        constexpr double t_29 = 2.0452; // Student, 0.975, 29 freedoms.
-        constexpr auto   nan  = std::numeric_limits<double>::quiet_NaN();
+        const run_set sets[] = {
+            { { .name = "dama" }, 1, 100, "W=25" },
+            { { .name = "dama_policy", .policies = true }, 1, 100, "T_d=4" },
+            { { .name = "dama_policy_T16", .policies = true, .decision = 16.0 },
+              1,
+              100,
+              "T_d=16" },
+            { { .name     = "dama_policy_no_omega_b",
+                .epsilon  = 1e9,
+                .policies = true },
+              1,
+              100,
+              "epsilon=1e9" },
+            { { .name   = "hysteresis_3_1",
+                .policy = policy::hysteresis,
+                .up     = 3,
+                .down   = 1 },
+              1,
+              100,
+              "up=3 down=1" },
+            { { .name   = "hysteresis_best",
+                .policy = policy::hysteresis,
+                .up     = best_up,
+                .down   = best_down },
+              1,
+              100,
+              best_name },
+            { { .name   = "belief_threshold",
+                .policy = policy::belief_threshold,
+                .up     = 3,
+                .down   = 1 },
+              1,
+              100,
+              "up=3 down=1" },
+            { { .name   = "belief_threshold_best",
+                .policy = policy::belief_threshold,
+                .up     = best_up,
+                .down   = best_down },
+              1,
+              100,
+              best_name },
+            { { .name = "grad_with_C", .theta = theta::gradient_with_c },
+              1,
+              100,
+              "eta=0.01 [0.05, 5]" },
+            { { .name         = "dama_policy_grid",
+                .policies     = true,
+                .actions_up   = grid_up,
+                .actions_down = grid_down },
+              31,
+              100,
+              grid_name },
+            { { .name   = "hysteresis_best_31_130",
+                .policy = policy::hysteresis,
+                .up     = best_up,
+                .down   = best_down },
+              31,
+              100,
+              best_name },
+            { { .name = "grad_without_C", .theta = theta::gradient_without_c },
+              1,
+              30,
+              "eta=0.01" },
+            { { .name = "halving_with_C", .policies = true, .halving = true },
+              1,
+              30,
+              "T_d in [1, 16]" },
+            { { .name           = "halving_without_C",
+                .policies       = true,
+                .halving        = true,
+                .halving_bounds = false },
+              1,
+              30,
+              "T_d unbounded" },
+        };
 
-        const auto ci = [&](std::vector<double> v) {
+        auto* csv = std::fopen(path, "w");
+        expect(fatal(csv != nullptr));
+        fmt::print(csv,
+                   "configuration,parameter,replication,seed,failed,error_code,"
+                   "failure_time,L,L_before,L_burst,L_after,frac_mu2,cost,U,"
+                   "switches,detect_up,detect_down,decisions,total_ms,"
+                   "ms_per_decision,reset_ms_per_decision,run_ms_per_decision,"
+                   "eval_ms_per_decision,inner_transitions_per_decision,"
+                   "active_projections,td_min,lambda_min,lambda_max,"
+                   "first_negative_t,lambda_before_negative,"
+                   "lambda_after_negative,choices_before,choices_burst,"
+                   "choices_after\n");
+
+        const auto opt = [](const double x) {
+            return std::isnan(x) ? std::string() : fmt::format("{:.6g}", x);
+        };
+
+        std::vector<std::vector<double>>             u_of(std::size(sets));
+        std::vector<std::vector<closed_loop_result>> all(std::size(sets));
+
+        for (std::size_t c = 0; c < std::size(sets); ++c) {
+            const auto& set = sets[c];
+
+            closed_loop_model m;
+            build_closed_loop(m, set.cfg);
+
+            for (int rep = 0; rep < set.runs; ++rep) {
+                const auto seed = static_cast<irt::u64>(set.first_seed + rep);
+
+                // A kernel error is a result, not a failure of the test.
+                const auto callback    = irt::on_error_callback;
+                irt::on_error_callback = nullptr;
+                const auto r = run_closed_loop(m, set.cfg, seed, 2000.0);
+                irt::on_error_callback = callback;
+
+                const auto failed = static_cast<bool>(r.error) or r.zeno;
+                const auto d      = static_cast<double>(r.stats.decisions);
+                const auto per    = [&](irt::u64 ns) {
+                    return d > 0 ? static_cast<double>(ns) / 1e6 / d : nan;
+                };
+
+                const auto choices = [&](int phase) {
+                    std::string out;
+                    for (std::size_t i = 0; i < set.cfg.actions_up.size(); ++i)
+                        out += fmt::format("{}{}", i ? " " : "",
+                                           r.choices[phase][i]);
+                    return set.cfg.policies ? out : std::string();
+                };
+
+                fmt::print(
+                  csv,
+                  "{},{},{},{},{},{},{},{:.6f},{:.6f},{:.6f},{:.6f},{:.6f},"
+                  "{:.6f},{},{},{},{},{},{:.3f},{},{},{},{},{},{},{},{},{},{},"
+                  "{},{},{},{},{}\n",
+                  set.cfg.name, set.parameter, rep + 1, seed, failed ? 1 : 0,
+                  r.zeno ? "zeno-guard" : error_name(r.error),
+                  opt(r.failure_time), r.L, r.L_phase[0], r.L_phase[1],
+                  r.L_phase[2], r.frac_mu2, r.cost,
+                  failed ? std::string() : fmt::format("{:.6f}", r.U),
+                  r.switches, opt(r.detect_up), opt(r.detect_down), r.decisions,
+                  r.total_ms,
+                  opt(r.decisions > 0 ? r.total_ms / r.decisions : nan),
+                  opt(per(r.stats.reset_ns)), opt(per(r.stats.run_ns)),
+                  opt(per(r.stats.eval_ns)),
+                  opt(d > 0 ? static_cast<double>(r.stats.transitions) / d
+                            : nan),
+                  set.cfg.theta == theta::gradient_with_c
+                    ? fmt::format("{}", r.projections)
+                    : std::string(),
+                  opt(r.td_min), opt(r.lambda_min), opt(r.lambda_max),
+                  opt(r.first_negative_t), opt(r.negative_before),
+                  opt(r.negative_after), choices(0), choices(1), choices(2));
+                std::fflush(csv);
+
+                u_of[c].push_back(failed ? nan : r.U);
+                all[c].push_back(r);
+            }
+        }
+        std::fclose(csv);
+
+        // ---- Summary.
+        const auto mean_ci = [](std::vector<double> v) {
             std::erase_if(v, [](double x) { return std::isnan(x); });
             if (v.size() < 2)
-                return std::pair{ v.empty() ? nan : v[0], nan };
+                return std::pair{ v.empty() ? std::nan("") : v[0],
+                                  std::nan("") };
             double m = 0;
             for (const auto x : v)
                 m += x / static_cast<double>(v.size());
             double sq = 0;
             for (const auto x : v)
                 sq += (x - m) * (x - m);
-            const auto sd = std::sqrt(sq / static_cast<double>(v.size() - 1));
-            return std::pair{ m, t_29 * sd /
-                                   std::sqrt(static_cast<double>(v.size())) };
+            const auto n = static_cast<double>(v.size());
+            return std::pair{ m,
+                              1.96 * std::sqrt(sq / (n - 1.0)) / std::sqrt(n) };
         };
 
         const auto cell = [&](const std::vector<double>& v) {
-            const auto [m, h] = ci(v);
+            const auto [m, h] = mean_ci(v);
             return std::isnan(h) ? fmt::format("{:.3f}", m)
                                  : fmt::format("{:.3f} ± {:.3f}", m, h);
         };
 
-        // The choices of a phase: the counts of (mu1) (mu2) (3,1) (5,2)
-        // (8,3), separated by a space.
-        const auto choices = [](const closed_loop_result& r, int phase) {
-            return fmt::format("{} {} {} {} {}", r.choices[phase][0],
-                               r.choices[phase][1], r.choices[phase][2],
-                               r.choices[phase][3], r.choices[phase][4]);
-        };
-
-        // The choices of each policy configuration, by phase.
-        std::vector<std::array<std::array<long, 5>, 3>> total_choices(
-          std::size(configs));
-
-        // U of each replication, NaN after a kernel error.
-        std::vector<std::vector<double>> u_of(std::size(configs));
-
-        fmt::print("| configuration | L | L burst | L after | frac mu2 | U | "
-                   "switches | detect up | detect down | ms/decision | "
-                   "errors |\n");
-
-        for (std::size_t c = 0; c < std::size(configs); ++c) {
-            const auto& cfg = configs[c];
-
-            closed_loop_model m;
-            build_closed_loop(m, cfg);
-
-            std::vector<double> L, Lb, La, mu2, sw, up, down, ms;
-            int                 errors = 0, missed_up = 0, missed_down = 0;
-
-            for (int rep = 1; rep <= runs; ++rep) {
-                // A kernel error is a result, not a failure.
-                const auto callback    = irt::on_error_callback;
-                irt::on_error_callback = nullptr;
-                const auto r = run_closed_loop(m, static_cast<irt::u64>(rep),
-                                               2000.0);
-                irt::on_error_callback = callback;
-
-                const auto ok           = r.error == irt::error_code{};
-                const auto per_decision = r.decisions > 0
-                                            ? r.total_ms /
-                                                static_cast<double>(r.decisions)
-                                            : nan;
-                const auto opt          = [](const double x) {
-                    return std::isnan(x) ? std::string()
-                                                  : fmt::format("{:.3f}", x);
-                };
-
-                fmt::print(csv,
-                           "{},{},{},{},{:.6f},{:.6f},{:.6f},{:.6f},{:.6f},"
-                           "{:.6f},{:.6f},{},{},{},{},{:.3f},{},{},{},{}\n",
-                           cfg.name, cfg.parameter, rep,
-                           ok ? "" : "kernel-error", r.L, r.L_phase[0],
-                           r.L_phase[1], r.L_phase[2], r.frac_mu2, r.cost, r.U,
-                           r.switches, opt(r.detect_up), opt(r.detect_down),
-                           r.decisions, r.total_ms,
-                           std::isnan(per_decision)
-                             ? std::string()
-                             : fmt::format("{:.4f}", per_decision),
-                           choices(r, 0), choices(r, 1), choices(r, 2));
-
-                u_of[c].push_back(ok ? r.U : nan);
-                for (int p = 0; p < 3; ++p)
-                    for (int i = 0; i < 5; ++i)
-                        total_choices[c][p][i] += r.choices[p][i];
-                if (not ok) {
-                    ++errors;
+        fmt::print("\n| configuration | seeds | failed | U | L | L burst | "
+                   "L after | frac mu2 | switches | detect up | detect down | "
+                   "reset ms | run ms | eval ms | transitions/decision |\n");
+        for (std::size_t c = 0; c < std::size(sets); ++c) {
+            std::vector<double> L, Lb, La, mu2, sw, up, down, rs, rn, ev, tr;
+            int                 failed = 0;
+            for (const auto& r : all[c]) {
+                if (r.error or r.zeno) {
+                    ++failed;
                     continue;
                 }
-
+                const auto d = static_cast<double>(r.stats.decisions);
                 L.push_back(r.L);
                 Lb.push_back(r.L_phase[1]);
                 La.push_back(r.L_phase[2]);
@@ -3022,71 +3991,114 @@ int main(int argc, const char* argv[])
                 sw.push_back(r.switches);
                 up.push_back(r.detect_up);
                 down.push_back(r.detect_down);
-                ms.push_back(per_decision);
-                missed_up += std::isnan(r.detect_up);
-                missed_down += std::isnan(r.detect_down);
-            }
-
-            fmt::print("| {} | {} | {} | {} | {} | {} | {} | {} ({} none) | "
-                       "{} ({} none) | {} | {} |\n",
-                       cfg.name, cell(L), cell(Lb), cell(La), cell(mu2),
-                       cell(u_of[c]), cell(sw), cell(up), missed_up, cell(down),
-                       missed_down, cell(ms), errors);
-        }
-
-        std::fclose(csv);
-
-        // The paired differences of U with the best hysteresis.
-        std::size_t best   = 0;
-        auto        best_u = std::numeric_limits<double>::max();
-        for (std::size_t c = 0; c < std::size(configs); ++c) {
-            if (configs[c].policy != policy::hysteresis)
-                continue;
-            if (const auto u = ci(u_of[c]).first; u < best_u) {
-                best_u = u;
-                best   = c;
-            }
-        }
-
-        const auto paired = [&](const std::size_t ref) {
-            fmt::print("\npaired U - U({}):\n| configuration | mean ± 95% | "
-                       "wins |\n",
-                       configs[ref].name);
-            for (std::size_t c = 0; c < std::size(configs); ++c) {
-                std::vector<double> d;
-                int                 wins = 0;
-                for (int i = 0; i < runs; ++i) {
-                    const auto x = u_of[c][i] - u_of[ref][i];
-                    d.push_back(x);
-                    wins += x < 0;
+                if (d > 0) {
+                    rs.push_back(static_cast<double>(r.stats.reset_ns) / 1e6 /
+                                 d);
+                    rn.push_back(static_cast<double>(r.stats.run_ns) / 1e6 / d);
+                    ev.push_back(static_cast<double>(r.stats.eval_ns) / 1e6 /
+                                 d);
+                    tr.push_back(static_cast<double>(r.stats.transitions) / d);
                 }
-                fmt::print("| {} | {} | {}/{} |\n", configs[c].name, cell(d),
-                           wins, runs);
             }
+            fmt::print("| {} | {}-{} | {} | {} | {} | {} | {} | {} | {} | {} | "
+                       "{} | {} | {} | {} | {} |\n",
+                       sets[c].cfg.name, sets[c].first_seed,
+                       sets[c].first_seed + sets[c].runs - 1, failed,
+                       cell(u_of[c]), cell(L), cell(Lb), cell(La), cell(mu2),
+                       cell(sw), cell(up), cell(down), cell(rs), cell(rn),
+                       cell(ev), cell(tr));
+        }
+
+        // ---- The paired comparisons.
+        const auto index = [&](std::string_view name) {
+            for (std::size_t c = 0; c < std::size(sets); ++c)
+                if (sets[c].cfg.name == name)
+                    return c;
+            return std::size_t{ 0 };
         };
 
-        paired(best);
-        paired(0); // dama
+        const std::pair<std::string_view, std::string_view> pairs[] = {
+            { "dama_policy", "hysteresis_3_1" },
+            { "dama_policy", "hysteresis_best" },
+            { "dama_policy", "belief_threshold" },
+            { "dama_policy", "belief_threshold_best" },
+            { "dama_policy_grid", "hysteresis_best_31_130" },
+            { "dama_policy", "dama_policy_no_omega_b" },
+            { "dama_policy_no_omega_b", "hysteresis_3_1" },
+            { "dama", "hysteresis_3_1" },
+            { "grad_with_C", "dama" },
+        };
 
-        fmt::print("\nchoices of the threshold pairs (% of the decisions "
-                   "of the phase): mu1 | mu2 | (3,1) | (5,2) | (8,3)\n");
-        for (std::size_t c = 0; c < std::size(configs); ++c) {
-            if (not configs[c].policies)
+        std::vector<paired_test> tests;
+        for (const auto& [a, b] : pairs)
+            tests.push_back(compare(u_of[index(a)], u_of[index(b)]));
+        holm(tests);
+
+        fmt::print("\n| comparison | n | mean dU ± 95% | first better | "
+                   "p t | p sign | p Holm (t) |\n");
+        for (std::size_t i = 0; i < tests.size(); ++i)
+            fmt::print("| {} - {} | {} | {:+.4f} ± {:.4f} | {}/{} | {:.2e} | "
+                       "{:.2e} | {:.2e} |\n",
+                       pairs[i].first, pairs[i].second, tests[i].n,
+                       tests[i].mean, tests[i].half, tests[i].wins, tests[i].n,
+                       tests[i].p_t, tests[i].p_sign, tests[i].p_t_holm);
+
+        // ---- The choices of the policy agents.
+        fmt::print("\nchoices of the actions (% of the decisions of the "
+                   "phase):\n");
+        for (std::size_t c = 0; c < std::size(sets); ++c) {
+            if (not sets[c].cfg.policies)
                 continue;
-
             for (int p = 0; p < 3; ++p) {
-                long n = 0;
-                for (const auto x : total_choices[c][p])
-                    n += x;
-
-                fmt::print("| {} | {} |", configs[c].name,
+                long total               = 0;
+                long count[max_policies] = {};
+                for (const auto& r : all[c])
+                    for (std::size_t i = 0; i < sets[c].cfg.actions_up.size();
+                         ++i) {
+                        count[i] += r.choices[p][i];
+                        total += r.choices[p][i];
+                    }
+                fmt::print("| {} | {} |", sets[c].cfg.name,
                            p == 0   ? "before"
                            : p == 1 ? "burst"
                                     : "after");
-                for (const auto x : total_choices[c][p])
-                    fmt::print(" {:.1f} |",
-                               n ? 100.0 * static_cast<double>(x) / n : 0.0);
+                for (std::size_t i = 0; i < sets[c].cfg.actions_up.size(); ++i)
+                    fmt::print(" ({:g},{:g}) {:.1f} |",
+                               sets[c].cfg.actions_up[i],
+                               sets[c].cfg.actions_down[i],
+                               total ? 100.0 * count[i] / total : 0.0);
                 fmt::print("\n");
+            }
+        }
+
+        // ---- The failures of grad_without_C and halving.
+        for (const auto* name : { "grad_without_C", "halving_with_C",
+                                  "halving_without_C", "grad_with_C" }) {
+            const auto c      = index(name);
+            int        failed = 0;
+            for (const auto& r : all[c])
+                failed += r.error or r.zeno;
+            fmt::print("\n{}: {} failed runs on {}\n", name, failed,
+                       all[c].size());
+            for (std::size_t i = 0; i < all[c].size(); ++i) {
+                const auto& r = all[c][i];
+                if (std::string_view(name).starts_with("grad"))
+                    fmt::print("  seed {}: {} t={} lambda_end={:.4g} "
+                               "lambda in [{:.4g}, {:.4g}] first<=0 t={} "
+                               "({:.4g} -> {:.4g}) projections={}\n",
+                               sets[c].first_seed + i,
+                               r.zeno ? "zeno-guard" : error_name(r.error),
+                               r.failure_time, r.lambda_at_end, r.lambda_min,
+                               r.lambda_max, r.first_negative_t,
+                               r.negative_before, r.negative_after,
+                               r.projections);
+                else
+                    fmt::print("  seed {}: {} t={} td_min={:g} td_end={:g} "
+                               "decisions={} steps={} U={:.4f}\n",
+                               sets[c].first_seed + i,
+                               r.zeno ? "zeno-guard" : error_name(r.error),
+                               r.failure_time, r.td_min, r.td_end, r.decisions,
+                               r.steps, r.U);
             }
         }
     };
