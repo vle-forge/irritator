@@ -1202,83 +1202,122 @@ static void fill_gradient(irt::hierarchical_state_machine& m,
     st[7].if_transition = 1u;
 }
 
-/// C for the gradient: the belief (a period, port 0) gives lambda_B = 1 /
-/// period (0.4 before the first belief), lambda (port 1) is projected on
-/// [0.05, 5] (i1 counts the active projections), the fusion 0.8 lambda_B +
-/// 0.2 lambda goes out on port 0 as a period.
-static void fill_gradient_fusion(irt::hierarchical_state_machine& m) noexcept
+/// Omega_theta by gradient and C, as in the article: at each inter-arrival
+/// a, lambda_o = theta - eta 2 (a - 1/theta) / theta^2 from the last
+/// decision theta of C, then theta = proj([0.05, 5], 0.8 lambda_B + 0.2
+/// lambda_o) with lambda_B = 1 / the belief (port 1, 0.4 before the first
+/// one). r1 is theta: the state of the gradient never leaves [0.05, 5]. i1
+/// counts the active projections, lambda_o goes out on port 1, the period
+/// 1 / theta on port 0.
+///
+/// The stopwatch (a timer armed at 1e6) is the super state 1: a belief is
+/// consumed by its sub state 2 and keeps the timer, an arrival is not and
+/// reaches the state 1 which reads the remaining time.
+static void fill_projected_gradient(irt::hierarchical_state_machine& m,
+                                    const irt::real eta) noexcept
 {
     constexpr auto none = irt::hierarchical_state_machine::invalid_state_id;
 
-    m.constants[0] = 0.05;
-    m.constants[1] = 5.0;
-    m.constants[2] = closed_loop_parameters::w_belief;
-    m.constants[3] = closed_loop_parameters::w_slow;
-    m.constants[4] = 1.0 / closed_loop_parameters::prior_period;
-    m.constants[5] = 1.0;
+    m.constants[0] = 1e6;
+    m.constants[1] = 2.0 * eta;
+    m.constants[2] = 1.0;
+    m.constants[3] = 1.0 / closed_loop_parameters::prior_period;
+    m.constants[4] = closed_loop_parameters::w_belief;
+    m.constants[5] = closed_loop_parameters::w_slow;
+    m.constants[6] = 0.05;
+    m.constants[7] = 5.0;
 
     auto& st = m.states;
 
     expect(!!m.set_state(0u, none, 1u));
 
-    expect(!!m.set_state(1u, 0u)); // a belief or a lambda
-    st[1].condition.set(0b1000u, 0b1000u);
-    st[1].if_transition   = 2u;
-    st[1].else_transition = 2u;
+    expect(!!m.set_state(1u, 0u, 2u)); // the stopwatch
+    st[1].condition.set_timer();
+    st[1].if_transition   = 1u;
+    st[1].else_transition = 3u;
 
-    expect(!!m.set_state(2u, 0u));
-    st[2].condition.set_equal_to(hsm_var::port_0, 0.0f);
-    st[2].if_transition   = 3u;
-    st[2].else_transition = 4u;
+    expect(!!m.set_state(2u, 1u)); // a belief: kept on the port 1
+    st[2].condition.set(0b0100u, 0b0100u);
+    st[2].if_action.set_reset();
 
-    expect(!!m.set_state(3u, 0u)); // no belief yet: the prior
-    st[3].enter_action.set_affect(hsm_var::var_r2, hsm_var::hsm_constant_4);
-    st[3].if_transition = 5u;
+    expect(!!m.set_state(3u, 0u)); // r2 = a
+    st[3].enter_action.set_affect(hsm_var::var_r2, hsm_var::hsm_constant_0);
+    st[3].exit_action.set_minus(hsm_var::var_r2, hsm_var::var_timer);
+    st[3].if_transition = 4u;
 
-    expect(!!m.set_state(4u, 0u)); // lambda_B
-    st[4].enter_action.set_affect(hsm_var::var_r2, hsm_var::hsm_constant_5);
-    st[4].exit_action.set_divides(hsm_var::var_r2, hsm_var::port_0);
+    expect(!!m.set_state(4u, 0u)); // r2 = a theta - 1
+    st[4].enter_action.set_multiplies(hsm_var::var_r2, hsm_var::var_r1);
+    st[4].exit_action.set_minus(hsm_var::var_r2, hsm_var::hsm_constant_2);
     st[4].if_transition = 5u;
 
     expect(!!m.set_state(5u, 0u));
-    st[5].enter_action.set_multiplies(hsm_var::var_r2, hsm_var::hsm_constant_2);
-    st[5].exit_action.set_affect(hsm_var::var_r1, hsm_var::port_1);
+    st[5].enter_action.set_divides(hsm_var::var_r2, hsm_var::var_r1);
+    st[5].exit_action.set_divides(hsm_var::var_r2, hsm_var::var_r1);
     st[5].if_transition = 6u;
 
-    expect(!!m.set_state(6u, 0u));
-    st[6].condition.set_less(hsm_var::var_r1, hsm_var::hsm_constant_0);
-    st[6].if_transition   = 7u;
-    st[6].else_transition = 8u;
+    expect(!!m.set_state(6u, 0u)); // r2 = 2 eta (a theta - 1) / theta^3
+    st[6].enter_action.set_divides(hsm_var::var_r2, hsm_var::var_r1);
+    st[6].exit_action.set_multiplies(hsm_var::var_r2, hsm_var::hsm_constant_1);
+    st[6].if_transition = 7u;
 
-    expect(!!m.set_state(7u, 0u));
-    st[7].enter_action.set_affect(hsm_var::var_r1, hsm_var::hsm_constant_0);
-    st[7].exit_action.set_plus(hsm_var::var_i1, 1);
-    st[7].if_transition = 10u;
+    expect(!!m.set_state(7u, 0u)); // r1 = lambda_o
+    st[7].enter_action.set_minus(hsm_var::var_r1, hsm_var::var_r2);
+    st[7].exit_action.set_output(hsm_var::port_1, hsm_var::var_r1);
+    st[7].if_transition = 8u;
 
-    expect(!!m.set_state(8u, 0u));
-    st[8].condition.set_greater(hsm_var::var_r1, hsm_var::hsm_constant_1);
+    expect(!!m.set_state(8u, 0u)); // no belief yet: the prior
+    st[8].condition.set_equal_to(hsm_var::port_1, 0.0f);
     st[8].if_transition   = 9u;
     st[8].else_transition = 10u;
 
     expect(!!m.set_state(9u, 0u));
-    st[9].enter_action.set_affect(hsm_var::var_r1, hsm_var::hsm_constant_1);
-    st[9].exit_action.set_plus(hsm_var::var_i1, 1);
-    st[9].if_transition = 10u;
+    st[9].enter_action.set_affect(hsm_var::var_r2, hsm_var::hsm_constant_3);
+    st[9].if_transition = 11u;
 
-    expect(!!m.set_state(10u, 0u)); // 0.8 lambda_B + 0.2 lambda
-    st[10].enter_action.set_multiplies(hsm_var::var_r1,
-                                       hsm_var::hsm_constant_3);
-    st[10].exit_action.set_plus(hsm_var::var_r2, hsm_var::var_r1);
+    expect(!!m.set_state(10u, 0u)); // lambda_B
+    st[10].enter_action.set_affect(hsm_var::var_r2, hsm_var::hsm_constant_2);
+    st[10].exit_action.set_divides(hsm_var::var_r2, hsm_var::port_1);
     st[10].if_transition = 11u;
 
-    expect(!!m.set_state(11u, 0u)); // the period
-    st[11].enter_action.set_affect(hsm_var::var_r1, hsm_var::hsm_constant_5);
-    st[11].exit_action.set_divides(hsm_var::var_r1, hsm_var::var_r2);
+    expect(!!m.set_state(11u, 0u)); // 0.8 lambda_B, 0.2 lambda_o
+    st[11].enter_action.set_multiplies(hsm_var::var_r2,
+                                       hsm_var::hsm_constant_4);
+    st[11].exit_action.set_multiplies(hsm_var::var_r1, hsm_var::hsm_constant_5);
     st[11].if_transition = 12u;
 
     expect(!!m.set_state(12u, 0u));
-    st[12].enter_action.set_output(hsm_var::port_0, hsm_var::var_r1);
-    st[12].if_transition = 1u;
+    st[12].enter_action.set_plus(hsm_var::var_r1, hsm_var::var_r2);
+    st[12].if_transition = 13u;
+
+    expect(!!m.set_state(13u, 0u)); // the projection
+    st[13].condition.set_less(hsm_var::var_r1, hsm_var::hsm_constant_6);
+    st[13].if_transition   = 14u;
+    st[13].else_transition = 15u;
+
+    expect(!!m.set_state(14u, 0u));
+    st[14].enter_action.set_affect(hsm_var::var_r1, hsm_var::hsm_constant_6);
+    st[14].exit_action.set_plus(hsm_var::var_i1, 1);
+    st[14].if_transition = 17u;
+
+    expect(!!m.set_state(15u, 0u));
+    st[15].condition.set_greater(hsm_var::var_r1, hsm_var::hsm_constant_7);
+    st[15].if_transition   = 16u;
+    st[15].else_transition = 17u;
+
+    expect(!!m.set_state(16u, 0u));
+    st[16].enter_action.set_affect(hsm_var::var_r1, hsm_var::hsm_constant_7);
+    st[16].exit_action.set_plus(hsm_var::var_i1, 1);
+    st[16].if_transition = 17u;
+
+    expect(!!m.set_state(17u, 0u)); // the period 1 / theta
+    st[17].enter_action.set_affect(hsm_var::var_r2, hsm_var::hsm_constant_2);
+    st[17].exit_action.set_divides(hsm_var::var_r2, hsm_var::var_r1);
+    st[17].if_transition = 18u;
+
+    expect(!!m.set_state(18u, 0u)); // send it, restart the stopwatch
+    st[18].enter_action.set_output(hsm_var::port_0, hsm_var::var_r2);
+    st[18].exit_action.set_affect(hsm_var::var_timer, hsm_var::hsm_constant_0);
+    st[18].if_transition = 1u;
 }
 
 /// Without C: the period 1 / lambda (port 0) goes out as is.
@@ -1517,9 +1556,9 @@ static void build_closed_loop(closed_loop_model&        m,
     });
     const auto gradient_hsm = hsm(
       "gradient.irt", [](auto& machine) { fill_gradient(machine, 0.01); });
-    const auto gradient_fusion = hsm("gradient-fusion.irt", [](auto& machine) {
-        fill_gradient_fusion(machine);
-    });
+    const auto projected_gradient = hsm(
+      "projected-gradient.irt",
+      [](auto& machine) { fill_projected_gradient(machine, 0.01); });
     const auto inverse         = hsm("inverse.irt",
                                      [](auto& machine) { fill_inverse(machine); });
     const auto clock_hsm       = hsm("clock.irt",
@@ -1691,13 +1730,13 @@ static void build_closed_loop(closed_loop_model&        m,
             } break;
 
             case T::gradient_with_c: {
-                auto& g = hsm_wrapper(gradient_hsm, 0, marker_gradient,
-                                      1.0 / P::prior_period, 0.0);
-                auto& c = hsm_wrapper(gradient_fusion, 0, marker_fusion, 0.0,
-                                      0.0);
-                arrivals_to(g, 0);
-                connect(omega, 0, c, 0);
-                connect(g, 0, c, 1);
+                // The stopwatch starts at t = 0 with the timer of 1e6.
+                auto& c = gen.alloc(irt::dynamics_type::hsm_wrapper);
+                param(c).set_hsm_wrapper(ordinal(projected_gradient));
+                param(c).set_hsm_wrapper(0, marker_fusion,
+                                         1.0 / P::prior_period, 0.0, 1e6);
+                arrivals_to(c, 0);
+                connect(omega, 0, c, 1);
                 connect(c, 0, sim_w, 2 + lambda_pos);
             } break;
 
@@ -1801,6 +1840,12 @@ struct closed_loop_result {
     double   negative_before  = std::numeric_limits<double>::quiet_NaN();
     double   negative_after   = std::numeric_limits<double>::quiet_NaN();
     irt::i32 projections      = 0; //!< Active projections of C.
+    double   theta_min        = std::numeric_limits<double>::quiet_NaN();
+    double   theta_max        = std::numeric_limits<double>::quiet_NaN();
+
+    /// After a failure of the wrapper: the error of the initialization of
+    /// its sub-simulation, which the wrapper replaces by its own code.
+    irt::error_code inner_error;
 
     // Omega_pi.
     double td_min = std::numeric_limits<double>::quiet_NaN();
@@ -1923,7 +1968,9 @@ static closed_loop_result run_closed_loop(
     double area          = 0;
     double area_phase[3] = { 0, 0, 0 };
     double time_mu2      = 0;
-    double lambda_prev   = gradient ? gradient->exec.r1 : 0.0;
+    double lambda_prev   = gradient     ? gradient->exec.r1
+                           : c_gradient ? c_gradient->exec.r1
+                                        : 0.0;
 
     const auto integrate = [&](const double t) noexcept {
         area += n_prev * (t - t_prev);
@@ -1955,6 +2002,35 @@ static closed_loop_result run_closed_loop(
             }
             lambda_prev     = l;
             r.lambda_at_end = l;
+        }
+
+        // grad_with_C: lambda_o goes out on port 1 (still in the buffer of
+        // the messages after the transition), theta is r1.
+        if (c_gradient) {
+            const auto& e = c_gradient->exec;
+            for (int k = 0; k < e.messages; ++k) {
+                if (e.message_ports[k] != 1)
+                    continue;
+                const auto l = e.message_values[k];
+                r.lambda_min = std::isnan(r.lambda_min)
+                                 ? l
+                                 : std::min(r.lambda_min, l);
+                r.lambda_max = std::isnan(r.lambda_max)
+                                 ? l
+                                 : std::max(r.lambda_max, l);
+                if (std::isnan(r.first_negative_t) and l <= 0.0) {
+                    r.first_negative_t = t;
+                    r.negative_before  = lambda_prev;
+                    r.negative_after   = l;
+                }
+                lambda_prev     = l;
+                r.lambda_at_end = l;
+            }
+
+            r.theta_min = std::isnan(r.theta_min) ? e.r1
+                                                  : std::min(r.theta_min, e.r1);
+            r.theta_max = std::isnan(r.theta_max) ? e.r1
+                                                  : std::max(r.theta_max, e.r1);
         }
 
         if (clock) {
@@ -2030,6 +2106,28 @@ static closed_loop_result run_closed_loop(
         r.projections = c_gradient->exec.i1;
     for (const auto& embed : pj.sim.sims)
         r.stats = embed.stats;
+
+    // The original error: initialize again the first sub-simulation which
+    // fails, with the parameters of the failed decision.
+    if (r.error ==
+        irt::error_code(
+          irt::simulation_errc::
+            simulation_wrapper_embedded_simulation_initialization_error)) {
+        for (auto& embed : pj.sim.sims) {
+            auto& sims = embed.embedded_sims.get<irt::simulation>();
+            for (const auto sub : embed.embedded_sims) {
+                auto& sub_sim = sims[get_index(sub)];
+                if (auto ret = sub_sim.srcs.prepare(); not ret) {
+                    r.inner_error = ret.error();
+                    break;
+                }
+                if (auto ret = sub_sim.initialize(); not ret) {
+                    r.inner_error = ret.error();
+                    break;
+                }
+            }
+        }
+    }
 
     // A failed or stopped run is not finalized: its state can be invalid.
     if (not r.error and not r.zeno)
@@ -2162,6 +2260,38 @@ static void holm(std::vector<paired_test>& tests) noexcept
         tests[order[j]].p_t_holm = running;
     }
 }
+
+/// The mean, the standard deviation and the maximum of the durations of the
+/// decisions of a wrapper, in ms.
+struct decision_times {
+    double n   = 0;
+    double sum = 0; //!< ns
+    double sq  = 0; //!< ns^2
+    double max = 0; //!< ns
+
+    void add(const irt::embedded_simulation::statistics& s) noexcept
+    {
+        n += static_cast<double>(s.decisions);
+        sum += static_cast<double>(s.decision_mark);
+        sq += s.decision_sq_ns;
+        max = std::max(max, static_cast<double>(s.decision_max_ns));
+    }
+
+    double mean_ms() const noexcept
+    {
+        return n > 0 ? sum / n / 1e6 : std::nan("");
+    }
+
+    double sd_ms() const noexcept
+    {
+        return n > 1
+                 ? std::sqrt(std::max(0.0, (sq - sum * sum / n) / (n - 1.0))) /
+                     1e6
+                 : std::nan("");
+    }
+
+    double max_ms() const noexcept { return n > 0 ? max / 1e6 : std::nan(""); }
+};
 
 int main(int argc, const char* argv[])
 {
@@ -3363,6 +3493,12 @@ int main(int argc, const char* argv[])
         expect(r.stats.transitions > r.stats.steps / 2u);
         expect(r.stats.alloc_ns > 0u and r.stats.reset_ns > 0u and
                r.stats.run_ns > 0u and r.stats.eval_ns > 0u);
+
+        // One decision: its duration is the sum of the measures.
+        const auto one = r.stats.reset_ns + r.stats.run_ns + r.stats.eval_ns;
+        expect(eq(r.stats.decision_max_ns, one));
+        expect(eq(r.stats.decision_sq_ns,
+                  static_cast<double>(one) * static_cast<double>(one)));
     };
 
     "simulation_wrapper: the supervisor with 30 replications"_test = [] {
@@ -3408,7 +3544,8 @@ int main(int argc, const char* argv[])
                           "internal_transitions_mean,init_ms_mean,"
                           "alloc_ms_mean,reset_ms_mean,run_ms_mean,"
                           "eval_ms_mean,kernel_transitions_per_decision,"
-                          "run_us_per_sub_simulation\n");
+                          "run_us_per_sub_simulation,decision_ms_sd,"
+                          "decision_ms_max,wrapper_decision_ms_mean\n");
 
           const irt::real mu[]   = { 0.6, 1.2 };
           const irt::real cost[] = { 0.0, 3.0 };
@@ -3440,6 +3577,7 @@ int main(int argc, const char* argv[])
                       std::vector<double> u[2], within[2], transitions[2];
                       std::vector<double> diff, ms;
                       std::vector<double> init, alloc, reset, run, eval, kt;
+                      std::vector<double> decision;
                       int                 correct = 0;
 
                       for (int seed = 1; seed <= runs; ++seed) {
@@ -3488,6 +3626,7 @@ int main(int argc, const char* argv[])
                           run.push_back(r.stats.run_ns / 1e6 / d);
                           eval.push_back(r.stats.eval_ns / 1e6 / d);
                           kt.push_back(r.stats.transitions / d);
+                          decision.push_back(r.stats.decision_max_ns / 1e6);
                       }
 
                       const auto [d_mean, d_sd] = mean_sd(diff);
@@ -3497,19 +3636,24 @@ int main(int argc, const char* argv[])
 
                       for (int sc = 0; sc < 2; ++sc) {
                           const auto [u_mean, u_sd] = mean_sd(u[sc]);
-                          fmt::print(csv,
-                                     "{},{},{},{},{},{},{:.4f},{:.6f},{:.6f},"
-                                     "{:.6f},{:.6f},{:.6f},{:.6f},{:.4f},"
-                                     "{:.1f},{:.4f},{:.4f},{:.4f},{:.4f},"
-                                     "{:.4f},{:.1f},{:.3f}\n",
-                                     lambda, h, R, mu[sc], cost[sc], runs, rate,
-                                     u_mean, u_sd, mean_sd(within[sc]).first,
-                                     d_mean, d_mean - half, d_mean + half,
-                                     ms_mean, mean_sd(transitions[sc]).first,
-                                     mean_sd(init).first, mean_sd(alloc).first,
-                                     mean_sd(reset).first, mean_sd(run).first,
-                                     mean_sd(eval).first, mean_sd(kt).first,
-                                     1e3 * mean_sd(run).first / (2.0 * R));
+                          fmt::print(
+                            csv,
+                            "{},{},{},{},{},{},{:.4f},{:.6f},{:.6f},"
+                            "{:.6f},{:.6f},{:.6f},{:.6f},{:.4f},"
+                            "{:.1f},{:.4f},{:.4f},{:.4f},{:.4f},"
+                            "{:.4f},{:.1f},{:.3f},{:.4f},{:.4f},"
+                            "{:.4f}\n",
+                            lambda, h, R, mu[sc], cost[sc], runs, rate, u_mean,
+                            u_sd, mean_sd(within[sc]).first, d_mean,
+                            d_mean - half, d_mean + half, ms_mean,
+                            mean_sd(transitions[sc]).first, mean_sd(init).first,
+                            mean_sd(alloc).first, mean_sd(reset).first,
+                            mean_sd(run).first, mean_sd(eval).first,
+                            mean_sd(kt).first,
+                            1e3 * mean_sd(run).first / (2.0 * R),
+                            mean_sd(decision).second,
+                            *std::max_element(decision.begin(), decision.end()),
+                            mean_sd(decision).first);
                       }
 
                       fmt::print("{:>6} {:>6} {:>4} {:>7.0f}% {:>9.4f} "
@@ -3631,6 +3775,60 @@ int main(int argc, const char* argv[])
             irt::simulation_errc::
               simulation_wrapper_embedded_simulation_initialization_error));
         expect(eq(r.failure_time, 8.0));
+    };
+
+    "closed_loop: the original error of grad_without_C"_test = [] {
+        // A generator of the projected model with a period from the factor
+        // lambda: Exp(1) times a negative or an infinite period.
+        const auto init = [](const irt::real period) {
+            irt::simulation sim(
+              irt::simulation_reserve_definition(),
+              irt::external_source_reserve_definition{ .random_nb = 1 });
+            const irt::real reals[2] = { 1.0, 0.0 };
+            const irt::i32  ints[2]  = { 0, 0 };
+            auto&           rnd      = sim.srcs.random_sources.alloc(
+              irt::distribution_type::exponential, reals, ints);
+            auto& gen = sim.alloc<irt::generator>();
+            get_p(sim, gen)
+              .clear()
+              .set_generator_ta(irt::source_type::random,
+                                sim.srcs.random_sources.get_id(rnd))
+              .set_generator_ta_scale(period);
+            sim.limits.set_bound(0, 50);
+            expect(fatal(sim.srcs.prepare().has_value()));
+
+            const auto callback    = irt::on_error_callback;
+            irt::on_error_callback = nullptr;
+            const auto ret         = sim.initialize();
+            irt::on_error_callback = callback;
+            return ret ? irt::error_code{} : ret.error();
+        };
+
+        const auto abnormal = irt::error_code(
+          irt::simulation_errc::ta_abnormal);
+        expect(init(-1.0 / 0.0415) == abnormal);
+        expect(init(std::numeric_limits<irt::real>::infinity()) == abnormal);
+        expect(init(2.5) == irt::error_code{});
+
+        // The failed sub-simulation of grad_without_C (seed 11), initialized
+        // again with the parameters of the failed decision.
+        closed_loop_model        m;
+        const closed_loop_config cfg{
+            .name  = "grad_without_C",
+            .theta = closed_loop_theta::gradient_without_c
+        };
+        build_closed_loop(m, cfg);
+
+        const auto callback    = irt::on_error_callback;
+        irt::on_error_callback = nullptr;
+        const auto r           = run_closed_loop(m, cfg, 11u, 2000.0);
+        irt::on_error_callback = callback;
+
+        fmt::print("grad_without_C (seed 11): wrapper {} at t={}, "
+                   "sub-simulation {}\n",
+                   error_name(r.error), r.failure_time,
+                   error_name(r.inner_error));
+        expect(r.inner_error == abnormal);
     };
 
     "closed_loop: Omega_pi without C on the model of theorem 3.9(b)"_test = [] {
@@ -3852,6 +4050,13 @@ int main(int argc, const char* argv[])
               31,
               100,
               grid_name },
+            { { .name   = "belief_threshold_best_31_130",
+                .policy = policy::belief_threshold,
+                .up     = best_up,
+                .down   = best_down },
+              31,
+              100,
+              best_name },
             { { .name   = "hysteresis_best_31_130",
                 .policy = policy::hysteresis,
                 .up     = best_up,
@@ -3887,7 +4092,8 @@ int main(int argc, const char* argv[])
                    "active_projections,td_min,lambda_min,lambda_max,"
                    "first_negative_t,lambda_before_negative,"
                    "lambda_after_negative,choices_before,choices_burst,"
-                   "choices_after\n");
+                   "choices_after,decision_ms_mean,decision_ms_sd,"
+                   "decision_ms_max,theta_min,theta_max,inner_error_code\n");
 
         const auto opt = [](const double x) {
             return std::isnan(x) ? std::string() : fmt::format("{:.6g}", x);
@@ -3917,6 +4123,9 @@ int main(int argc, const char* argv[])
                     return d > 0 ? static_cast<double>(ns) / 1e6 / d : nan;
                 };
 
+                decision_times times;
+                times.add(r.stats);
+
                 const auto choices = [&](int phase) {
                     std::string out;
                     for (std::size_t i = 0; i < set.cfg.actions_up.size(); ++i)
@@ -3929,7 +4138,7 @@ int main(int argc, const char* argv[])
                   csv,
                   "{},{},{},{},{},{},{},{:.6f},{:.6f},{:.6f},{:.6f},{:.6f},"
                   "{:.6f},{},{},{},{},{},{:.3f},{},{},{},{},{},{},{},{},{},{},"
-                  "{},{},{},{},{}\n",
+                  "{},{},{},{},{},{},{},{},{},{},{}\n",
                   set.cfg.name, set.parameter, rep + 1, seed, failed ? 1 : 0,
                   r.zeno ? "zeno-guard" : error_name(r.error),
                   opt(r.failure_time), r.L, r.L_phase[0], r.L_phase[1],
@@ -3947,7 +4156,10 @@ int main(int argc, const char* argv[])
                     : std::string(),
                   opt(r.td_min), opt(r.lambda_min), opt(r.lambda_max),
                   opt(r.first_negative_t), opt(r.negative_before),
-                  opt(r.negative_after), choices(0), choices(1), choices(2));
+                  opt(r.negative_after), choices(0), choices(1), choices(2),
+                  opt(times.mean_ms()), opt(times.sd_ms()), opt(times.max_ms()),
+                  opt(r.theta_min), opt(r.theta_max),
+                  error_name(r.inner_error));
                 std::fflush(csv);
 
                 u_of[c].push_back(failed ? nan : r.U);
@@ -4016,6 +4228,47 @@ int main(int argc, const char* argv[])
                        cell(ev), cell(tr));
         }
 
+        // ---- The time of the decisions, pooled on all the replications.
+        fmt::print("\n| configuration | decisions | ms mean | ms sd | ms max | "
+                   "projections (mean, min, max) | lambda_o min | "
+                   "lambda_o max | theta min | theta max |\n");
+        for (std::size_t c = 0; c < std::size(sets); ++c) {
+            decision_times times;
+            double         proj_sum = 0;
+            int            proj_min = std::numeric_limits<int>::max();
+            int            proj_max = 0;
+            double         l_min = nan, l_max = nan, th_min = nan, th_max = nan;
+            const auto     lo = [](double a, double b) {
+                return std::isnan(a) ? b : std::isnan(b) ? a : std::min(a, b);
+            };
+            const auto hi = [](double a, double b) {
+                return std::isnan(a) ? b : std::isnan(b) ? a : std::max(a, b);
+            };
+
+            for (const auto& r : all[c]) {
+                times.add(r.stats);
+                proj_sum += r.projections;
+                proj_min = std::min(proj_min, r.projections);
+                proj_max = std::max(proj_max, r.projections);
+                l_min    = lo(l_min, r.lambda_min);
+                l_max    = hi(l_max, r.lambda_max);
+                th_min   = lo(th_min, r.theta_min);
+                th_max   = hi(th_max, r.theta_max);
+            }
+
+            const auto gradient = sets[c].cfg.theta != theta::smoothing;
+            fmt::print(
+              "| {} | {:.0f} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
+              sets[c].cfg.name, times.n, opt(times.mean_ms()),
+              opt(times.sd_ms()), opt(times.max_ms()),
+              sets[c].cfg.theta == theta::gradient_with_c
+                ? fmt::format("{:.1f}, {}, {}", proj_sum / all[c].size(),
+                              proj_min, proj_max)
+                : std::string(),
+              gradient ? opt(l_min) : std::string(),
+              gradient ? opt(l_max) : std::string(), opt(th_min), opt(th_max));
+        }
+
         // ---- The paired comparisons.
         const auto index = [&](std::string_view name) {
             for (std::size_t c = 0; c < std::size(sets); ++c)
@@ -4030,6 +4283,7 @@ int main(int argc, const char* argv[])
             { "dama_policy", "belief_threshold" },
             { "dama_policy", "belief_threshold_best" },
             { "dama_policy_grid", "hysteresis_best_31_130" },
+            { "dama_policy_grid", "belief_threshold_best_31_130" },
             { "dama_policy", "dama_policy_no_omega_b" },
             { "dama_policy_no_omega_b", "hysteresis_3_1" },
             { "dama", "hysteresis_3_1" },

@@ -159,10 +159,21 @@ data of the grid) runs:
   lambda^2 at each inter-arrival a, eta = 0.01, lambda = 0.4 at start. A HSM
   has no clock: a timer armed at 1e6 is a stopwatch, a = 1e6 - the remaining
   time read in the `else` branch of the waiting state. The step is computed
-  as (a lambda - 1) / lambda^3 with the existing actions. `grad_with_C`
-  projects lambda on [0.05, 5] (the active projections are counted) then
-  fuses 0.8 lambda_B + 0.2 lambda; `grad_without_C` sends 1 / lambda to the
-  factor.
+  as (a lambda - 1) / lambda^3 with the existing actions.
+  - `grad_with_C`, as in the article, is one HSM: from the last decision
+    theta of C, lambda_o = theta - eta 2 (a - 1/theta) / theta^2, then
+    theta = proj([0.05, 5], 0.8 lambda_B + 0.2 lambda_o) and lambda <- theta:
+    the state of the gradient never leaves [0.05, 5]. The active
+    projections are counted, lambda_o is read in the messages of the HSM.
+    The stopwatch is a super state: its sub state consumes the beliefs of
+    Omega_B (they keep the timer), an arrival reaches the super state which
+    reads the remaining time.
+  - `grad_without_C` sends 1 / lambda to the factor. A negative or infinite
+    period fails `generator::initialize()` (`lib/include/irritator/core.hpp`)
+    with `simulation_errc::ta_abnormal` in the sub-simulation; the wrapper
+    replaces it in `embedded_sims_init()` (`lib/src/embedded-simulation.cpp`)
+    by `simulation_wrapper_embedded_simulation_initialization_error`. A null
+    period (lambda infinite) is accepted: its time advance is 0.
 - **Omega_pi**: a clock HSM (period r1 = T_d, a tick of value 0: d_r = 0)
   and a HSM which measures at each tick the anticipation error
   e = |n observed - L predicted by the last decision for its action| (the

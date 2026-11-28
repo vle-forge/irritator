@@ -26,3 +26,6 @@
   evaluations, internal transitions) in `embedded_simulation::stats`.
 * test: the experiments of the review of DEVS-DAMA (control without
   simulation, grid of thresholds, gradient Omega_theta, Omega_pi, 100 seeds).
+* simulation_wrapper: the maximum and the squares of the durations of its
+  decisions.
+* test: grad_with_C projects the state of the gradient as in the article.
