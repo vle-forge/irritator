@@ -31,3 +31,5 @@
 * test: grad_with_C projects the state of the gradient as in the article.
 * core: a hsm_wrapper reads its source when it is defined; the project refuses
   a machine which reads a source without one (`hsm_source_missing`).
+* tools: irritator-dama runs the DEVS-DAMA campaigns and writes their
+  components for the graphical interface (libirritator-dama).

@@ -81,8 +81,17 @@ install(DIRECTORY
   DESTINATION
   ${CMAKE_INSTALL_FULL_DATAROOTDIR}/irritator-${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}/components)
 
+# The components of the DEVS-DAMA experiments written at build time by
+# tools/dama.
+install(DIRECTORY
+  ${CMAKE_BINARY_DIR}/app/gui/share/irritator-${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}/components/
+  DESTINATION
+  ${CMAKE_INSTALL_FULL_DATAROOTDIR}/irritator-${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}/components
+  FILES_MATCHING REGEX "/dama-[^/]+/[^/]+$")
+
 enable_testing()
 add_subdirectory(lib)
 add_subdirectory(app)
 add_subdirectory(tools/digital)
+add_subdirectory(tools/dama)
 add_subdirectory(test)

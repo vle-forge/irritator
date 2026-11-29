@@ -1,14 +1,30 @@
 # DEVS-DAMA closed loop
 
-The experiment `closed_loop: the experiment of the article` of
-`test/dama.cpp` couples an environment, a M/M/1 queue with a burst of
+The experiments couple an environment, a M/M/1 queue with a burst of
 arrivals, to a DEVS-DAMA agent built with Irritator components only. The C++
-code builds the model, runs the replications and reads the state of the
-environment queue after each step; it holds no logic of the agent.
+code of `tools/dama` (the library `libirritator-dama`) builds the models,
+runs the replications and reads the state of the environment queue after
+each step; it holds no logic of the agent.
 
-Run it with `IRRITATOR_DAMA_CLOSED_LOOP_CSV=<file>`; without the variable it
-is skipped. The test `closed_loop: the agent switches to mu2 during the
-burst` always runs one replication to check the wiring.
+The tool `irritator-dama` runs the campaigns and writes the components:
+
+```
+irritator-dama reliability reliability.csv
+irritator-dama closed-loop closed-loop.csv --grid grid.csv
+irritator-dama components <directory>
+```
+
+- `reliability`: the reliability of the decisions of the supervisor alone.
+- `closed-loop`: the experiments of the review below, with the raw data of
+  the grid of thresholds in the file of `--grid`. The summary tables go to the
+  standard output.
+- `components`: the components of the supervisor (`dama-supervisor`) and of
+  the closed loops `dama-mode`, `dama-policy`, `dama-belief-threshold`,
+  `dama-hysteresis`, `dama-grad-with-c` and `dama-halving-with-c`, each
+  directory with the project `closed-loop.pirt` (horizon 2000). The build
+  writes them in the system components of the graphical interface.
+
+The tests of `test/dama.cpp` run short replications of each part.
 
 ## Models and couplings
 
@@ -140,9 +156,7 @@ threshold pairs by phase (columns `choices_*`: mu1, mu2, (3,1), (5,2),
 
 ## Experiments of the review
 
-The test `closed_loop: the experiments of the review` (with
-`IRRITATOR_DAMA_CLOSED_LOOP_CSV`, and `IRRITATOR_DAMA_GRID_CSV` for the raw
-data of the grid) runs:
+`irritator-dama closed-loop` runs:
 
 - **belief_threshold**: Omega_B (W = 25, epsilon_0 = 0.25, prior period
   2.5) without simulation. A selector HSM sends to the real threshold policy
