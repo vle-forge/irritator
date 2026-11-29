@@ -485,14 +485,12 @@ static void write_test_simulation_model(std::FILE*           os,
 
     case dynamics_type::hsm_wrapper: {
         const auto& dyn = get_dyn<hsm_wrapper>(mdl);
-        if (const auto* hsm = sim.hsms.try_to_get(dyn.id)) {
-            if (hsm->flags[hierarchical_state_machine::option::use_source]) {
-                fmt::print(
-                  os,
-                  R"(    sim.parameters[sim.get_id(mdl_{})].set_hsm_wrapper_value(get_source({}));)",
-                  idx, o_param.integers(param, hsm_wrapper_tag::source_value));
-                break;
-            }
+        if (sim.hsms.exists(dyn.id) and dyn.exec.source_value.is_defined()) {
+            fmt::print(
+              os,
+              R"(    sim.parameters[sim.get_id(mdl_{})].set_hsm_wrapper_value(get_source({}));)",
+              idx, o_param.integers(param, hsm_wrapper_tag::source_value));
+            break;
         }
 
         fmt::print(os,
@@ -712,16 +710,14 @@ static bool write_constant_sources(std::FILE*        os,
         switch (mdl.type) {
         case dynamics_type::hsm_wrapper: {
             const auto& dyn = get_dyn<hsm_wrapper>(mdl);
-            if (const auto* hsm = sim.hsms.try_to_get(dyn.id)) {
-                if (hsm
-                      ->flags[hierarchical_state_machine::option::use_source]) {
-                    const auto& params = sim.parameters[sim.get_id(mdl)];
+            if (sim.hsms.exists(dyn.id) and
+                dyn.exec.source_value.is_defined()) {
+                const auto& params = sim.parameters[sim.get_id(mdl)];
 
-                    if (not store_if_constant(
-                          sim_to_cpp,
-                          params.integers[hsm_wrapper_tag::source_value]))
-                        return false;
-                }
+                if (not store_if_constant(
+                      sim_to_cpp,
+                      params.integers[hsm_wrapper_tag::source_value]))
+                    return false;
             }
         } break;
 

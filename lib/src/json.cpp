@@ -6177,13 +6177,12 @@ struct json_writer {
             writer.Key("timeout");
             writer.Double(p.reals[hsm_wrapper_tag::timer]);
 
-            if (auto* hc = ids.hsm_components.try_to_get(c.id.hsm_id)) {
-                if (hc->machine.is_using_source()) {
-                    writer.Key("source-id");
-                    writer.Uint64(
-                      get_index(enum_cast<external_source_definition::id>(
-                        p.integers[hsm_wrapper_tag::source_value])));
-                }
+            // A wrapper reads its source if it is defined.
+            if (p.integers[hsm_wrapper_tag::source_value] != 0) {
+                writer.Key("source-id");
+                writer.Uint64(
+                  get_index(enum_cast<external_source_definition::id>(
+                    p.integers[hsm_wrapper_tag::source_value])));
             }
         }
 

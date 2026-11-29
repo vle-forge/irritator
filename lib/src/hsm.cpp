@@ -1045,13 +1045,10 @@ expected<bool> hierarchical_state_machine::handle(
   execution&       exec,
   external_source& srcs) noexcept
 {
-    if (is_using_source()) { /* If this HSM use an external source and if the
-                                underlying buffer is empty, we update the
-                                buffer. This function can only eat one value
-                                from the buffer of the source. */
-        if (exec.source_value.is_empty())
-            irt_check(srcs.update_source(exec.source_value, exec.src_data));
-    }
+    // An event reads at most one value of the source: the buffer is filled
+    // again when it is empty.
+    if (exec.source_value.is_defined() and exec.source_value.is_empty())
+        irt_check(srcs.update_source(exec.source_value, exec.src_data));
 
     const auto& s     = states[state];
     const auto  depth = depth_of(state);

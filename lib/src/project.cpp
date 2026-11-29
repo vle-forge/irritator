@@ -630,6 +630,19 @@ static auto make_tree_hsm_leaf(project_to_simulation&  sc,
 
     const auto hsm_id = compo.id.hsm_id;
 
+    // The simulation reads the source of a wrapper if it is defined: a
+    // machine which reads a source needs one. The traversal of the states
+    // is done once, here.
+    if (const auto* hsm_c = ids.hsm_components.try_to_get(hsm_id);
+        hsm_c and hsm_c->machine.compute_is_using_source() and
+        mod_parameter.integers[hsm_wrapper_tag::source_value] == 0) {
+        using namespace std::string_view_literals;
+
+        log(log_level::error,
+            "project: hsm-wrapper reads a source but has none"sv);
+        return make_error(project_errc::hsm_source_missing);
+    }
+
     debug::ensure(ids.hsm_components.try_to_get(hsm_id));
     const auto shsm = sc.get(ids, hsm_id);
     if (shsm.has_error())

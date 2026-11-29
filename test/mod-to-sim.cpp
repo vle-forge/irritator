@@ -3992,6 +3992,64 @@ int main()
         expect(not r.initialized);
     };
 
+    "project: a state machine which reads a source needs one"_test = [] {
+        using hsm_t = irt::hierarchical_state_machine;
+
+        // A machine which reads the source in its first state, wrapped with
+        // or without a source.
+        const auto build = [](const bool with_source) {
+            irt::modeling mod;
+            irt::project  pj;
+
+            const auto top = mod.ids.write([&](auto& ids) {
+                const auto hsm_id  = ids.alloc_hsm_component();
+                auto&      machine = ids.hsm_components
+                                  .get(ids.components[hsm_id].id.hsm_id)
+                                  .machine;
+                expect(!!machine.set_state(0u, hsm_t::invalid_state_id, 1u));
+                expect(!!machine.set_state(1u, 0u));
+                machine.states[1u].enter_action.set_affect(
+                  hsm_t::variable::var_r1, hsm_t::variable::source);
+
+                const auto id    = ids.alloc_generic_component();
+                auto&      compo = ids.components[id];
+                auto& gen = ids.generic_components.get(compo.id.generic_id);
+
+                compo.srcs.data.reserve(1);
+                auto& cst = compo.srcs.alloc_constant_source("values");
+                cst.data.emplace_back(1.0);
+                const auto src_id = *compo.srcs.data.begin();
+
+                auto& w = gen.alloc(irt::dynamics_type::hsm_wrapper);
+                auto& p = gen.children_parameters[gen.children.get_id(w)];
+                p.set_hsm_wrapper(ordinal(hsm_id));
+                if (with_source)
+                    p.integers
+                      [irt::hsm_wrapper_tag::source_value] = static_cast<
+                      irt::i64>(ordinal(src_id));
+
+                return id;
+            });
+
+            irt::status ret = irt::success();
+            mod.ids.read([&](const auto& ids, auto) {
+                mod.files.read(
+                  [&](const auto& fs, auto) { ret = pj.set(ids, fs, top); });
+            });
+            return ret;
+        };
+
+        const auto callback    = irt::on_error_callback;
+        irt::on_error_callback = nullptr;
+        const auto without     = build(false);
+        irt::on_error_callback = callback;
+
+        expect(not without.has_value());
+        expect(without.error() ==
+               irt::error_code(irt::project_errc::hsm_source_missing));
+        expect(build(true).has_value());
+    };
+
     "json: the scale of the ta of a generator survives a round trip"_test = [] {
         irt::modeling mod;
 

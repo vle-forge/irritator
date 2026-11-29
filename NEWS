@@ -29,3 +29,5 @@
 * simulation_wrapper: the maximum and the squares of the durations of its
   decisions.
 * test: grad_with_C projects the state of the gradient as in the article.
+* core: a hsm_wrapper reads its source when it is defined; the project refuses
+  a machine which reads a source without one (`hsm_source_missing`).

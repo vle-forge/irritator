@@ -2065,9 +2065,11 @@ int main()
         h.states[1u].condition.set(0b1000u, 0b1000u);
         expect(!!h.start(exec, srcs));
 
-        // The source of the execution references no external source: the
-        // error must not be taken for an unconsumed event.
-        h.flags.set(hsm_t::option::use_source);
+        // The source of the execution is defined but references no external
+        // source: the error must not be taken for an unconsumed event.
+        exec.source_value.reset(
+          irt::source_type::constant,
+          irt::source_any_id(irt::enum_cast<irt::constant_source_id>(1u)));
         exec.values = 0b1000;
 
         const auto callback = std::exchange(irt::on_error_callback, nullptr);

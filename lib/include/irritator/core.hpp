@@ -935,6 +935,9 @@ public:
     /// @return true if all data in the buffer are read, false otherwise.
     bool is_empty() const noexcept;
 
+    /// @return true if the identifier of the source of @c type is defined.
+    bool is_defined() const noexcept;
+
     /// Get the next double in the buffer. Use the @c is_empty() function first
     /// before calling @c next() otherwise, the index returns to the initial
     /// index.
@@ -8008,8 +8011,9 @@ public:
     constexpr static int condition_type_count = 9;
 
     enum class option : u8 {
-        use_source, /**< HSM can use external data in the action part.
-                     */
+        use_source, /**< An action reads @c variable::source, computed by
+                       the editor. The simulation does not read it: a
+                       wrapper reads its source when it is defined. */
     };
 
     enum class event_type : u8 {
@@ -11381,10 +11385,11 @@ inline status hsm_wrapper::initialize(simulation& sim) noexcept
         machine.has_value()) {
         irt_check((*machine)->check());
 
-        if ((*machine)->flags[hierarchical_state_machine::option::use_source]) {
+        // A wrapper with a source reads it: the project refuses a machine
+        // which reads a source without one.
+        if (exec.source_value.is_defined())
             irt_check(sim.srcs.initialize_source(*this, exec.source_value,
                                                  exec.src_data));
-        }
 
         irt_check((*machine)->start(exec, sim.srcs));
 
@@ -11461,7 +11466,7 @@ inline status hsm_wrapper::finalize(simulation& sim) noexcept
 {
     if (auto machine = get_hierarchical_state_machine(sim, id);
         machine.has_value()) {
-        if ((*machine)->flags[hierarchical_state_machine::option::use_source])
+        if (exec.source_value.is_defined())
             irt_check(
               sim.srcs.finalize_source(exec.source_value, exec.src_data));
 
@@ -12007,6 +12012,22 @@ inline void source::reset(const i64 param) noexcept
 }
 
 inline void source::reset() noexcept { index = 0; }
+
+inline bool source::is_defined() const noexcept
+{
+    switch (type) {
+    case source_type::binary_file:
+        return irt::is_defined(id.binary_file_id);
+    case source_type::constant:
+        return irt::is_defined(id.constant_id);
+    case source_type::random:
+        return irt::is_defined(id.random_id);
+    case source_type::text_file:
+        return irt::is_defined(id.text_file_id);
+    }
+
+    unreachable();
+}
 
 inline void source::clear() noexcept
 {

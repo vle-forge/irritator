@@ -223,10 +223,6 @@ status simulation::initialize() noexcept
 
     clean();
 
-    for (auto& h : hsms)
-        h.flags.set(hierarchical_state_machine::option::use_source,
-                    h.compute_is_using_source());
-
     for (auto& mdl : models)
         irt_check(make_initialize(mdl, t));
 
