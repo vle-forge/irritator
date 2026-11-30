@@ -229,7 +229,27 @@ archived CSV.
 | 16: durations of the decisions | `irritator-dama closed-loop closed-loop.csv` | `closed-loop.csv` |
 
 `stats` prints the tables in the order 10, 13, 14, 15, 16, then 12 with
-`--grid` and 9 with `--reliability`. Tables 12, 13, 14 and 15 and the columns
+`--grid` and 9 with `--reliability`.
+
+Not every value of the article comes from `stats`:
+
+- **Table 11** (30 replications) is not printed by `stats`. Its rows mode
+  agent, hysteresis (3, 1) and policy agent with T_d in [1, 16] are the seeds
+  1 to 30 of `dama`, `hysteresis_3_1` and `halving_with_C` in the CSV of the
+  closed loop. The ablations of the mode agent, the fixed modes and the
+  hysteresis (5, 2) and (8, 3) come from the test
+  `closed_loop: the experiment of the article` of commit cbf769c9
+  (`IRRITATOR_DAMA_CLOSED_LOOP_CSV=<file> test-dama "closed_loop: the
+  experiment of the article"`).
+- **Table 15**: `stats` gives the failed runs, their codes and times, the
+  range of lambda of the gradient, the active projections and the lowest T_d.
+  The largest T_d of the 5 runs of `halving_without_C` that do not fail
+  (`td_end`) is printed by `irritator-dama closed-loop` only, it is not in the
+  CSV. The rows of the model of theorem 3.9(b) come from the test
+  `closed_loop: Omega_pi without C on the model of theorem 3.9(b)` of
+  `test-dama`.
+- **Table 16**: the column of the sub-simulations is |A| R, 2 x 10 for the
+  mode agents and 5 x 10 for the policy agents; it is not in the CSV. Tables 12, 13, 14 and 15 and the columns
 U, L, `frac_mu2` and switches of table 10 do not depend on the machine; the
 durations of tables 9, 10 and 16 do.
 
@@ -284,13 +304,21 @@ extra fields of a row are merged back into `parameter`.
   ten p values of the t test.
 - **Table 14**: the policies chosen in % of the decisions of each phase.
 - **Table 15**: the failures of `grad_*` and `halving_*` by error code
-  (`inner_error_code`, otherwise `error_code`).
+  (`inner_error_code`, otherwise `error_code`) with the range of their
+  `failure_time` and their lowest `td_min`; over all the runs, the range of
+  `lambda_min` and `lambda_max`, the mean and the range of
+  `active_projections`, and the lowest `td_min` of the runs not failed.
 - **Table 16**: the durations of the decisions. The mean and the deviation of
   all the decisions come from those of the replications weighted by their
   decisions: var = (sum (n_i - 1) s_i^2 + sum n_i (m_i - m)^2) / (N - 1).
 - **Table 12**: U by pair of thresholds, increasing.
-- **Table 9**: the cells mu = 0.6, R = 30, and the maximum ratios of the
-  deviation and of the maximum of a decision to its mean for R >= 10.
+- **Table 9**: for each (lambda, h), the rate of correct decisions for
+  R = 1, 10, 30 and 100, dU = U(mu1) - U(mu2) with its 95 % interval for
+  R = 100, the loss of a decision with R = 1, (1 - rate) |dU|, the inner
+  transitions by sub-simulation (mean of the two modes, R = 30) and the time
+  of a decision measured in the wrapper (R = 30). It also gives the largest
+  ratios of the deviation and of the maximum of a decision to its mean for
+  R >= 10.
 
 The Student law uses the regularized incomplete beta function (continued
 fraction of Lentz): P(|T| > |t|) = I_x(df / 2, 1 / 2) with
