@@ -213,11 +213,66 @@ sub-simulations). The replications run one after the other on one thread.
 ## Statistics of the article
 
 `irritator-dama stats` reads the CSV of the campaigns and prints the tables
-of the article: anyone can redo the analysis from the archived CSV. The
-columns are found by their names. An empty field or `nan` is a missing value,
-excluded from the means. The CSV follow RFC 4180; in the CSV written before
-71508e6e the column `parameter` is not quoted and can hold commas: the extra
-fields of a row are merged back into `parameter`.
+of the article without any simulation: anyone can redo the analysis from the
+archived CSV.
+
+### Which command gives which table
+
+| table of the article | campaign that writes the CSV | `stats` reads |
+|---|---|---|
+| 9: reliability of the supervisor | `irritator-dama reliability reliability.csv` | `--reliability reliability.csv` |
+| 10: configurations of the closed loop | `irritator-dama closed-loop closed-loop.csv` | `closed-loop.csv` |
+| 12: grid of thresholds | `irritator-dama closed-loop closed-loop.csv --grid grid.csv` | `--grid grid.csv` |
+| 13: planned paired comparisons | `irritator-dama closed-loop closed-loop.csv` | `closed-loop.csv` |
+| 14: policies chosen by phase | `irritator-dama closed-loop closed-loop.csv` | `closed-loop.csv` |
+| 15: failures of the gradient and of Omega_pi | `irritator-dama closed-loop closed-loop.csv` | `closed-loop.csv` |
+| 16: durations of the decisions | `irritator-dama closed-loop closed-loop.csv` | `closed-loop.csv` |
+
+`stats` prints the tables in the order 10, 13, 14, 15, 16, then 12 with
+`--grid` and 9 with `--reliability`. Tables 12, 13, 14 and 15 and the columns
+U, L, `frac_mu2` and switches of table 10 do not depend on the machine; the
+durations of tables 9, 10 and 16 do.
+
+### The archived CSV
+
+`test/data/dama/<commit>/` holds `dama-reliability.csv`,
+`dama-closed-loop.csv` and `dama-grid.csv`:
+
+- `0abc79ba`: the CSV of the tables of the article. `tools/dama` did not
+  exist at this commit: the campaigns were tests of `test/dama.cpp` enabled by
+  environment variables,
+
+  ```
+  IRRITATOR_DAMA_RELIABILITY_CSV=dama-reliability.csv \
+    test-dama "simulation_wrapper: reliability of the decisions of the supervisor"
+  IRRITATOR_DAMA_CLOSED_LOOP_CSV=dama-closed-loop.csv \
+  IRRITATOR_DAMA_GRID_CSV=dama-grid.csv \
+    test-dama "closed_loop: the experiments of the review"
+  ```
+
+- `71508e6e`: the same campaigns run by `irritator-dama reliability` and
+  `irritator-dama closed-loop --grid`. Out of the durations, they differ from
+  0abc79ba only in the two replications stopped by the guard of 30 s of wall
+  clock (`grad_without_C` seed 8, `halving_without_C` seed 3); neither enters
+  a comparison.
+
+To recompute the tables from the archive:
+
+```
+irritator-dama stats test/data/dama/0abc79ba/dama-closed-loop.csv \
+  --grid test/data/dama/0abc79ba/dama-grid.csv \
+  --reliability test/data/dama/0abc79ba/dama-reliability.csv
+```
+
+`test-dama-stats` checks the values of tables 10, 12 and 13 on the CSV of both
+commits.
+
+### Methods
+
+The columns are found by their names. An empty field or `nan` is a missing
+value, excluded from the means. The CSV follow RFC 4180; in the CSV written
+before 71508e6e the column `parameter` is not quoted and can hold commas: the
+extra fields of a row are merged back into `parameter`.
 
 - **Table 10**: the configurations without failure, U with the half width
   of the 95 % interval t(0.975, n - 1) s / sqrt(n), the means of L by phase,
@@ -233,13 +288,10 @@ fields of a row are merged back into `parameter`.
 - **Table 16**: the durations of the decisions. The mean and the deviation of
   all the decisions come from those of the replications weighted by their
   decisions: var = (sum (n_i - 1) s_i^2 + sum n_i (m_i - m)^2) / (N - 1).
-- **Table 12** (`--grid`): U by pair of thresholds, increasing.
-- **Table 9** (`--reliability`): the cells mu = 0.6, R = 30, and the maximum
-  ratios of the deviation and of the maximum of a decision to its mean for
-  R >= 10.
+- **Table 12**: U by pair of thresholds, increasing.
+- **Table 9**: the cells mu = 0.6, R = 30, and the maximum ratios of the
+  deviation and of the maximum of a decision to its mean for R >= 10.
 
 The Student law uses the regularized incomplete beta function (continued
 fraction of Lentz): P(|T| > |t|) = I_x(df / 2, 1 / 2) with
-x = df / (df + t^2); the quantile is found by bisection. The CSV of 0abc79ba
-and of 71508e6e are in `test/data/dama`; `test-dama-stats` checks the tables
-on both.
+x = df / (df + t^2); the quantile is found by bisection.
