@@ -8,6 +8,7 @@
 
 #include <boost/ut.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <string_view>
 
@@ -163,7 +164,38 @@ void check_campaigns(const std::string_view commit)
     expect(fatal(rel_csv.has_value()));
     const auto rel = summarize_reliability(*rel_csv);
     expect(fatal(rel.has_value()));
-    expect(eq(rel->cells.size(), 8u));
+    expect(fatal(eq(rel->cells.size(), 8u)));
+
+    // The rows lambda = 0.4, h = 20 and lambda = 0.8, h = 20 of table 9.
+    const auto& low = rel->cells[0];
+    expect(eq(low.lambda, 0.4) and eq(low.h, 20.0));
+    expect(rounded(100.0 * low.correct_rate[0], 92, 0));
+    expect(rounded(100.0 * low.correct_rate[1], 100, 0));
+    expect(rounded(low.diff_mean, -0.81, 2)) << low.diff_mean;
+    expect(rounded(low.diff_low, -0.82, 2)) << low.diff_low;
+    expect(rounded(low.diff_high, -0.80, 2)) << low.diff_high;
+    expect(rounded(low.loss, 0.065, 3)) << low.loss;
+    expect(rounded(low.transitions, 16, 0)) << low.transitions;
+
+    const auto& high = rel->cells[4];
+    expect(eq(high.lambda, 0.8) and eq(high.h, 20.0));
+    expect(rounded(100.0 * high.correct_rate[0], 60, 0));
+    expect(rounded(100.0 * high.correct_rate[1], 54, 0));
+    expect(rounded(100.0 * high.correct_rate[2], 66, 0));
+    expect(rounded(100.0 * high.correct_rate[3], 74, 0));
+    expect(rounded(high.diff_mean, 0.06, 2)) << high.diff_mean;
+    expect(rounded(high.loss, 0.024, 3)) << high.loss;
+    expect(rounded(high.transitions, 29, 0)) << high.transitions;
+
+    // Table 15.
+    const auto* with_c = std::find_if(
+      s->failures.begin(), s->failures.end(),
+      [](const auto& f) { return f.name.sv() == "grad_with_C"; });
+    expect(fatal(with_c != s->failures.end()));
+    expect(eq(with_c->failures, 0));
+    expect(rounded(with_c->lambda_min, -11.0, 1)) << with_c->lambda_min;
+    expect(rounded(with_c->lambda_max, 160.0, 1)) << with_c->lambda_max;
+    expect(rounded(with_c->projections, 12.2, 1)) << with_c->projections;
 }
 
 } // namespace

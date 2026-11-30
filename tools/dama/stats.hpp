@@ -144,17 +144,30 @@ struct choice_summary {
     double      decisions[3]{};
 };
 
+/// The failed runs of an error code: the times of the failures and the
+/// lowest decision period T_d.
 struct error_count {
     name_string code;
-    int         count = 0;
+    int         count  = 0;
+    double      t_min  = 0;
+    double      t_max  = 0;
+    double      td_min = 0;
 };
 
-/// The failures of a configuration of the gradient or of Omega_pi (table 15).
+/// The failures of a configuration of the gradient or of Omega_pi (table 15)
+/// and the states reached by its learning rule over all the runs. A value is
+/// NaN when the configuration does not write it.
 struct failure_summary {
     name_string         name;
     int                 failures = 0;
     int                 runs     = 0;
     vector<error_count> codes;
+    double              lambda_min      = 0; //!< lambda of the gradient.
+    double              lambda_max      = 0;
+    double              projections     = 0; //!< Active, mean by run.
+    double              projections_min = 0;
+    double              projections_max = 0;
+    double              td_min          = 0; //!< T_d of the runs not failed.
 };
 
 /// The durations of the decisions (table 16), the means are weighted by the
@@ -186,14 +199,28 @@ struct grid_summary {
     double      U    = 0;
 };
 
-/// A cell of the reliability campaign with mu = 0.6 and R = 30 (table 9).
+inline constexpr double reliability_replications[] = { 1, 10, 30, 100 };
+
+/// A cell (lambda, h) of the reliability campaign (table 9).
 struct reliability_cell {
-    double lambda               = 0;
-    double h                    = 0;
-    double correct_rate         = 0;
-    double diff_mean            = 0;
-    double internal_transitions = 0;
-    double wrapper_decision_ms  = 0;
+    double lambda = 0;
+    double h      = 0;
+
+    /// The rate of correct decisions for R in @c reliability_replications.
+    double correct_rate[std::size(reliability_replications)]{};
+
+    double diff_mean = 0; //!< U(mu1) - U(mu2) with R = 100.
+    double diff_low  = 0; //!< 95 % interval with R = 100.
+    double diff_high = 0;
+
+    /// The utility lost by a decision with R = 1: its rate of wrong
+    /// decisions times |diff_mean|.
+    double loss = 0;
+
+    /// Inner transitions by sub-simulation, mean of the two modes, R = 30.
+    double transitions = 0;
+
+    double decision_ms = 0; //!< Measured in the wrapper, R = 30.
 };
 
 struct reliability_summary {

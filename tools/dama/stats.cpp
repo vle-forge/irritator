@@ -443,6 +443,11 @@ enum closed_loop_column : std::size_t {
     c_decision_mean,
     c_decision_sd,
     c_decision_max,
+    c_failure_time,
+    c_lambda_min,
+    c_lambda_max,
+    c_active_projections,
+    c_td_min,
     c_count
 };
 
@@ -469,6 +474,11 @@ constexpr std::string_view closed_loop_names[c_count] = {
     "decision_ms_mean",
     "decision_ms_sd",
     "decision_ms_max",
+    "failure_time",
+    "lambda_min",
+    "lambda_max",
+    "active_projections",
+    "td_min",
 };
 
 /// The planned comparisons of the article, in the order of table 13.
@@ -656,6 +666,18 @@ void summarize_choices(const csv_table&     csv,
     }
 }
 
+/// The extrema of the values not NaN, NaN without value.
+struct min_max {
+    double min = nan;
+    double max = nan;
+
+    void add(const double v) noexcept
+    {
+        min = std::fmin(min, v);
+        max = std::fmax(max, v);
+    }
+};
+
 void summarize_failures(const csv_table&     csv,
                         const vector<group>& groups,
                         const std::size_t (&c)[c_count],
@@ -670,9 +692,24 @@ void summarize_failures(const csv_table&     csv,
         f.name = name_string(g.name);
         f.runs = static_cast<int>(g.rows.size());
 
+        min_max lambda, projections, td;
+        double  projections_sum = 0.0;
+        int     projections_n   = 0;
+
         for (const auto r : g.rows) {
-            if (csv.number(r, c[c_failed]) != 1.0)
+            lambda.add(csv.number(r, c[c_lambda_min]));
+            lambda.add(csv.number(r, c[c_lambda_max]));
+            if (const auto p = csv.number(r, c[c_active_projections]);
+                not std::isnan(p)) {
+                projections.add(p);
+                projections_sum += p;
+                ++projections_n;
+            }
+
+            if (csv.number(r, c[c_failed]) != 1.0) {
+                td.add(csv.number(r, c[c_td_min]));
                 continue;
+            }
 
             ++f.failures;
             const auto inner = csv.field(r, c[c_inner_error_code]);
@@ -682,12 +719,29 @@ void summarize_failures(const csv_table&     csv,
             auto it = std::find_if(
               f.codes.begin(), f.codes.end(),
               [&](const auto& e) { return e.code.sv() == code; });
-            if (it == f.codes.end())
-                f.codes.emplace_back(
-                  error_count{ .code = name_string(code), .count = 1 });
-            else
-                ++it->count;
+            if (it == f.codes.end()) {
+                f.codes.emplace_back(error_count{ .code   = name_string(code),
+                                                  .count  = 0,
+                                                  .t_min  = nan,
+                                                  .t_max  = nan,
+                                                  .td_min = nan });
+                it = f.codes.end() - 1;
+            }
+
+            ++it->count;
+            const auto t   = csv.number(r, c[c_failure_time]);
+            const auto tdm = csv.number(r, c[c_td_min]);
+            it->t_min      = std::fmin(it->t_min, t);
+            it->t_max      = std::fmax(it->t_max, t);
+            it->td_min     = std::fmin(it->td_min, tdm);
         }
+
+        f.lambda_min  = lambda.min;
+        f.lambda_max  = lambda.max;
+        f.projections = projections_n ? projections_sum / projections_n : nan;
+        f.projections_min = projections.min;
+        f.projections_max = projections.max;
+        f.td_min          = td.min;
 
         s.failures.emplace_back(std::move(f));
     }
@@ -818,42 +872,90 @@ expected<vector<grid_summary>> summarize_grid(const csv_table& csv) noexcept
 expected<reliability_summary> summarize_reliability(
   const csv_table& csv) noexcept
 {
-    constexpr std::string_view names[] = { "lambda",
-                                           "h",
-                                           "R",
-                                           "mu",
-                                           "correct_rate",
-                                           "diff_mean",
-                                           "internal_transitions_mean",
-                                           "wrapper_decision_ms_mean",
-                                           "decision_ms_sd",
-                                           "decision_ms_max" };
-    std::size_t                c[std::size(names)];
+    enum : std::size_t {
+        lambda,
+        h,
+        R,
+        mu,
+        correct_rate,
+        diff_mean,
+        diff_low,
+        diff_high,
+        transitions,
+        decision_ms,
+        decision_sd,
+        decision_max,
+        count
+    };
+
+    constexpr std::string_view names[count] = { "lambda",
+                                                "h",
+                                                "R",
+                                                "mu",
+                                                "correct_rate",
+                                                "diff_mean",
+                                                "diff_ci95_low",
+                                                "diff_ci95_high",
+                                                "internal_transitions_mean",
+                                                "wrapper_decision_ms_mean",
+                                                "decision_ms_sd",
+                                                "decision_ms_max" };
+    std::size_t                c[count];
     if (not find_columns(csv, names, c))
         return make_error(std::errc::invalid_argument);
 
     reliability_summary s;
     for (std::size_t r = 0; r < csv.rows(); ++r) {
-        const auto R    = csv.number(r, c[2]);
-        const auto mu   = csv.number(r, c[3]);
-        const auto mean = csv.number(r, c[7]);
+        const auto l  = csv.number(r, c[lambda]);
+        const auto hr = csv.number(r, c[h]);
+        auto       it = std::find_if(
+          s.cells.begin(), s.cells.end(),
+          [&](const auto& cell) { return cell.lambda == l and cell.h == hr; });
+        if (it == s.cells.end()) {
+            reliability_cell cell;
+            cell.lambda = l;
+            cell.h      = hr;
+            for (auto& rate : cell.correct_rate)
+                rate = nan;
+            cell.diff_mean = cell.diff_low = cell.diff_high = nan;
+            cell.loss = cell.transitions = cell.decision_ms = nan;
+            s.cells.emplace_back(cell);
+            it = s.cells.end() - 1;
+        }
 
-        if (R == 30.0 and std::abs(mu - 0.6) < 1e-9)
-            s.cells.emplace_back(
-              reliability_cell{ .lambda               = csv.number(r, c[0]),
-                                .h                    = csv.number(r, c[1]),
-                                .correct_rate         = csv.number(r, c[4]),
-                                .diff_mean            = csv.number(r, c[5]),
-                                .internal_transitions = csv.number(r, c[6]),
-                                .wrapper_decision_ms  = mean });
+        // The two rows of a decision (one by mode) hold the same rate and
+        // the same durations; the transitions belong to the mode.
+        const auto replications = csv.number(r, c[R]);
+        const auto first_mode   = std::abs(csv.number(r, c[mu]) - 0.6) < 1e-9;
+        for (std::size_t k = 0; k < std::size(reliability_replications); ++k)
+            if (replications == reliability_replications[k] and first_mode)
+                it->correct_rate[k] = csv.number(r, c[correct_rate]);
 
-        if (R >= 10.0 and mean > 0.0) {
+        if (replications == 100.0 and first_mode) {
+            it->diff_mean = csv.number(r, c[diff_mean]);
+            it->diff_low  = csv.number(r, c[diff_low]);
+            it->diff_high = csv.number(r, c[diff_high]);
+        }
+
+        if (replications == 30.0) {
+            const auto t    = csv.number(r, c[transitions]) / 2.0;
+            it->transitions = std::isnan(it->transitions) ? t
+                                                          : it->transitions + t;
+            if (first_mode)
+                it->decision_ms = csv.number(r, c[decision_ms]);
+        }
+
+        const auto mean = csv.number(r, c[decision_ms]);
+        if (replications >= 10.0 and mean > 0.0) {
             s.max_sd_ratio  = std::max(s.max_sd_ratio,
-                                       csv.number(r, c[8]) / mean);
+                                       csv.number(r, c[decision_sd]) / mean);
             s.max_max_ratio = std::max(s.max_max_ratio,
-                                       csv.number(r, c[9]) / mean);
+                                       csv.number(r, c[decision_max]) / mean);
         }
     }
+
+    for (auto& cell : s.cells)
+        cell.loss = (1.0 - cell.correct_rate[0]) * std::abs(cell.diff_mean);
 
     return s;
 }
@@ -910,10 +1012,25 @@ void print(const closed_loop_summary& s, std::FILE* out) noexcept
 
     fmt::print(out, "\nTable 15: failures of the gradient and of Omega_pi\n");
     for (const auto& f : s.failures) {
-        fmt::print(out, "{:<30} {:>3}/{:<3}", f.name.sv(), f.failures, f.runs);
-        for (const auto& e : f.codes)
-            fmt::print(out, " {} x{}", e.code.sv(), e.count);
+        fmt::print(out, "{:<30} {:>3}/{} failed", f.name.sv(), f.failures,
+                   f.runs);
+        if (not std::isnan(f.lambda_min))
+            fmt::print(out, ", lambda in [{:.1f}, {:.1f}]", f.lambda_min,
+                       f.lambda_max);
+        if (not std::isnan(f.projections))
+            fmt::print(out, ", {:.1f} active projections by run ({:g} to {:g})",
+                       f.projections, f.projections_min, f.projections_max);
+        if (not std::isnan(f.td_min))
+            fmt::print(out, ", T_d >= {:g} in the runs not failed", f.td_min);
         fmt::print(out, "\n");
+
+        for (const auto& e : f.codes) {
+            fmt::print(out, "  {:>3} {}: t in [{:g}, {:g}]", e.count,
+                       e.code.sv(), e.t_min, e.t_max);
+            if (not std::isnan(e.td_min))
+                fmt::print(out, ", T_d >= {:g}", e.td_min);
+            fmt::print(out, "\n");
+        }
     }
 
     fmt::print(out, "\nTable 16: durations of the decisions (ms)\n");
@@ -944,14 +1061,22 @@ void print(std::span<const grid_summary> s, std::FILE* out) noexcept
 
 void print(const reliability_summary& s, std::FILE* out) noexcept
 {
-    fmt::print(out, "\nTable 9: reliability, mu = 0.6 and R = 30\n");
-    fmt::print(out, "{:>6} {:>4} {:>12} {:>10} {:>12} {:>12}\n", "lambda", "h",
-               "correct_rate", "diff_mean", "transitions", "decision_ms");
+    fmt::print(out,
+               "\nTable 9: reliability of the decisions of the supervisor\n");
+    fmt::print(out,
+               "{:>6} {:>4} {:>5} {:>5} {:>5} {:>5} {:>29} {:>7} {:>11} "
+               "{:>9}\n",
+               "lambda", "h", "R=1", "R=10", "R=30", "R=100",
+               "dU [95 %], R = 100", "loss", "transitions", "time (ms)");
     for (const auto& c : s.cells)
-        fmt::print(
-          out, "{:>6.2f} {:>4.0f} {:>12.4f} {:>10.4f} {:>12.1f} {:>12.4f}\n",
-          c.lambda, c.h, c.correct_rate, c.diff_mean, c.internal_transitions,
-          c.wrapper_decision_ms);
+        fmt::print(out,
+                   "{:>6.1f} {:>4.0f} {:>5.0f} {:>5.0f} {:>5.0f} {:>5.0f} "
+                   "{:>+9.3f} [{:>+8.3f}, {:>+8.3f}] {:>7.3f} {:>11.1f} "
+                   "{:>9.4f}\n",
+                   c.lambda, c.h, 100.0 * c.correct_rate[0],
+                   100.0 * c.correct_rate[1], 100.0 * c.correct_rate[2],
+                   100.0 * c.correct_rate[3], c.diff_mean, c.diff_low,
+                   c.diff_high, c.loss, c.transitions, c.decision_ms);
     fmt::print(out,
                "R >= 10: max decision_ms_sd / mean {:.3f}, max "
                "decision_ms_max / mean {:.3f}\n",
