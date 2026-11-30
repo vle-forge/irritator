@@ -111,17 +111,12 @@ constexpr expected_configuration table_10[] = {
     { "belief_threshold_best_31_130", 1.270, 0.019, 127 },
 };
 
-/// The table 11 of the article: the rows of the configurations of table 10
-/// on the seeds 1 to 30.
-constexpr expected_configuration table_11_shared[] = {
+/// The table 11 of the article; dama, halving_with_C and hysteresis_3_1 are
+/// their replications of the seeds 1 to 30 of table 10.
+constexpr expected_configuration table_11[] = {
     { "dama", 1.379, 0.055, 43 },
     { "halving_with_C", 1.272, 0.048, 85 },
     { "hysteresis_3_1", 1.290, 0.059, 109 },
-};
-
-/// The table 11 of the article: the ablations and the fixed policies, in the
-/// CSV written once they joined the campaign of the closed loop.
-constexpr expected_configuration table_11_ablations[] = {
     { "dama_empty", 1.533, 0.075, 15 },
     { "no_omega_b", 1.545, 0.080, 64 },
     { "no_omega_theta", 1.381, 0.054, 45 },
@@ -143,7 +138,7 @@ void check_configurations(std::span<const configuration_summary>  values,
     }
 }
 
-void check_campaigns(const std::string_view commit, const bool ablations)
+void check_campaigns(const std::string_view commit)
 {
     auto closed_loop = open_data(commit, "dama-closed-loop.csv");
     auto csv         = csv_table::read(closed_loop, "parameter");
@@ -167,15 +162,12 @@ void check_campaigns(const std::string_view commit, const bool ablations)
     }
 
     check_configurations(s->configurations, table_10, commit);
-    check_configurations(s->configurations_30, table_11_shared, commit);
-    if (ablations) {
-        check_configurations(s->configurations_30, table_11_ablations, commit);
+    check_configurations(s->configurations_30, table_11, commit);
 
-        const auto* mu1 = find_configuration(s->configurations_30, "mu1");
-        expect(fatal(mu1 != nullptr)) << commit;
-        expect(rounded(mu1->U, 16.9, 1)) << commit << mu1->U;
-        expect(rounded(mu1->U_half, 2.5, 1)) << commit << mu1->U_half;
-    }
+    const auto* mu1 = find_configuration(s->configurations_30, "mu1");
+    expect(fatal(mu1 != nullptr)) << commit;
+    expect(rounded(mu1->U, 16.9, 1)) << commit << mu1->U;
+    expect(rounded(mu1->U_half, 2.5, 1)) << commit << mu1->U_half;
 
     auto grid_file = open_data(commit, "dama-grid.csv");
     auto grid_csv  = csv_table::read(grid_file, {});
@@ -303,15 +295,7 @@ int main()
         expect(not csv_table::parse("a,b\n1\n"sv, {}).has_value());
     };
 
-    "dama_stats: the tables of the article from 0abc79ba"_test = [] {
-        check_campaigns("0abc79ba", false);
-    };
-
-    "dama_stats: the tables of the article from 71508e6e"_test = [] {
-        check_campaigns("71508e6e", false);
-    };
-
     "dama_stats: the tables of the article from d8c1bdb8"_test = [] {
-        check_campaigns("d8c1bdb8", true);
+        check_campaigns("d8c1bdb8");
     };
 }

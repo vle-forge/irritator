@@ -263,31 +263,16 @@ durations of tables 9, 10 and 16 do.
 
 ### The archived CSV
 
-`test/data/dama/<commit>/` holds `dama-reliability.csv`,
-`dama-closed-loop.csv` and `dama-grid.csv`:
-
-- `d8c1bdb8`: the CSV of the tables of the article, written by
-  `irritator-dama reliability` and `irritator-dama closed-loop --grid` of
-  commit d8c1bdb8, with the ablations and the fixed policies of table 11.
-- `0abc79ba`: the CSV of the first version of the article. `tools/dama` did
-  not exist at this commit: the campaigns were tests of `test/dama.cpp`
-  enabled by environment variables,
-
-  ```
-  IRRITATOR_DAMA_RELIABILITY_CSV=dama-reliability.csv \
-    test-dama "simulation_wrapper: reliability of the decisions of the supervisor"
-  IRRITATOR_DAMA_CLOSED_LOOP_CSV=dama-closed-loop.csv \
-  IRRITATOR_DAMA_GRID_CSV=dama-grid.csv \
-    test-dama "closed_loop: the experiments of the review"
-  ```
-
-- `71508e6e`: the same campaigns run by `irritator-dama reliability` and
-  `irritator-dama closed-loop --grid`. Out of the durations, they differ from
-  0abc79ba only in the two replications stopped by the guard of 30 s of wall
-  clock (`grad_without_C` seed 8, `halving_without_C` seed 3); neither enters
-  a comparison. d8c1bdb8 differs from 0abc79ba in the same way, and its
-  ablations give the same replications as the test `closed_loop: the
-  experiment of the article` of commit cbf769c9.
+`test/data/dama/d8c1bdb8/` holds `dama-reliability.csv`,
+`dama-closed-loop.csv` and `dama-grid.csv`, the CSV of the tables of the
+article written by `irritator-dama reliability` and
+`irritator-dama closed-loop --grid` of commit d8c1bdb8. Out of the durations,
+they are those of the first version of the article (commit 0abc79ba), except
+the two replications stopped by the guard of 30 s of wall clock
+(`grad_without_C` seed 8, `halving_without_C` seed 3), which enter no
+comparison; the ablations of table 11 give the same replications as the test
+`closed_loop: the experiment of the article` of commit cbf769c9. The CSV of
+0abc79ba and of 71508e6e are archived in commit 1addc2c2.
 
 To recompute the tables from the archive:
 
@@ -297,13 +282,14 @@ irritator-dama stats test/data/dama/d8c1bdb8/dama-closed-loop.csv \
   --reliability test/data/dama/d8c1bdb8/dama-reliability.csv
 ```
 
-`test-dama-stats` checks values of tables 9 to 13 and 15 on the archived CSV.
+`test-dama-stats` checks values of tables 9 to 13 and 15 on these CSV.
 
 ### Methods
 
 The columns are found by their names. An empty field or `nan` is a missing
 value, excluded from the means. The CSV follow RFC 4180; in the CSV written
-before 71508e6e the column `parameter` is not quoted and can hold commas: the
+before 71508e6e (such as those of 0abc79ba) the column `parameter` is not
+quoted and can hold commas: the
 extra fields of a row are merged back into `parameter`.
 
 - **Table 10**: the configurations without failure, U with the half width
