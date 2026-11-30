@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <span>
 #include <string_view>
 
 using namespace std::literals;
@@ -57,10 +58,11 @@ const comparison_summary* find_comparison(const closed_loop_summary& s,
     return nullptr;
 }
 
-const configuration_summary* find_configuration(const closed_loop_summary& s,
-                                                const std::string_view     name)
+const configuration_summary* find_configuration(
+  std::span<const configuration_summary> configurations,
+  const std::string_view                 name)
 {
-    for (const auto& c : s.configurations)
+    for (const auto& c : configurations)
         if (c.name.sv() == name)
             return &c;
     return nullptr;
@@ -107,10 +109,41 @@ constexpr expected_configuration table_10[] = {
     { "dama_policy", 1.287, 0.023, 87 },
     { "dama_policy_no_omega_b", 1.311, 0.024, 105 },
     { "belief_threshold_best_31_130", 1.270, 0.019, 127 },
-    { "halving_with_C", 1.272, 0.048, 85 },
 };
 
-void check_campaigns(const std::string_view commit)
+/// The table 11 of the article: the rows of the configurations of table 10
+/// on the seeds 1 to 30.
+constexpr expected_configuration table_11_shared[] = {
+    { "dama", 1.379, 0.055, 43 },
+    { "halving_with_C", 1.272, 0.048, 85 },
+    { "hysteresis_3_1", 1.290, 0.059, 109 },
+};
+
+/// The table 11 of the article: the ablations and the fixed policies, in the
+/// CSV written once they joined the campaign of the closed loop.
+constexpr expected_configuration table_11_ablations[] = {
+    { "dama_empty", 1.533, 0.075, 15 },
+    { "no_omega_b", 1.545, 0.080, 64 },
+    { "no_omega_theta", 1.381, 0.054, 45 },
+    { "hysteresis_5_2", 1.415, 0.061, 54 },
+    { "hysteresis_8_3", 1.721, 0.066, 26 },
+    { "mu2", 1.716, 0.037, 0 },
+};
+
+void check_configurations(std::span<const configuration_summary>  values,
+                          std::span<const expected_configuration> expected,
+                          const std::string_view                  commit)
+{
+    for (const auto& e : expected) {
+        const auto* c = find_configuration(values, e.name);
+        expect(fatal(c != nullptr)) << commit << e.name;
+        expect(rounded(c->U, e.U, 3)) << commit << e.name << c->U;
+        expect(rounded(c->U_half, e.half, 3)) << commit << e.name << c->U_half;
+        expect(eq(std::round(c->switches), e.switches)) << commit << e.name;
+    }
+}
+
+void check_campaigns(const std::string_view commit, const bool ablations)
 {
     auto closed_loop = open_data(commit, "dama-closed-loop.csv");
     auto csv         = csv_table::read(closed_loop, "parameter");
@@ -133,12 +166,15 @@ void check_campaigns(const std::string_view commit)
         expect(two_digits(c.p_holm, e.p_holm)) << commit << e.first << c.p_holm;
     }
 
-    for (const auto& e : table_10) {
-        const auto* c = find_configuration(*s, e.name);
-        expect(fatal(c != nullptr)) << commit << e.name;
-        expect(rounded(c->U, e.U, 3)) << commit << e.name << c->U;
-        expect(rounded(c->U_half, e.half, 3)) << commit << e.name << c->U_half;
-        expect(eq(std::round(c->switches), e.switches)) << commit << e.name;
+    check_configurations(s->configurations, table_10, commit);
+    check_configurations(s->configurations_30, table_11_shared, commit);
+    if (ablations) {
+        check_configurations(s->configurations_30, table_11_ablations, commit);
+
+        const auto* mu1 = find_configuration(s->configurations_30, "mu1");
+        expect(fatal(mu1 != nullptr)) << commit;
+        expect(rounded(mu1->U, 16.9, 1)) << commit << mu1->U;
+        expect(rounded(mu1->U_half, 2.5, 1)) << commit << mu1->U_half;
     }
 
     auto grid_file = open_data(commit, "dama-grid.csv");
@@ -268,10 +304,10 @@ int main()
     };
 
     "dama_stats: the tables of the article from 0abc79ba"_test = [] {
-        check_campaigns("0abc79ba");
+        check_campaigns("0abc79ba", false);
     };
 
     "dama_stats: the tables of the article from 71508e6e"_test = [] {
-        check_campaigns("71508e6e");
+        check_campaigns("71508e6e", false);
     };
 }

@@ -511,31 +511,72 @@ int count_failures(const csv_table&  csv,
     return n;
 }
 
+/// The configurations of the 30 replications of the article (table 11),
+/// in its order. dama, hysteresis_3_1 and halving_with_C give the same
+/// replications as in table 10 on these seeds.
+constexpr std::string_view configurations_30[] = {
+    "dama",
+    "dama_empty",
+    "no_omega_b",
+    "no_omega_theta",
+    "dama_W10",
+    "dama_W50",
+    "no_bounds",
+    "halving_with_C",
+    "hysteresis_3_1",
+    "hysteresis_5_2",
+    "hysteresis_8_3",
+    "mu2",
+    "mu1",
+};
+
+configuration_summary summarize_configuration(
+  const csv_table& csv,
+  const group&     g,
+  const std::size_t (&c)[c_count]) noexcept
+{
+    vector<double> u(g.rows.size(), reserve_tag);
+    for (const auto r : g.rows)
+        u.emplace_back(csv.number(r, c[c_U]));
+    const auto m = compute_mean_sd(u);
+
+    return configuration_summary{
+        .name        = name_string(g.name),
+        .n           = m.n,
+        .U           = m.mean,
+        .U_half      = half_width_95(m),
+        .L_before    = column_mean(csv, g, c[c_L_before]),
+        .L_burst     = column_mean(csv, g, c[c_L_burst]),
+        .L_after     = column_mean(csv, g, c[c_L_after]),
+        .frac_mu2    = column_mean(csv, g, c[c_frac_mu2]),
+        .switches    = column_mean(csv, g, c[c_switches]),
+        .decision_ms = column_mean(csv, g, c[c_decision_mean])
+    };
+}
+
 void summarize_configurations(const csv_table&     csv,
                               const vector<group>& groups,
                               const std::size_t (&c)[c_count],
                               closed_loop_summary& s) noexcept
 {
-    for (const auto& g : groups) {
-        if (count_failures(csv, g, c[c_failed]) != 0)
+    for (const auto& g : groups)
+        if (g.rows.size() > 30u and count_failures(csv, g, c[c_failed]) == 0)
+            s.configurations.emplace_back(summarize_configuration(csv, g, c));
+
+    for (const auto name : configurations_30) {
+        const auto* g = find(groups, name);
+        if (not g)
             continue;
 
-        vector<double> u(g.rows.size(), reserve_tag);
-        for (const auto r : g.rows)
-            u.emplace_back(csv.number(r, c[c_U]));
-        const auto m = compute_mean_sd(u);
+        group first{ .name = g->name, .rows = {} };
+        for (const auto r : g->rows)
+            if (csv.number(r, c[c_seed]) <= 30.0)
+                first.rows.emplace_back(r);
 
-        s.configurations.emplace_back(configuration_summary{
-          .name        = name_string(g.name),
-          .n           = m.n,
-          .U           = m.mean,
-          .U_half      = half_width_95(m),
-          .L_before    = column_mean(csv, g, c[c_L_before]),
-          .L_burst     = column_mean(csv, g, c[c_L_burst]),
-          .L_after     = column_mean(csv, g, c[c_L_after]),
-          .frac_mu2    = column_mean(csv, g, c[c_frac_mu2]),
-          .switches    = column_mean(csv, g, c[c_switches]),
-          .decision_ms = column_mean(csv, g, c[c_decision_mean]) });
+        if (not first.rows.empty() and
+            count_failures(csv, first, c[c_failed]) == 0)
+            s.configurations_30.emplace_back(
+              summarize_configuration(csv, first, c));
     }
 }
 
@@ -968,18 +1009,27 @@ expected<reliability_summary> summarize_reliability(
 
 void print(const closed_loop_summary& s, std::FILE* out) noexcept
 {
-    fmt::print(out, "Table 10: configurations without failure\n");
-    fmt::print(out,
-               "{:<30} {:>4} {:>16} {:>8} {:>8} {:>8} {:>8} {:>8} {:>11}\n",
-               "configuration", "n", "U +- 95 %", "L_before", "L_burst",
-               "L_after", "frac_mu2", "switches", "decision_ms");
-    for (const auto& c : s.configurations)
-        fmt::print(
-          out,
-          "{:<30} {:>4} {:>7.3f} +- {:<5.3f} {:>8.3f} {:>8.3f} {:>8.3f} "
-          "{:>8.3f} {:>8.0f} {:>11.4f}\n",
-          c.name.sv(), c.n, c.U, c.U_half, c.L_before, c.L_burst, c.L_after,
-          c.frac_mu2, c.switches, c.decision_ms);
+    const auto configurations =
+      [out](std::string_view title, std::span<const configuration_summary> v) {
+          fmt::print(out, "{}\n", title);
+          fmt::print(
+            out, "{:<30} {:>4} {:>16} {:>8} {:>8} {:>8} {:>8} {:>8} {:>11}\n",
+            "configuration", "n", "U +- 95 %", "L_before", "L_burst", "L_after",
+            "frac_mu2", "switches", "decision_ms");
+          for (const auto& c : v)
+              fmt::print(
+                out,
+                "{:<30} {:>4} {:>7.3f} +- {:<5.3f} {:>8.3f} {:>8.3f} {:>8.3f} "
+                "{:>8.3f} {:>8.0f} {:>11.4f}\n",
+                c.name.sv(), c.n, c.U, c.U_half, c.L_before, c.L_burst,
+                c.L_after, c.frac_mu2, c.switches, c.decision_ms);
+      };
+
+    configurations("Table 10: configurations without failure, more than 30 "
+                   "replications",
+                   s.configurations);
+    configurations("\nTable 11: configurations without failure, seeds 1 to 30",
+                   s.configurations_30);
 
     fmt::print(out, "\nTable 13: planned paired comparisons of U\n");
     fmt::print(out, "{:<56} {:>4} {:>18} {:>8} {:>9} {:>9} {:>9}\n",

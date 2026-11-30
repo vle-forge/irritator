@@ -96,8 +96,11 @@ The tests of `test/dama.cpp` run short replications of each part.
   the weight of 10 arrivals with eta = 0.05.
 - **Omega_theta lives in the HSM of C**: it needs p_w and its own register;
   a separate HSM would reach C one bag after the belief.
-- **Omega_pi is not implemented**: T_d = 4 stays fixed. The observed L of an
-  episode is a time integral, out of reach of a HSM without clock.
+- **Omega_pi is a variant** (`halving_*`, see the experiments of the
+  review): T_d = 4 stays fixed otherwise. The anticipation error compares the
+  number of clients counted at a decision with the L predicted at the
+  previous one, not the observed L of an episode, a time integral out of
+  reach of a HSM without clock.
 - **The client in service of the environment** is projected as a new
   client: its remaining service is drawn again (exact for an exponential
   service).
@@ -105,6 +108,9 @@ The tests of `test/dama.cpp` run short replications of each part.
   decision uses the same seed; the decisions of a run are correlated.
 
 ## Baselines and ablation
+
+`irritator-dama closed-loop` runs them on the seeds 1 to 30 (table 11 of the
+article).
 
 | configuration | construction |
 |---|---|
@@ -222,25 +228,27 @@ archived CSV.
 |---|---|---|
 | 9: reliability of the supervisor | `irritator-dama reliability reliability.csv` | `--reliability reliability.csv` |
 | 10: configurations of the closed loop | `irritator-dama closed-loop closed-loop.csv` | `closed-loop.csv` |
+| 11: ablations and fixed policies, seeds 1 to 30 | `irritator-dama closed-loop closed-loop.csv` | `closed-loop.csv` |
 | 12: grid of thresholds | `irritator-dama closed-loop closed-loop.csv --grid grid.csv` | `--grid grid.csv` |
 | 13: planned paired comparisons | `irritator-dama closed-loop closed-loop.csv` | `closed-loop.csv` |
 | 14: policies chosen by phase | `irritator-dama closed-loop closed-loop.csv` | `closed-loop.csv` |
 | 15: failures of the gradient and of Omega_pi | `irritator-dama closed-loop closed-loop.csv` | `closed-loop.csv` |
 | 16: durations of the decisions | `irritator-dama closed-loop closed-loop.csv` | `closed-loop.csv` |
 
-`stats` prints the tables in the order 10, 13, 14, 15, 16, then 12 with
-`--grid` and 9 with `--reliability`.
+`stats` prints the tables in the order 10, 11, 13, 14, 15, 16, then 12 with
+`--grid` and 9 with `--reliability`. In table 11, `dama`, `hysteresis_3_1`
+and `halving_with_C` are their replications of seeds 1 to 30.
+
+Tables 7 and 8 validate the inner model and the wrapper; the tests print
+them:
+
+- **Table 7**: `test-external-sources "simulation: single_server_queue is a
+  M/M/1 queue"`.
+- **Table 8**: `test-dama "simulation_wrapper: the DEVS-DAMA supervisor of a
+  M/M/1 queue"`.
 
 Not every value of the article comes from `stats`:
 
-- **Table 11** (30 replications) is not printed by `stats`. Its rows mode
-  agent, hysteresis (3, 1) and policy agent with T_d in [1, 16] are the seeds
-  1 to 30 of `dama`, `hysteresis_3_1` and `halving_with_C` in the CSV of the
-  closed loop. The ablations of the mode agent, the fixed modes and the
-  hysteresis (5, 2) and (8, 3) come from the test
-  `closed_loop: the experiment of the article` of commit cbf769c9
-  (`IRRITATOR_DAMA_CLOSED_LOOP_CSV=<file> test-dama "closed_loop: the
-  experiment of the article"`).
 - **Table 15**: `stats` gives the failed runs, their codes and times, the
   range of lambda of the gradient, the active projections and the lowest T_d.
   The largest T_d of the 5 runs of `halving_without_C` that do not fail

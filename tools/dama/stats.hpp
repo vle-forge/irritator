@@ -105,7 +105,7 @@ private:
 
 using name_string = small_string<64>;
 
-/// A configuration without failure (table 10).
+/// A configuration without failure (tables 10 and 11).
 struct configuration_summary {
     name_string name;
     std::size_t n           = 0;
@@ -184,7 +184,12 @@ struct decision_time_summary {
 };
 
 struct closed_loop_summary {
+    /// More than 30 replications (table 10).
     vector<configuration_summary> configurations;
+
+    /// The seeds 1 to 30 (table 11).
+    vector<configuration_summary> configurations_30;
+
     vector<comparison_summary>    comparisons;
     vector<choice_summary>        choices;
     vector<failure_summary>       failures;
