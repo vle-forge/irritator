@@ -12,6 +12,7 @@ The tool `irritator-dama` runs the campaigns and writes the components:
 irritator-dama reliability reliability.csv
 irritator-dama closed-loop closed-loop.csv --grid grid.csv
 irritator-dama components <directory>
+irritator-dama stats closed-loop.csv [--grid grid.csv] [--reliability reliability.csv]
 ```
 
 - `reliability`: the reliability of the decisions of the supervisor alone.
@@ -23,6 +24,9 @@ irritator-dama components <directory>
   `dama-hysteresis`, `dama-grad-with-c` and `dama-halving-with-c`, each
   directory with the project `closed-loop.pirt` (horizon 2000). The build
   writes them in the system components of the graphical interface.
+
+- `stats`: the tables of the article from the CSV, without simulation (see
+  below).
 
 The tests of `test/dama.cpp` run short replications of each part.
 
@@ -205,3 +209,37 @@ copies of the sub-simulations at the initialization, the reset (factors and
 initialization) and the run of each decision, the evaluation of the
 objective, and the internal transitions (imminent models of the steps of the
 sub-simulations). The replications run one after the other on one thread.
+
+## Statistics of the article
+
+`irritator-dama stats` reads the CSV of the campaigns and prints the tables
+of the article: anyone can redo the analysis from the archived CSV. The
+columns are found by their names. An empty field or `nan` is a missing value,
+excluded from the means. The CSV follow RFC 4180; in the CSV written before
+71508e6e the column `parameter` is not quoted and can hold commas: the extra
+fields of a row are merged back into `parameter`.
+
+- **Table 10**: the configurations without failure, U with the half width
+  of the 95 % interval t(0.975, n - 1) s / sqrt(n), the means of L by phase,
+  of `frac_mu2`, of the switches and of the duration of a decision.
+- **Table 13**: the ten planned paired comparisons on the common seeds,
+  dU = U(first) - U(second), `better` the replications where the first has
+  the lower U, the paired t test, the exact sign test without the ties
+  (2 sum_{i <= k} C(nz, i) / 2^nz, in log space) and Holm-Bonferroni on the
+  ten p values of the t test.
+- **Table 14**: the policies chosen in % of the decisions of each phase.
+- **Table 15**: the failures of `grad_*` and `halving_*` by error code
+  (`inner_error_code`, otherwise `error_code`).
+- **Table 16**: the durations of the decisions. The mean and the deviation of
+  all the decisions come from those of the replications weighted by their
+  decisions: var = (sum (n_i - 1) s_i^2 + sum n_i (m_i - m)^2) / (N - 1).
+- **Table 12** (`--grid`): U by pair of thresholds, increasing.
+- **Table 9** (`--reliability`): the cells mu = 0.6, R = 30, and the maximum
+  ratios of the deviation and of the maximum of a decision to its mean for
+  R >= 10.
+
+The Student law uses the regularized incomplete beta function (continued
+fraction of Lentz): P(|T| > |t|) = I_x(df / 2, 1 / 2) with
+x = df / (df + t^2); the quantile is found by bisection. The CSV of 0abc79ba
+and of 71508e6e are in `test/data/dama`; `test-dama-stats` checks the tables
+on both.

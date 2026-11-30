@@ -3,6 +3,7 @@
 // http://www.boost.org/LICENSE_1_0.txt)
 
 #include "dama.hpp"
+#include "stats.hpp"
 
 #include <irritator/format.hpp>
 
@@ -2000,53 +2001,6 @@ closed_loop_result run_closed_loop(closed_loop_model&        m,
     return r;
 }
 
-/// The regularized incomplete beta function I_x(a, b) (continued fraction
-/// of Lentz).
-static double incomplete_beta(const double a,
-                              const double b,
-                              const double x) noexcept
-{
-    if (x <= 0.0)
-        return 0.0;
-    if (x >= 1.0)
-        return 1.0;
-
-    const auto front = std::exp(std::lgamma(a + b) - std::lgamma(a) -
-                                std::lgamma(b) + a * std::log(x) +
-                                b * std::log1p(-x));
-
-    if (x > (a + 1.0) / (a + b + 2.0))
-        return 1.0 - incomplete_beta(b, a, 1.0 - x);
-
-    constexpr double tiny = 1e-300;
-    double           f = 1.0, c = 1.0, d = 0.0;
-    for (int i = 0; i <= 400; ++i) {
-        const int m         = i / 2;
-        double    numerator = 0.0;
-        if (i == 0)
-            numerator = 1.0;
-        else if (i % 2 == 0)
-            numerator = (m * (b - m) * x) /
-                        ((a + 2.0 * m - 1.0) * (a + 2.0 * m));
-        else
-            numerator = -((a + m) * (a + b + m) * x) /
-                        ((a + 2.0 * m) * (a + 2.0 * m + 1.0));
-
-        d = 1.0 + numerator * d;
-        d = std::abs(d) < tiny ? tiny : d;
-        d = 1.0 / d;
-        c = 1.0 + numerator / c;
-        c = std::abs(c) < tiny ? tiny : c;
-
-        const auto cd = c * d;
-        f *= cd;
-        if (std::abs(1.0 - cd) < 1e-14)
-            break;
-    }
-
-    return front * (f - 1.0) / a;
-}
-
 paired_test compare(std::span<const double> x,
                     std::span<const double> y) noexcept
 {
@@ -2063,54 +2017,26 @@ paired_test compare(std::span<const double> x,
     if (r.n < 2)
         return r;
 
-    for (const auto v : d)
-        r.mean += v / static_cast<double>(r.n);
-    double sq = 0;
-    for (const auto v : d)
-        sq += (v - r.mean) * (v - r.mean);
-
-    const auto nu = static_cast<double>(r.n - 1);
-    const auto sd = std::sqrt(sq / nu);
-    const auto se = sd / std::sqrt(static_cast<double>(r.n));
-
-    // The quantile 0.975 of Student by bisection on the distribution.
-    const auto p_two = [nu](const double t) {
-        return incomplete_beta(nu / 2.0, 0.5, nu / (nu + t * t));
-    };
-    double lo = 0.0, hi = 50.0;
-    for (int i = 0; i < 200; ++i) {
-        const auto mid                = (lo + hi) / 2.0;
-        (p_two(mid) > 0.05 ? lo : hi) = mid;
-    }
-    r.half = lo * se;
-    r.p_t  = se > 0 ? p_two(std::abs(r.mean) / se) : 1.0;
-
-    const auto n = r.wins + r.losses;
-    const auto k = std::min(r.wins, r.losses);
-    double     p = 0.0;
-    for (int i = 0; i <= k; ++i)
-        p += std::exp(std::lgamma(n + 1.0) - std::lgamma(i + 1.0) -
-                      std::lgamma(n - i + 1.0) - n * std::log(2.0));
-    r.p_sign = std::min(1.0, 2.0 * p);
+    const auto s  = compute_mean_sd(d);
+    const auto se = s.sd / std::sqrt(static_cast<double>(r.n));
+    r.mean        = s.mean;
+    r.half        = half_width_95(s);
+    r.p_t         = se > 0 ? 2.0 * t_sf(std::abs(s.mean) / se, s.n - 1.0) : 1.0;
+    r.p_sign      = sign_test(r.wins, r.wins + r.losses);
 
     return r;
 }
 
-/// Holm-Bonferroni on the p values of the t tests.
 void holm(std::span<paired_test> tests) noexcept
 {
-    irt::vector<std::size_t> order(tests.size(), 0u);
-    for (std::size_t i = 0; i < order.size(); ++i)
-        order[i] = i;
-    std::sort(order.begin(), order.end(),
-              [&](auto a, auto b) { return tests[a].p_t < tests[b].p_t; });
+    irt::vector<double> p(tests.size(), irt::reserve_tag);
+    for (const auto& t : tests)
+        p.push_back(t.p_t);
 
-    double running = 0.0;
-    for (std::size_t j = 0; j < order.size(); ++j) {
-        const auto m = static_cast<double>(order.size() - j);
-        running = std::max(running, std::min(1.0, m * tests[order[j]].p_t));
-        tests[order[j]].p_t_holm = running;
-    }
+    irt::vector<double> adjusted(tests.size(), 0.0);
+    holm(p, adjusted);
+    for (std::size_t i = 0; i < tests.size(); ++i)
+        tests[i].p_t_holm = adjusted[i];
 }
 
 } // namespace irt::dama

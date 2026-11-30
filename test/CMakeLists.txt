@@ -51,6 +51,8 @@ irritator_add_test(test-binary binary-tests.cpp)
 irritator_add_test(test-container containers.cpp)
 irritator_add_test(test-dama dama.cpp)
 target_link_libraries(test-dama libirritator-dama)
+irritator_add_test(test-dama-stats dama-stats.cpp)
+target_link_libraries(test-dama-stats libirritator-dama)
 irritator_add_test(test-digital-circuits digital-circuits.cpp)
 target_link_libraries(test-digital-circuits libirritator-digital)
 

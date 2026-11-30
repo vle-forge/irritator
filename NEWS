@@ -33,3 +33,5 @@
   a machine which reads a source without one (`hsm_source_missing`).
 * tools: irritator-dama runs the DEVS-DAMA campaigns and writes their
   components for the graphical interface (libirritator-dama).
+* tools: irritator-dama stats prints the tables of the article from the CSV of
+  the campaigns.

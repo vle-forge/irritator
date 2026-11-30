@@ -1,0 +1,226 @@
+// Copyright (c) 2026 INRAE Distributed under the Boost Software License,
+// Version 1.0. (See accompanying file LICENSE_1_0.txt or copy at
+// http://www.boost.org/LICENSE_1_0.txt)
+
+#ifndef ORG_VLEPROJECT_IRRITATOR_TOOLS_DAMA_STATS_2026
+#define ORG_VLEPROJECT_IRRITATOR_TOOLS_DAMA_STATS_2026
+
+#include <irritator/container.hpp>
+#include <irritator/error.hpp>
+#include <irritator/file.hpp>
+
+#include <cstdio>
+#include <span>
+#include <string_view>
+
+namespace irt::dama {
+
+/* * * * * * * * *
+ *
+ * Statistics
+ *
+ * * * * * * * * */
+
+/// The values NaN are ignored.
+struct mean_sd {
+    std::size_t n    = 0;
+    double      mean = 0;
+    double      sd   = 0; //!< Corrected: n - 1.
+};
+
+mean_sd compute_mean_sd(std::span<const double> values) noexcept;
+
+/// The regularized incomplete beta function I_x(a, b).
+double incomplete_beta(double a, double b, double x) noexcept;
+
+/// The survival function P(T > t) of the Student law with @a df degrees.
+double t_sf(double t, double df) noexcept;
+
+/// The quantile @a p of the Student law with @a df degrees.
+double t_quantile(double p, double df) noexcept;
+
+/// The half width of the 95 % interval of the mean of @a s.
+double half_width_95(const mean_sd& s) noexcept;
+
+/// The exact two-sided sign test: @a better successes out of @a nz trials
+/// without the ties.
+double sign_test(int better, int nz) noexcept;
+
+/// Holm-Bonferroni step-down adjustment of @a p into @a adjusted (same size).
+void holm(std::span<const double> p, std::span<double> adjusted) noexcept;
+
+/* * * * * * * * *
+ *
+ * CSV
+ *
+ * * * * * * * * */
+
+/// A CSV file read in memory (RFC 4180). The header is not a row.
+class csv_table
+{
+public:
+    static constexpr std::size_t npos = static_cast<std::size_t>(-1);
+
+    /// @param merge_column A row with more fields than the header merges the
+    ///   extra fields into this column with a comma: the old CSV of the
+    ///   campaigns did not quote the parameter.
+    static expected<csv_table> parse(std::string_view text,
+                                     std::string_view merge_column) noexcept;
+
+    static expected<csv_table> read(file&            f,
+                                    std::string_view merge_column) noexcept;
+
+    std::size_t rows() const noexcept { return m_rows; }
+    std::size_t columns() const noexcept { return m_columns; }
+
+    /// @return The index of the column @a name or @c npos.
+    std::size_t column(std::string_view name) const noexcept;
+
+    std::string_view header(std::size_t col) const noexcept;
+    std::string_view field(std::size_t row, std::size_t col) const noexcept;
+
+    /// @return NaN for an empty field, @c nan or a field which is not a
+    ///   number.
+    double number(std::size_t row, std::size_t col) const noexcept;
+
+private:
+    struct range {
+        u32 offset = 0;
+        u32 size   = 0;
+    };
+
+    std::string_view view(const range& r) const noexcept;
+
+    vector<char>  m_chars;
+    vector<range> m_fields; //!< The header then the rows.
+    std::size_t   m_columns = 0;
+    std::size_t   m_rows    = 0;
+};
+
+/* * * * * * * * *
+ *
+ * Summaries of the campaigns
+ *
+ * * * * * * * * */
+
+using name_string = small_string<64>;
+
+/// A configuration without failure (table 10).
+struct configuration_summary {
+    name_string name;
+    std::size_t n           = 0;
+    double      U           = 0;
+    double      U_half      = 0;
+    double      L_before    = 0;
+    double      L_burst     = 0;
+    double      L_after     = 0;
+    double      frac_mu2    = 0;
+    double      switches    = 0;
+    double      decision_ms = 0;
+};
+
+/// A planned paired comparison of U on the common seeds (table 13).
+struct comparison_summary {
+    name_string first;
+    name_string second;
+    std::size_t n      = 0;
+    double      mean   = 0; //!< U(first) - U(second).
+    double      half   = 0;
+    int         better = 0; //!< U(first) < U(second).
+    int         nz     = 0; //!< The replications without tie.
+    double      p_t    = 1;
+    double      p_sign = 1;
+    double      p_holm = 1;
+};
+
+inline constexpr std::size_t max_choices = 8u;
+
+/// The policies chosen in % of the decisions of each phase (table 14).
+struct choice_summary {
+    name_string name;
+    name_string labels; //!< mu1, mu2 and the pairs (up,down).
+    std::size_t policies = 0;
+    double      percent[3][max_choices]{}; //!< before, burst, after.
+    double      decisions[3]{};
+};
+
+struct error_count {
+    name_string code;
+    int         count = 0;
+};
+
+/// The failures of a configuration of the gradient or of Omega_pi (table 15).
+struct failure_summary {
+    name_string         name;
+    int                 failures = 0;
+    int                 runs     = 0;
+    vector<error_count> codes;
+};
+
+/// The durations of the decisions (table 16), the means are weighted by the
+/// decisions of the replications.
+struct decision_time_summary {
+    name_string name;
+    double      decisions         = 0;
+    double      mean_ms           = 0;
+    double      sd_ms             = 0;
+    double      max_ms            = 0;
+    double      reset_ms          = 0;
+    double      run_ms            = 0;
+    double      inner_transitions = 0;
+};
+
+struct closed_loop_summary {
+    vector<configuration_summary> configurations;
+    vector<comparison_summary>    comparisons;
+    vector<choice_summary>        choices;
+    vector<failure_summary>       failures;
+    vector<decision_time_summary> times;
+};
+
+/// A pair of thresholds of the grid (table 12).
+struct grid_summary {
+    int         up   = 0;
+    int         down = 0;
+    std::size_t n    = 0;
+    double      U    = 0;
+};
+
+/// A cell of the reliability campaign with mu = 0.6 and R = 30 (table 9).
+struct reliability_cell {
+    double lambda               = 0;
+    double h                    = 0;
+    double correct_rate         = 0;
+    double diff_mean            = 0;
+    double internal_transitions = 0;
+    double wrapper_decision_ms  = 0;
+};
+
+struct reliability_summary {
+    vector<reliability_cell> cells;
+    double max_sd_ratio  = 0; //!< decision_ms_sd / mean, R >= 10.
+    double max_max_ratio = 0; //!< decision_ms_max / mean, R >= 10.
+};
+
+expected<closed_loop_summary> summarize_closed_loop(
+  const csv_table& csv) noexcept;
+
+/// @return The pairs sorted by increasing U.
+expected<vector<grid_summary>> summarize_grid(const csv_table& csv) noexcept;
+
+expected<reliability_summary> summarize_reliability(
+  const csv_table& csv) noexcept;
+
+void print(const closed_loop_summary& s, std::FILE* out) noexcept;
+void print(std::span<const grid_summary> s, std::FILE* out) noexcept;
+void print(const reliability_summary& s, std::FILE* out) noexcept;
+
+/// Reads the CSV of the campaigns and prints the tables of the article.
+status run_stats(file&      closed_loop,
+                 file*      grid,
+                 file*      reliability,
+                 std::FILE* out) noexcept;
+
+} // namespace irt::dama
+
+#endif

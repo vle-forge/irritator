@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.15 FATAL_ERROR)
 project(irritator-dama VERSION 0.1.0 LANGUAGES CXX)
 
-add_library(libirritator-dama STATIC dama.hpp dama.cpp campaigns.cpp components.cpp)
+add_library(libirritator-dama STATIC dama.hpp dama.cpp campaigns.cpp components.cpp stats.hpp stats.cpp)
 
 target_include_directories(libirritator-dama PUBLIC
   ${CMAKE_CURRENT_SOURCE_DIR})
