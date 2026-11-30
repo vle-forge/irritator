@@ -310,4 +310,8 @@ int main()
     "dama_stats: the tables of the article from 71508e6e"_test = [] {
         check_campaigns("71508e6e", false);
     };
+
+    "dama_stats: the tables of the article from d8c1bdb8"_test = [] {
+        check_campaigns("d8c1bdb8", true);
+    };
 }

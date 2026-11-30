@@ -266,9 +266,12 @@ durations of tables 9, 10 and 16 do.
 `test/data/dama/<commit>/` holds `dama-reliability.csv`,
 `dama-closed-loop.csv` and `dama-grid.csv`:
 
-- `0abc79ba`: the CSV of the tables of the article. `tools/dama` did not
-  exist at this commit: the campaigns were tests of `test/dama.cpp` enabled by
-  environment variables,
+- `d8c1bdb8`: the CSV of the tables of the article, written by
+  `irritator-dama reliability` and `irritator-dama closed-loop --grid` of
+  commit d8c1bdb8, with the ablations and the fixed policies of table 11.
+- `0abc79ba`: the CSV of the first version of the article. `tools/dama` did
+  not exist at this commit: the campaigns were tests of `test/dama.cpp`
+  enabled by environment variables,
 
   ```
   IRRITATOR_DAMA_RELIABILITY_CSV=dama-reliability.csv \
@@ -282,18 +285,19 @@ durations of tables 9, 10 and 16 do.
   `irritator-dama closed-loop --grid`. Out of the durations, they differ from
   0abc79ba only in the two replications stopped by the guard of 30 s of wall
   clock (`grad_without_C` seed 8, `halving_without_C` seed 3); neither enters
-  a comparison.
+  a comparison. d8c1bdb8 differs from 0abc79ba in the same way, and its
+  ablations give the same replications as the test `closed_loop: the
+  experiment of the article` of commit cbf769c9.
 
 To recompute the tables from the archive:
 
 ```
-irritator-dama stats test/data/dama/0abc79ba/dama-closed-loop.csv \
-  --grid test/data/dama/0abc79ba/dama-grid.csv \
-  --reliability test/data/dama/0abc79ba/dama-reliability.csv
+irritator-dama stats test/data/dama/d8c1bdb8/dama-closed-loop.csv \
+  --grid test/data/dama/d8c1bdb8/dama-grid.csv \
+  --reliability test/data/dama/d8c1bdb8/dama-reliability.csv
 ```
 
-`test-dama-stats` checks the values of tables 10, 12 and 13 on the CSV of both
-commits.
+`test-dama-stats` checks values of tables 9 to 13 and 15 on the archived CSV.
 
 ### Methods
 
