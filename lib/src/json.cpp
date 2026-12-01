@@ -5084,7 +5084,10 @@ static status parse_json_data(std::span<const char>  buffer,
                               rapidjson::Document&   doc,
                               const std::string_view path) noexcept
 {
-    doc.Parse<rapidjson::kParseNanAndInfFlag>(buffer.data(), buffer.size());
+    // Without the full precision, a real read can differ in its last bit from
+    // the real written: a model read from a file is not the model saved.
+    doc.Parse<rapidjson::kParseNanAndInfFlag |
+              rapidjson::kParseFullPrecisionFlag>(buffer.data(), buffer.size());
 
     if (doc.HasParseError()) {
         log(log_level::error, [&](auto& msg) {
