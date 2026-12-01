@@ -435,7 +435,8 @@ void project_editor::schedule_player(application& app) noexcept
     switch (sim_player.current) {
     case mode::paused:
         // A task without work: it applies the commands of the user.
-        if (not sim_player.commands.empty())
+        if (not sim_player.commands.empty() or
+            std::exchange(sim_player.need_refresh, false))
             submit(app, pj_id, *this,
                    [](auto&) noexcept -> status { return success(); });
         break;
@@ -574,7 +575,7 @@ static void show_debug_player(application&     app,
     ImGui::BeginDisabled(busy);
     if (EnhancedButton(app, "\ue0c5##c", size, "Beginning")) {
         c.current = mode::paused;
-        if (c.parameters_changed) {
+        if (c.parameters_changed or c.shown.earliest > 0) {
             c.need_rebuild = true;
             c.need_replay  = true;
         } else {
@@ -584,10 +585,12 @@ static void show_debug_player(application&     app,
 
     ImGui::SameLine();
 
+    ImGui::BeginDisabled(not c.shown.can_back);
     if (EnhancedButton(app, "\ue02f##c", size, "Back")) {
         c.current = mode::paused;
         submit(app, pj_id, ed, [](auto& p) { return p.step_back(); });
     }
+    ImGui::EndDisabled();
 
     ImGui::SameLine();
 
@@ -605,10 +608,12 @@ static void show_debug_player(application&     app,
 
     ImGui::SameLine();
 
+    ImGui::BeginDisabled(not c.shown.can_back and c.current != mode::reverse);
     if (EnhancedButton(app,
                        c.current == mode::reverse ? "\ue09e##r" : "\ue033##r",
                        size, "Reverse"))
         c.current = (c.current == mode::reverse) ? mode::paused : mode::reverse;
+    ImGui::EndDisabled();
 
     {
         constexpr auto min_speed = static_cast<ImU64>(1);
@@ -623,13 +628,13 @@ static void show_debug_player(application&     app,
                    "means as fast as possible.");
     }
 
-    auto zero = static_cast<ImU64>(0);
-    auto last = static_cast<ImU64>(c.shown.furthest);
+    const auto first = static_cast<ImU64>(c.shown.earliest);
+    const auto last  = static_cast<ImU64>(c.shown.furthest);
 
     if (not c.dragging)
         c.target = c.shown.step;
 
-    ImGui::SliderScalar("step", ImGuiDataType_U64, &c.target, &zero, &last);
+    ImGui::SliderScalar("step", ImGuiDataType_U64, &c.target, &first, &last);
     c.dragging = ImGui::IsItemActive();
     if (ImGui::IsItemDeactivatedAfterEdit() and
         not c.busy.test(std::memory_order_acquire)) {
@@ -749,11 +754,19 @@ static void show_simulation_player(application&     app,
             ImGui::SameLine();
 
         ImGui::RadioButton(names[i], &selected, i);
+        if (i == ordinal(kind::complete) and ImGui::IsItemHovered())
+            ImGui::SetTooltip("Complete keeps no history: a run in this mode "
+                              "forgets the steps before it.");
     }
 
     if (selected != static_cast<int>(ed.sim_player.view)) {
         ed.sim_player.view    = enum_cast<kind>(selected);
         ed.sim_player.current = player_controller::mode::paused;
+
+        // The history and the display follow the new mode at once. Complete
+        // waits for a run: a look at it does not forget the history.
+        if (ed.sim_player.view != kind::complete)
+            ed.sim_player.need_refresh = true;
     }
 
     switch (ed.sim_player.view) {

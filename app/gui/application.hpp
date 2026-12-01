@@ -1114,6 +1114,7 @@ public:
     bool need_replay  = false; ///< the rebuild keeps the journal: a replay.
     bool need_load_journal = false; ///< the rebuild reads the journal file.
     bool need_save_journal = false; ///< written between two tasks.
+    bool need_refresh      = false; ///< a task without work updates the view.
 
     /// A parameter changed since the build: the keyframes hold the old
     /// values, a rewind to the beginning builds the simulation again.
