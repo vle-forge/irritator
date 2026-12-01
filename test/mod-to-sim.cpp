@@ -2319,12 +2319,77 @@ int main()
                 ++nb_unknown_model;
         }
 
-        // The 3x3 in the 5x5 need two sum models.
-
-        expect(eq(nb_sum_model, cell_number + 9));
+        // A sum model takes the four neighbors of a cell.
+        expect(eq(nb_sum_model, cell_number));
         expect(eq(nb_counter_model, cell_number));
         expect(eq(nb_constant_model, cell_number));
         expect(eq(nb_unknown_model, 0));
+    };
+
+    "sum port: the smallest chain of sum models"_test = [] {
+        for (int n = 1; n <= 10; ++n) {
+            irt::modeling mod;
+            irt::project  pj;
+
+            const auto root_id = mod.ids.write([&](auto& ids) {
+                const auto c_id  = ids.alloc_generic_component();
+                auto&      c     = ids.components[c_id];
+                auto&      c_gen = ids.generic_components.get(c.id.generic_id);
+                auto&      cnt   = c_gen.alloc(irt::dynamics_type::counter);
+                const auto p_in  = c.get_or_add_x("in");
+                c.x.template get<irt::port_option>(
+                  p_in) = irt::port_option::sum;
+                expect(
+                  c_gen.connect_input(p_in, cnt, { .model = 0 }).has_value());
+
+                const auto root_id = ids.alloc_generic_component();
+                auto&      root    = ids.components[root_id];
+                auto&      gen = ids.generic_components.get(root.id.generic_id);
+                auto&      child = gen.alloc(c_id);
+
+                for (int i = 0; i < n; ++i) {
+                    auto& k = gen.alloc(irt::dynamics_type::constant);
+                    gen.children_parameters[gen.children.get_id(k)]
+                      .set_constant(static_cast<irt::real>(i + 1), 0.0);
+                    expect(
+                      gen.connect(k, { .model = 0 }, child, { .compo = p_in })
+                        .has_value());
+                }
+
+                return root_id;
+            });
+
+            mod.ids.read([&](const auto& ids, auto) {
+                mod.files.read([&](const auto& fs, auto) {
+                    expect(fatal(pj.set(ids, fs, root_id).has_value()));
+                });
+            });
+
+            auto sums = 0;
+            for (const auto& mdl : pj.sim.models)
+                if (mdl.type == irt::dynamics_type::qss3_sum_4)
+                    ++sums;
+
+            const auto expected_sums = n <= 4 ? 1 : (n - 2) / 3 + 1;
+            expect(eq(sums, expected_sums)) << "sources:" << n;
+
+            pj.sim.limits.set_bound(0, 1);
+            expect(fatal(pj.simulation_init(mod).has_value()));
+            do {
+                expect(fatal(pj.sim.run().has_value()));
+            } while (not pj.sim.current_time_expired());
+
+            auto total = irt::real{ 0 };
+            for (const auto& mdl : pj.sim.models)
+                if (mdl.type == irt::dynamics_type::qss3_sum_4)
+                    total = std::max(total,
+                                     irt::get_dyn<irt::qss3_sum_4>(mdl)
+                                       .observation(pj.sim.current_time(), 0.0)
+                                       .value);
+
+            expect(eq(total, static_cast<irt::real>(n * (n + 1)) / 2))
+              << "sources:" << n;
+        }
     };
 
     "grid-5x5-8-neighbors-input-port-type"_test = [] {
@@ -2628,7 +2693,9 @@ int main()
                     ++nb_unknown_model;
             }
 
-            expect(eq(nb_sum_model, 25 / 3 + 1));
+            // A chain of sum models: the last one takes four sources, the
+            // others three sources and the next one.
+            expect(eq(nb_sum_model, (25 - 2) / 3 + 1));
             expect(eq(nb_counter_model, 5 * 5 + 1));
             expect(eq(nb_constant_model, 5 * 5));
             expect(eq(nb_unknown_model, 0));
@@ -2637,7 +2704,7 @@ int main()
                         + 4u * 2u  // The 4 corner models with 2 connections
                         + 12u * 3u // The 12 border models with 3 connections
                         + 25u      // The connection-pack.
-                        + 25u / 3u + 1u // The 9 sum models
+                        + (25u - 2u) / 3u + 1u // The 8 sum models
                       ));
 
             expect(eq(get_input_connection_number(

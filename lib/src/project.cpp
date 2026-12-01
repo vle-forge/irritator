@@ -168,6 +168,23 @@ struct model_port {
     {}
 };
 
+/** A source of a sum port, connected when all the sources of the port are
+ * known: @c sum is the index of the port in its @c sum_connection vector. */
+struct sum_source {
+    u32        sum;
+    model_port src;
+
+    sum_source(const u32 sum_, const model_port src_) noexcept
+      : sum{ sum_ }
+      , src{ src_ }
+    {}
+
+    constexpr bool operator<(const sum_source& other) const noexcept
+    {
+        return sum < other.sum;
+    }
+};
+
 class sum_connection
 {
 private:
@@ -175,47 +192,49 @@ private:
     port_id    id = undefined<port_id>();
 
     model_id output_mdl = undefined<model_id>();
-    model_id mdl        = undefined<model_id>();
-    int      port       = 0;
 
     /** The models inside the component of the sum port: connected once
      * whatever the number of connections on this port. */
     bool inner_end_connected = false;
 
-    status add_output_sum_model(simulation& sim) noexcept
+    auto add_sum_model(simulation& sim) noexcept -> expected<model_id>
     {
         if (not sim.models.can_alloc(1) and not sim.grow_models<2, 1>())
             return make_error(simulation_errc::models_container_full);
 
-        output_mdl = sim.models.get_id(sim.alloc(dynamics_type::qss3_sum_4));
-        mdl        = output_mdl;
-        port       = 0;
+        const auto new_mdl = sim.models.get_id(
+          sim.alloc(dynamics_type::qss3_sum_4));
 
         if (auto* ptr = tn->children.emplace_back())
-            ptr->set(output_mdl);
+            ptr->set(new_mdl);
 
-        return success();
+        return new_mdl;
     }
 
-    status add_input_sum_model(simulation& sim) noexcept
+    status add_destination(simulation&    sim,
+                           const model_id dst,
+                           const int      port_dst) noexcept
     {
-        debug::ensure(is_defined(output_mdl));
+        if (is_undefined(output_mdl)) {
+            auto ret = add_sum_model(sim);
+            if (not ret)
+                return ret.error();
+            output_mdl = *ret;
+        }
 
-        if (not sim.models.can_alloc(1) and not sim.grow_models<2, 1>())
-            return make_error(simulation_errc::models_container_full);
+        return sim.connect(sim.models.get(output_mdl), 0, sim.models.get(dst),
+                           port_dst);
+    }
 
-        auto& new_mdl = sim.alloc(dynamics_type::qss3_sum_4);
-        if (not sim.can_connect(1) and not sim.grow_connections<2, 1>())
-            return make_error(simulation_errc::connection_container_full);
+    static status add_source(vector<sum_source>& sources,
+                             const u32           sum,
+                             const model_port    src) noexcept
+    {
+        if (not sources.can_alloc(1) and not sources.grow<2, 1>())
+            return make_error(project_errc::memory_error);
 
-        const auto& old_mdl = sim.models.get(mdl);
-        mdl                 = sim.models.get_id(new_mdl);
-        port                = 0;
-
-        if (auto* ptr = tn->children.emplace_back())
-            ptr->set(mdl);
-
-        return sim.connect(new_mdl, 0, old_mdl, 3);
+        sources.emplace_back(sum, src);
+        return success();
     }
 
 public:
@@ -238,55 +257,69 @@ public:
                          : std::less<const tree_node*>{}(tn, tn_);
     }
 
-    status add_destination(simulation&    sim,
-                           const model_id dst,
-                           const int      port_dst) noexcept
-    {
-        if (is_undefined(output_mdl))
-            if (auto ret = add_output_sum_model(sim); not ret)
-                return ret.error();
-
-        return sim.connect(sim.models.get(output_mdl), 0, sim.models.get(dst),
-                           port_dst);
-    }
-
-    status add_source(simulation&    sim,
-                      const model_id src,
-                      const int      port_src) noexcept
-    {
-        if (is_undefined(output_mdl))
-            if (auto ret = add_output_sum_model(sim); not ret)
-                return ret.error();
-
-        if (port > 2) {
-            if (auto ret = add_input_sum_model(sim); not ret)
-                return ret.error();
-        }
-
-        return sim.connect(sim.models.get(src), port_src, sim.models.get(mdl),
-                           port++);
-    }
-
     /** For an input sum port, @c inner are the models fed by the port and
      * @c outer the sources of one connection; for an output sum port, @c inner
      * are the models feeding the port and @c outer the destinations of one
-     * connection. */
+     * connection. The sources wait in @c sources for @c connect_sources(). */
     status add_connection(simulation&                 sim,
                           const bool                  is_input_port,
                           std::span<const model_port> inner,
-                          std::span<const model_port> outer) noexcept
+                          std::span<const model_port> outer,
+                          vector<sum_source>&         sources,
+                          const u32                   sum) noexcept
     {
         if (not inner_end_connected) {
             inner_end_connected = true;
 
             for (const auto& m : inner)
                 irt_check(is_input_port ? add_destination(sim, m.mdl, m.port)
-                                        : add_source(sim, m.mdl, m.port));
+                                        : add_source(sources, sum, m));
         }
 
         for (const auto& m : outer)
-            irt_check(is_input_port ? add_source(sim, m.mdl, m.port)
+            irt_check(is_input_port ? add_source(sources, sum, m)
                                     : add_destination(sim, m.mdl, m.port));
+
+        return success();
+    }
+
+    /** Builds the smallest chain of @c qss3_sum_4: the last model takes four
+     * sources, the others three sources and the next model of the chain. */
+    status connect_sources(simulation&                 sim,
+                           std::span<const sum_source> sources) noexcept
+    {
+        if (sources.empty())
+            return success();
+
+        if (is_undefined(output_mdl)) {
+            auto ret = add_sum_model(sim);
+            if (not ret)
+                return ret.error();
+            output_mdl = *ret;
+        }
+
+        auto current = output_mdl;
+        auto i       = std::size_t{ 0 };
+
+        while (sources.size() - i > 4) {
+            for (int port = 0; port < 3; ++port, ++i)
+                irt_check(sim.connect(sim.models.get(sources[i].src.mdl),
+                                      sources[i].src.port,
+                                      sim.models.get(current), port));
+
+            auto next = add_sum_model(sim);
+            if (not next)
+                return next.error();
+
+            irt_check(sim.connect(sim.models.get(*next), 0,
+                                  sim.models.get(current), 3));
+            current = *next;
+        }
+
+        for (int port = 0; i < sources.size(); ++port, ++i)
+            irt_check(sim.connect(sim.models.get(sources[i].src.mdl),
+                                  sources[i].src.port, sim.models.get(current),
+                                  port));
 
         return success();
     }
@@ -480,6 +513,8 @@ public:
 
     vector<sum_connection> sum_input_connections;
     vector<sum_connection> sum_output_connections;
+    vector<sum_source>     sum_input_sources;
+    vector<sum_source>     sum_output_sources;
 
     table<u64, constant_source_id>    constants;
     table<u64, binary_file_source_id> binary_files;
@@ -1689,6 +1724,8 @@ static auto prepare_sum_connections(
 {
     sc.sum_input_connections.clear();
     sc.sum_output_connections.clear();
+    sc.sum_input_sources.clear();
+    sc.sum_output_sources.clear();
 
     for (const auto& cnx : connections) {
         if (tree.is_tree_node(cnx.dst)) {
@@ -1811,6 +1848,7 @@ static status simulation_copy_sum_connections(
   const port_id             p_id,
   const bool                is_input_port,
   vector<sum_connection>&   connections,
+  vector<sum_source>&       sources,
   simulation&               sim) noexcept
 {
     auto it = std::ranges::partition_point(
@@ -1821,8 +1859,32 @@ static status simulation_copy_sum_connections(
     if (it == connections.end() or not it->is_equal(&tn, p_id))
         return success();
 
-    return is_input_port ? it->add_connection(sim, true, inputs, outputs)
-                         : it->add_connection(sim, false, outputs, inputs);
+    const auto sum = static_cast<u32>(it - connections.begin());
+
+    return is_input_port
+             ? it->add_connection(sim, true, inputs, outputs, sources, sum)
+             : it->add_connection(sim, false, outputs, inputs, sources, sum);
+}
+
+static status connect_sum_sources(vector<sum_connection>& connections,
+                                  vector<sum_source>&     sources,
+                                  simulation&             sim) noexcept
+{
+    std::stable_sort(sources.begin(), sources.end());
+
+    const auto all = std::span<const sum_source>(sources.data(),
+                                                 sources.size());
+
+    for (auto first = all.begin(); first != all.end();) {
+        const auto last = std::find_if(
+          first, all.end(), [&](const auto& s) { return s.sum != first->sum; });
+
+        irt_check(connections[first->sum].connect_sources(
+          sim, std::span<const sum_source>(first, last)));
+        first = last;
+    }
+
+    return success();
 }
 
 template<typename Child>
@@ -1894,18 +1956,21 @@ static status simulation_copy_connections(
         if (input_type == port_option::sum) {
             irt_check(simulation_copy_sum_connections(
               sc.inputs, sc.outputs, *dst_tn, dst_port, true,
-              sc.sum_input_connections, sc.pj.sim));
+              sc.sum_input_connections, sc.sum_input_sources, sc.pj.sim));
         } else if (output_type == port_option::sum) {
             irt_check(simulation_copy_sum_connections(
               sc.inputs, sc.outputs, *src_tn, src_port, false,
-              sc.sum_output_connections, sc.pj.sim));
+              sc.sum_output_connections, sc.sum_output_sources, sc.pj.sim));
         } else {
             irt_check(
               simulation_copy_connections(sc.inputs, sc.outputs, sc.pj.sim));
         }
     }
 
-    return success();
+    irt_check(connect_sum_sources(sc.sum_input_connections,
+                                  sc.sum_input_sources, sc.pj.sim));
+    return connect_sum_sources(sc.sum_output_connections, sc.sum_output_sources,
+                               sc.pj.sim);
 }
 
 static status simulation_copy_connections(project_to_simulation&  sc,
