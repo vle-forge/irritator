@@ -610,6 +610,19 @@ static void show_debug_player(application&     app,
                        size, "Reverse"))
         c.current = (c.current == mode::reverse) ? mode::paused : mode::reverse;
 
+    {
+        constexpr auto min_speed = static_cast<ImU64>(1);
+        constexpr auto max_speed = static_cast<ImU64>(1'000'000);
+
+        ImGui::SliderScalar("steps/frame", ImGuiDataType_U64,
+                            &c.steps_per_frame, &min_speed, &max_speed, nullptr,
+                            ImGuiSliderFlags_Logarithmic);
+        ImGui::SameLine();
+        HelpMarker("Steps done by each frame in play and reverse modes. A "
+                   "frame gives at most 8 ms to the simulation: a high value "
+                   "means as fast as possible.");
+    }
+
     auto zero = static_cast<ImU64>(0);
     auto last = static_cast<ImU64>(c.shown.furthest);
 
@@ -860,20 +873,6 @@ static bool show_project_simulation_settings(application&    app,
 
     ImGui::EndDisabled();
 
-    {
-        i64 value = ed.simulation_task_duration.count();
-
-        if (ImGui::InputScalar("ms/task", ImGuiDataType_S64, &value)) {
-            if (value > 1) {
-                ed.simulation_task_duration = std::chrono::milliseconds(value);
-                ++up;
-            }
-        }
-        ImGui::SameLine();
-        HelpMarker("Duration in milliseconds per simulation task. Lower "
-                   "value may increase CPU load.");
-    }
-
     auto flags     = ed.pj.flags;
     auto write_irb = ed.pj.flags[project::simulation_flag::write_irtb];
 
@@ -896,7 +895,6 @@ static bool show_project_simulation_settings(application&    app,
     HelpMarker("Display the simulation phase. Only for debug.");
 
     ed.sim_player.unit_duration = ed.one_simulation_time_duration;
-    ed.sim_player.task_duration = ed.simulation_task_duration;
     show_simulation_player(app, ed, app.pjs.get_id(ed));
 
     ImGui::SeparatorText("Observation");

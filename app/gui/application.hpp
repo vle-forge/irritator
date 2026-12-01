@@ -1082,7 +1082,7 @@ public:
     /// millseconds per unit time of simulation
     std::chrono::milliseconds unit_duration{ 1000 };
 
-    /// task budget
+    /// task budget of the real time mode
     std::chrono::milliseconds task_duration{ 16 };
 
     /// task budget of the complete mode: long, because the GUI gives the
@@ -1178,7 +1178,6 @@ public:
     real simulation_display_current = 0;
 
     std::chrono::milliseconds one_simulation_time_duration{ 1000 };
-    std::chrono::milliseconds simulation_task_duration{ 16 };
 
     ImPlotContext* output_context = nullptr;
 
