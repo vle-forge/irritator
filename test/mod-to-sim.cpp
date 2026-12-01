@@ -820,8 +820,8 @@ int main()
 
     "internal-component"_test = [] {
         {
-            irt::modeling                            mod;
-            irt::project                             pj;
+            irt::modeling mod;
+            irt::project  pj;
             irt::small_vector<irt::component_id, irt::internal_component_count>
               components;
 
@@ -3053,6 +3053,93 @@ int main()
           std::array{ 0.0, 1.0, 2.0, 1.0 }, std::array{ 5.0, 2.0, 3.0, 3.0 },
           std::array{ 1.0, 2.0, 2.0, 1.0, 5.0, 5.0, 1.0, 7.0, 7.0 });
     };
+
+    "project: a plot observation keeps its tree node link"_test = [] {
+        const auto temp_path = irt::temp_path_with_unlink{ "plot-link"sv };
+        expect(fatal(temp_path.success()));
+
+        irt::modeling mod;
+
+        const auto dir_id = mod.files.write([&](auto& fs) {
+            const auto reg_id                   = fs.alloc_registred("temp", 0);
+            fs.registred_paths.get(reg_id).path = temp_path.sv();
+
+            const auto dir_id             = fs.alloc_dir(reg_id);
+            fs.dir_paths.get(dir_id).path = "plot";
+            fs.create_directories(reg_id);
+            fs.create_directories(dir_id);
+            return dir_id;
+        });
+
+        const auto compo_id = mod.ids.write([&](auto& ids) {
+            const auto compo_id = ids.alloc_generic_component();
+            auto&      compo    = ids.components[compo_id];
+            auto&      gen = ids.generic_components.get(compo.id.generic_id);
+
+            auto& c = gen.alloc(irt::dynamics_type::counter);
+            c.flags = irt::child_flags::observable;
+            gen.children_names[gen.children.get_id(c)] = "cnt";
+
+            mod.files.write([&](auto& fs) {
+                ids.component_file_paths[compo_id].file = fs.alloc_file(
+                  dir_id, "plot.irt", irt::file_type::component_file);
+            });
+            return compo_id;
+        });
+
+        irt::project pj;
+        mod.ids.read([&](const auto& ids, auto) {
+            mod.files.read([&](const auto& fs, auto) {
+                expect(fatal(mod.save(ids, fs, compo_id).has_value()));
+                expect(fatal(pj.set(ids, fs, compo_id).has_value()));
+            });
+        });
+
+        const auto tn_id  = pj.tn_head();
+        auto*      tn_ptr = pj.tree_nodes.try_to_get(tn_id);
+        expect(fatal(tn_ptr != nullptr));
+        auto& tn = *tn_ptr;
+        expect(fatal(eq(tn.model_id_to_unique_id.size(), 1u)));
+        const auto mdl_id = tn.model_id_to_unique_id.data.front().id;
+        const auto uid    = tn.model_id_to_unique_id.data.front().value;
+
+        expect(fatal(pj.variable_observers.can_alloc(1) or
+                     pj.variable_observers.grow<2, 1>()));
+        auto& vobs = pj.alloc_variable_observer();
+        vobs.push_back(tn_id, mdl_id);
+        tn.variable_observer_ids.set(uid, pj.variable_observers.get_id(vobs));
+
+        irt::vector<char> buffer;
+        mod.files.read([&](const auto& files, auto) {
+            mod.ids.read([&](const auto& ids, auto) {
+                auto ret = irt::save_project(pj, files, ids);
+                expect(fatal(ret.has_value()));
+                buffer = std::move(*ret);
+            });
+        });
+
+        irt::project loaded;
+        mod.files.read([&](const auto& files, auto) {
+            mod.ids.read([&](const auto& ids, auto) {
+                expect(fatal(irt::load_project(loaded, files, ids,
+                                               std::span<const char>(
+                                                 buffer.data(), buffer.size()))
+                               .has_value()));
+            });
+        });
+
+        expect(fatal(eq(loaded.variable_observers.size(), 1u)));
+        const auto& loaded_vobs = *loaded.variable_observers.begin();
+        expect(eq(loaded_vobs.size(), 1u));
+
+        const auto* loaded_tn = loaded.tree_nodes.try_to_get(loaded.tn_head());
+        expect(fatal(loaded_tn != nullptr));
+
+        const auto* link = loaded_tn->variable_observer_ids.get(uid);
+        expect(fatal(link != nullptr));
+        expect(*link == loaded.variable_observers.get_id(loaded_vobs));
+    };
+
     "project: the observation files of a complete run"_test = [] {
         const auto temp_path = irt::temp_path_with_unlink{ "obs-files"sv };
         expect(fatal(temp_path.success()));

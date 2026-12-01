@@ -4636,12 +4636,18 @@ struct json_reader {
                                const plot_type_options t,
                                const std::string_view  name) noexcept
     {
-        if (auto* tn = pj().tree_nodes.try_to_get(parent_id); tn) {
-            plot.push_back(parent_id, mdl_id, c, t, name);
-            return true;
-        }
+        auto* tn = pj().tree_nodes.try_to_get(parent_id);
+        if (not tn)
+            return error("unknown plot observation tree node");
 
-        return error("unknown plot observation tree node");
+        const auto* uid = tn->model_id_to_unique_id.get(mdl_id);
+        if (not uid)
+            return error("plot observation of a model without unique id");
+
+        plot.push_back(parent_id, mdl_id, c, t, name);
+        tn->variable_observer_ids.set(*uid,
+                                      pj().variable_observers.get_id(plot));
+        return true;
     }
 
     bool read_project_plot_observation_child(const rapidjson::Value& val,
