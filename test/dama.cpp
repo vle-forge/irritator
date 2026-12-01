@@ -28,6 +28,12 @@ using namespace std::literals;
 using namespace boost::ut;
 using namespace irt::dama;
 
+// The results of the tests must not depend on the speed of the machine: the
+// guard stops on the number of steps only.
+constexpr closed_loop_guard steps_only{
+    .max_ms = std::numeric_limits<double>::infinity()
+};
+
 template<typename Dynamics>
 inline auto get_p(irt::simulation& sim, const Dynamics& d) noexcept
   -> irt::parameter&
@@ -1272,7 +1278,7 @@ int main(int argc, const char* argv[])
         const closed_loop_config cfg{ .name = "dama" };
         build_closed_loop(m, cfg);
 
-        const auto r = run_closed_loop(m, cfg, 1u, 1000.0);
+        const auto r = run_closed_loop(m, cfg, 1u, 1000.0, steps_only);
         expect(r.error == irt::error_code{});
 
         fmt::print("closed loop (dama, seed 1, T=1000): L={:.3f} "
@@ -1293,7 +1299,7 @@ int main(int argc, const char* argv[])
         build_closed_loop(m, cfg);
 
         // 100 units of burst after t = 500.
-        const auto r = run_closed_loop(m, cfg, 1u, 600.0);
+        const auto r = run_closed_loop(m, cfg, 1u, 600.0, steps_only);
         expect(r.error == irt::error_code{});
 
         int pairs = 0;
@@ -1322,7 +1328,7 @@ int main(int argc, const char* argv[])
         };
         build_closed_loop(m, cfg);
 
-        const auto r = run_closed_loop(m, cfg, 1u, 1000.0);
+        const auto r = run_closed_loop(m, cfg, 1u, 1000.0, steps_only);
         expect(r.error == irt::error_code{});
         expect(r.switches > 0);
         expect(eq(r.decisions, irt::i64{ 0 }));
@@ -1338,7 +1344,7 @@ int main(int argc, const char* argv[])
         };
         build_closed_loop(m, cfg);
 
-        const auto r = run_closed_loop(m, cfg, 1u, 1000.0);
+        const auto r = run_closed_loop(m, cfg, 1u, 1000.0, steps_only);
         expect(r.error == irt::error_code{});
         expect(not std::isnan(r.lambda_min));
         fmt::print("grad_with_C (seed 1, T=1000): L={:.3f} lambda in [{:.3f}, "
@@ -1357,7 +1363,7 @@ int main(int argc, const char* argv[])
         // The failure is the expected result.
         const auto callback    = irt::on_error_callback;
         irt::on_error_callback = nullptr;
-        const auto r           = run_closed_loop(m, cfg, 11u, 2000.0);
+        const auto r = run_closed_loop(m, cfg, 11u, 2000.0, steps_only);
         irt::on_error_callback = callback;
 
         fmt::print("grad_without_C (seed 11): error={} at t={} lambda={} "
@@ -1420,7 +1426,7 @@ int main(int argc, const char* argv[])
 
         const auto callback    = irt::on_error_callback;
         irt::on_error_callback = nullptr;
-        const auto r           = run_closed_loop(m, cfg, 11u, 2000.0);
+        const auto r = run_closed_loop(m, cfg, 11u, 2000.0, steps_only);
         irt::on_error_callback = callback;
 
         fmt::print("grad_without_C (seed 11): wrapper {} at t={}, "
@@ -1450,7 +1456,8 @@ int main(int argc, const char* argv[])
 
         closed_loop_model built;
         build_closed_loop(built, cfg);
-        const auto expected_r = run_closed_loop(built, cfg, 1u, 600.0);
+        const auto expected_r = run_closed_loop(built, cfg, 1u, 600.0,
+                                                steps_only);
 
         closed_loop_model loaded;
         loaded.mod.files.write([&](auto& fs) {
@@ -1509,7 +1516,7 @@ int main(int argc, const char* argv[])
             expect(eq(pj->sim.observers.size(), e.observers)) << e.dir;
         }
 
-        const auto r = run_closed_loop(loaded, cfg, 1u, 600.0);
+        const auto r = run_closed_loop(loaded, cfg, 1u, 600.0, steps_only);
         expect(r.error == irt::error_code{});
         expect(eq(r.U, expected_r.U));
         expect(eq(r.decisions, expected_r.decisions));
