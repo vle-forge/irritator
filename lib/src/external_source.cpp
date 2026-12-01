@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <random>
@@ -577,6 +578,27 @@ status random_source::init(const u64      sim_seed,
     return update(src, data);
 }
 
+// The distributions of the standard library are not portable: with the same
+// generator, the STL of MSVC draws other numbers than libstdc++ and libc++.
+// These functions follow the algorithm of libstdc++ and libc++.
+static double canonical(philox_64_view& rng) noexcept
+{
+    const auto u = static_cast<double>(rng()) / 0x1p64;
+    return u < 1.0 ? u : std::nextafter(1.0, 0.0);
+}
+
+static double uniform_real(philox_64_view& rng,
+                           const double    a,
+                           const double    b) noexcept
+{
+    return canonical(rng) * (b - a) + a;
+}
+
+static double exponential(philox_64_view& rng, const double lambda) noexcept
+{
+    return -std::log(1.0 - canonical(rng)) / lambda;
+}
+
 status random_source::update(source& src, source_data& data) noexcept
 {
     philox_64_view rng{ data.chunk_id };
@@ -591,10 +613,8 @@ status random_source::update(source& src, source_data& data) noexcept
         break;
 
     case distribution_type::uniform_real:
-        data.chunk_real[0] = std::uniform_real_distribution(reals[0],
-                                                            reals[1])(rng);
-        data.chunk_real[1] = std::uniform_real_distribution(reals[0],
-                                                            reals[1])(rng);
+        data.chunk_real[0] = uniform_real(rng, reals[0], reals[1]);
+        data.chunk_real[1] = uniform_real(rng, reals[0], reals[1]);
         break;
 
     case distribution_type::bernouilli:
@@ -625,8 +645,8 @@ status random_source::update(source& src, source_data& data) noexcept
         break;
 
     case distribution_type::exponential:
-        data.chunk_real[0] = std::exponential_distribution(reals[0])(rng);
-        data.chunk_real[1] = std::exponential_distribution(reals[0])(rng);
+        data.chunk_real[0] = exponential(rng, reals[0]);
+        data.chunk_real[1] = exponential(rng, reals[0]);
         break;
 
     case distribution_type::gamma:
