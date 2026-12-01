@@ -4444,6 +4444,7 @@ struct json_reader {
 
         if (is_defined(search)) {
             pj().parameters.get<parameter>(search) = p;
+            pj().apply_parameter(search);
             return true;
         }
 
@@ -4462,6 +4463,7 @@ struct json_reader {
         tn_ids[idx]    = tn_id;
         mdl_ids[idx]   = mdl_id;
         params[idx]    = p;
+        pj().apply_parameter(id);
 
         return true;
     }

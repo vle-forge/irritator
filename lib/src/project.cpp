@@ -2597,6 +2597,16 @@ auto project::get_parameter(const tree_node_id tn_id,
     return undefined<global_parameter_id>();
 }
 
+void project::apply_parameter(const global_parameter_id id) noexcept
+{
+    if (not parameters.exists(id))
+        return;
+
+    const auto mdl_id = parameters.get<model_id>(id);
+    if (sim.models.try_to_get(mdl_id))
+        sim.parameters[get_index(mdl_id)] = parameters.get<parameter>(id);
+}
+
 auto project::head() const noexcept -> component_id { return m_head; }
 auto project::tn_head() const noexcept -> tree_node_id { return m_tn_head; }
 

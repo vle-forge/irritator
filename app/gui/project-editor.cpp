@@ -348,6 +348,13 @@ static bool show_local_simulation_memory_observers(project_editor& ed,
     return is_modified;
 }
 
+static void apply_parameter(project_editor&           ed,
+                            const global_parameter_id id) noexcept
+{
+    ed.pj.apply_parameter(id);
+    ed.sim_player.parameters_changed = true;
+}
+
 static bool show_local_simulation_settings(application&    app,
                                            project_editor& ed,
                                            tree_node&      tn) noexcept
@@ -385,9 +392,12 @@ static bool show_local_simulation_settings(application&    app,
                       dynamics_type_names[ordinal(mdl.type)]);
 
                     ImGui::TableNextColumn();
-                    show_parameter_editor(
-                      app, ed.pj.sim.srcs, mdl.type,
-                      ed.pj.parameters.get<parameter>(elem.value));
+                    if (show_parameter_editor(
+                          app, ed.pj.sim.srcs, mdl.type,
+                          ed.pj.parameters.get<parameter>(elem.value))) {
+                        apply_parameter(ed, elem.value);
+                        ++is_modified;
+                    }
 
                     ImGui::PopID();
                 }
@@ -399,7 +409,7 @@ static bool show_local_simulation_settings(application&    app,
         ImGui::EndChild();
     }
 
-    return is_modified;
+    return is_modified > 0;
 }
 
 static bool show_local_simulation_specific_observers(application&    app,
@@ -796,8 +806,11 @@ static bool show_project_parameters(application&    app,
                 ImGui::TextUnformatted(dynamics_type_names[ordinal(mdl->type)]);
 
                 ImGui::TableNextColumn();
-                up += show_parameter_editor(app, ed.pj.sim.srcs, mdl->type,
-                                            params[id]);
+                if (show_parameter_editor(app, ed.pj.sim.srcs, mdl->type,
+                                          params[id])) {
+                    apply_parameter(ed, id);
+                    ++up;
+                }
 
                 ImGui::PopID();
             }

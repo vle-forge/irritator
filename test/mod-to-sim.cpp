@@ -3140,6 +3140,94 @@ int main()
         expect(*link == loaded.variable_observers.get_id(loaded_vobs));
     };
 
+    "project: a global parameter initializes its model"_test = [] {
+        const auto temp_path = irt::temp_path_with_unlink{ "global-param"sv };
+        expect(fatal(temp_path.success()));
+
+        irt::modeling mod;
+
+        const auto dir_id = mod.files.write([&](auto& fs) {
+            const auto reg_id                   = fs.alloc_registred("temp", 0);
+            fs.registred_paths.get(reg_id).path = temp_path.sv();
+
+            const auto dir_id             = fs.alloc_dir(reg_id);
+            fs.dir_paths.get(dir_id).path = "param";
+            fs.create_directories(reg_id);
+            fs.create_directories(dir_id);
+            return dir_id;
+        });
+
+        const auto compo_id = mod.ids.write([&](auto& ids) {
+            const auto compo_id = ids.alloc_generic_component();
+            auto&      compo    = ids.components[compo_id];
+            auto&      gen = ids.generic_components.get(compo.id.generic_id);
+
+            auto&      k             = gen.alloc(irt::dynamics_type::constant);
+            const auto k_id          = gen.children.get_id(k);
+            k.flags                  = irt::child_flags::configurable;
+            gen.children_names[k_id] = "k";
+            gen.children_parameters[k_id].set_constant(1.0, 0.0);
+
+            mod.files.write([&](auto& fs) {
+                ids.component_file_paths[compo_id].file = fs.alloc_file(
+                  dir_id, "param.irt", irt::file_type::component_file);
+            });
+            return compo_id;
+        });
+
+        const auto constant_value = [](irt::project& pj) noexcept {
+            const auto* tn = pj.tree_nodes.try_to_get(pj.tn_head());
+            expect(fatal(tn != nullptr));
+
+            const auto* target = tn->unique_id_to_model_id.get("k"sv);
+            expect(fatal(target != nullptr));
+
+            irt::parameter p;
+            p.copy_from(pj.sim.models.get(target->mdl_id));
+            return p.reals[irt::constant_tag::value];
+        };
+
+        irt::project pj;
+        mod.ids.read([&](const auto& ids, auto) {
+            mod.files.read([&](const auto& fs, auto) {
+                expect(fatal(mod.save(ids, fs, compo_id).has_value()));
+                expect(fatal(pj.set(ids, fs, compo_id).has_value()));
+            });
+        });
+
+        const auto* tn = pj.tree_nodes.try_to_get(pj.tn_head());
+        expect(fatal(tn != nullptr));
+        const auto* param_id = tn->parameters_ids.get("k"sv);
+        expect(fatal(param_id != nullptr));
+
+        pj.parameters.get<irt::parameter>(*param_id).set_constant(5.0, 0.0);
+        pj.apply_parameter(*param_id);
+        expect(fatal(pj.simulation_init(mod).has_value()));
+        expect(eq(constant_value(pj), 5.0));
+
+        irt::vector<char> buffer;
+        mod.files.read([&](const auto& files, auto) {
+            mod.ids.read([&](const auto& ids, auto) {
+                auto ret = irt::save_project(pj, files, ids);
+                expect(fatal(ret.has_value()));
+                buffer = std::move(*ret);
+            });
+        });
+
+        irt::project loaded;
+        mod.files.read([&](const auto& files, auto) {
+            mod.ids.read([&](const auto& ids, auto) {
+                expect(fatal(irt::load_project(loaded, files, ids,
+                                               std::span<const char>(
+                                                 buffer.data(), buffer.size()))
+                               .has_value()));
+            });
+        });
+
+        expect(fatal(loaded.simulation_init(mod).has_value()));
+        expect(eq(constant_value(loaded), 5.0));
+    };
+
     "project: the observation files of a complete run"_test = [] {
         const auto temp_path = irt::temp_path_with_unlink{ "obs-files"sv };
         expect(fatal(temp_path.success()));

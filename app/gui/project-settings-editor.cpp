@@ -398,6 +398,7 @@ void project_editor::schedule_player(application& app) noexcept
     if (std::exchange(sim_player.need_rebuild, false)) {
         // No task runs: the main thread is the consumer of the queue.
         sim_player.commands.clear();
+        sim_player.parameters_changed = false;
 
         // A new game, or a replay of the commands of the journal.
         const auto replay = std::exchange(sim_player.need_replay, false);
@@ -573,7 +574,12 @@ static void show_debug_player(application&     app,
     ImGui::BeginDisabled(busy);
     if (EnhancedButton(app, "\ue0c5##c", size, "Beginning")) {
         c.current = mode::paused;
-        submit(app, pj_id, ed, [](auto& p) { return p.go_to(0); });
+        if (c.parameters_changed) {
+            c.need_rebuild = true;
+            c.need_replay  = true;
+        } else {
+            submit(app, pj_id, ed, [](auto& p) { return p.go_to(0); });
+        }
     }
 
     ImGui::SameLine();

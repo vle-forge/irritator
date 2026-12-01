@@ -1397,6 +1397,10 @@ public:
     auto get_parameter(const tree_node_id tn_id, const model_id mdl_id) noexcept
       -> global_parameter_id;
 
+    /// Copies the global parameter @c id in the parameter of its model in the
+    /// simulation: the next initialization of the simulation uses it.
+    void apply_parameter(const global_parameter_id id) noexcept;
+
     id_data_array<void,
                   global_parameter_id,
                   allocator<new_delete_memory_resource>,

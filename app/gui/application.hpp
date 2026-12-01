@@ -1115,6 +1115,10 @@ public:
     bool need_load_journal = false; ///< the rebuild reads the journal file.
     bool need_save_journal = false; ///< written between two tasks.
 
+    /// A parameter changed since the build: the keyframes hold the old
+    /// values, a rewind to the beginning builds the simulation again.
+    bool parameters_changed = false;
+
     /// Written by the main thread, applied by the task between two steps.
     command_queue commands;
 
