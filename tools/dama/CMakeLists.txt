@@ -31,6 +31,8 @@ target_compile_definitions(libirritator-dama PRIVATE
 add_executable(irritator-dama main.cpp)
 target_link_libraries(irritator-dama PRIVATE libirritator-dama)
 set_target_properties(irritator-dama PROPERTIES CXX_STANDARD 20)
+target_compile_options(irritator-dama PRIVATE
+  $<$<CXX_COMPILER_ID:MSVC>:/utf-8 /EHsc /Zc:__cplusplus>)
 
 # The components of the experiments for the graphical interface, written
 # again when the tool changes. The project of dama-halving-with-c is the last

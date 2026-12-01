@@ -8,8 +8,11 @@
 #include <irritator/format.hpp>
 
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <cmath>
+#include <cstdlib>
+#include <cstring>
 #include <limits>
 #include <system_error>
 
@@ -332,6 +335,25 @@ std::string_view csv_table::field(const std::size_t row,
     return view(m_fields[(row + 1) * m_columns + col]);
 }
 
+// The libc++ of Apple has no std::from_chars for the floating points.
+static bool parse_real(const std::string_view str, double& value) noexcept
+{
+#if defined(__cpp_lib_to_chars)
+    const auto end = str.data() + str.size();
+    const auto ret = std::from_chars(str.data(), end, value);
+    return ret.ec == std::errc{} and ret.ptr == end;
+#else
+    std::array<char, 64> buffer{};
+    if (str.size() >= buffer.size())
+        return false;
+
+    std::memcpy(buffer.data(), str.data(), str.size());
+    char* end = nullptr;
+    value     = std::strtod(buffer.data(), &end);
+    return end == buffer.data() + str.size();
+#endif
+}
+
 double csv_table::number(const std::size_t row,
                          const std::size_t col) const noexcept
 {
@@ -346,10 +368,8 @@ double csv_table::number(const std::size_t row,
     if (str.empty() or str == "nan" or str == "-nan")
         return nan;
 
-    double     v   = 0.0;
-    const auto end = str.data() + str.size();
-    const auto ret = std::from_chars(str.data(), end, v);
-    return ret.ec == std::errc{} and ret.ptr == end ? v : nan;
+    double v = 0.0;
+    return parse_real(str, v) ? v : nan;
 }
 
 /* * * * * * * * *
