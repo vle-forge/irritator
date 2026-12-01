@@ -35,3 +35,5 @@
   components for the graphical interface (libirritator-dama).
 * tools: irritator-dama stats prints the tables of the article from the CSV of
   the campaigns.
+* tools: the DEVS-DAMA components have descriptions, and their projects plot
+  the queue, the service rate, the belief and the decisions.

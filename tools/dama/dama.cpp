@@ -139,6 +139,14 @@ supervisor_model build_supervisor(irt::modeling&           mod,
         (void)gen.connect(queue, { .model = 0 }, departure_count,
                           { .model = 0 });
 
+        ids.component_descriptions[compo_id] = irt::description_str(
+          "Inner model of the DEVS-DAMA supervisor (Psi): Poisson arrivals "
+          "whose period is the factor lambda, a single-server queue whose "
+          "service rate is the factor mu, the cost of the mode (factor cost, "
+          "linked to mu) and, when the projections start from the believed "
+          "state, the n-b clients believed present (factor n-b, sent at t = 0 "
+          "on the batch port of the queue). The criteria are the time means "
+          "of the number of clients and of the cost.");
         ids.component_file_paths[compo_id].file = gen_file;
         mod.files.read([&](const auto& fs, auto) {
             irt::fatal::ensure(mod.save(ids, fs, compo_id).has_value());
@@ -238,9 +246,18 @@ supervisor_model build_supervisor(irt::modeling&           mod,
                                                      : cfg.w_cost;
         }
 
-        sim.replications                        = cfg.replications;
-        sim.seed                                = cfg.seed;
-        sim.file_id                             = project_file;
+        sim.replications                     = cfg.replications;
+        sim.seed                             = cfg.seed;
+        sim.file_id                          = project_file;
+        ids.component_descriptions[compo_id] = irt::description_str(
+          "Psi + Delta of the DEVS-DAMA supervisor: a simulation wrapper of "
+          "gen-compo. Its scenarios are the modes (mu, cost) = (0.6, 0) and "
+          "(1.2, 3), each simulated with R replications on common random "
+          "numbers; the objective, the unnormalised weighted sum "
+          "0.6 L + 0.4 cost, selects the mode. A message on x[0] restarts the "
+          "sub-simulations, a message on x[1] runs them; the factors lambda "
+          "and n-b are read on the next ports, and the selected mode goes out "
+          "after the value of the run message (the latency d_r).");
         ids.component_file_paths[compo_id].file = sim_file;
 
         mod.files.read([&](const auto& fs, auto) {
@@ -439,6 +456,7 @@ template<typename Fill>
 static irt::component_id make_hsm_component(irt::modeling&         mod,
                                             const irt::dir_path_id dir_id,
                                             const char*            file,
+                                            const std::string_view description,
                                             Fill&& fill) noexcept
 {
     const auto file_id = mod.files.write([&](auto& fs) {
@@ -452,6 +470,8 @@ static irt::component_id make_hsm_component(irt::modeling&         mod,
 
         fill(machine);
 
+        ids.component_descriptions[compo_id] = irt::description_str(
+          description);
         ids.component_file_paths[compo_id].file = file_id;
         mod.files.read([&](const auto& fs, auto) {
             irt::fatal::ensure((mod.save(ids, fs, compo_id).has_value()));
@@ -888,6 +908,14 @@ static policy_supervisor_model build_policy_supervisor(
         connect(policy, 0, queue, irt::single_server_queue::x_rate);
         connect(policy, 0, rate, 0);
 
+        ids.component_descriptions[compo_id] = irt::description_str(
+          "Inner model of the policy agent (Psi): Poisson arrivals whose "
+          "period is the factor lambda, a single-server queue that starts "
+          "with the n-b clients believed present at the current rate mode0, "
+          "a counter of the clients and a threshold policy whose thresholds "
+          "n-up and n-down (linked factors) drive the rate of the queue. The "
+          "criteria are the time means of the clients and of the rate: "
+          "0.6 L + 2 mean(mu) equals U + 1.2 and gives the same ranking.");
         ids.component_file_paths[compo_id].file = gen_file;
         mod.files.read([&](const auto& fs, auto) {
             irt::fatal::ensure(mod.save(ids, fs, compo_id).has_value());
@@ -994,8 +1022,15 @@ static policy_supervisor_model build_policy_supervisor(
             ++out;
         }
 
-        sim.replications                        = 10u;
-        sim.file_id                             = project_file;
+        sim.replications                     = 10u;
+        sim.file_id                          = project_file;
+        ids.component_descriptions[compo_id] = irt::description_str(
+          "Psi + Delta of the policy agent: a simulation wrapper of "
+          "policy-gen whose actions are threshold pairs (n-up, n-down), "
+          "including always mu1 (1e9, 1e9) and always mu2 (-1, -2), each "
+          "simulated with 10 replications on common random numbers over the "
+          "horizon h = 50. The selected pair goes out to the threshold policy "
+          "of the real queue.");
         ids.component_file_paths[compo_id].file = sim_file;
 
         mod.files.read([&](const auto& fs, auto) {
@@ -1432,8 +1467,9 @@ irt::component_id build_closed_loop(irt::modeling&            mod,
 
     // Only the machines of the configuration: the files of a directory are
     // the components of the experiment.
-    const auto hsm = [&](const bool needed, const char* file, auto&& fill) {
-        return needed ? make_hsm_component(mod, dir_id, file, fill)
+    const auto hsm = [&](const bool needed, const char* file,
+                         const std::string_view description, auto&& fill) {
+        return needed ? make_hsm_component(mod, dir_id, file, description, fill)
                       : irt::undefined<irt::component_id>();
     };
 
@@ -1443,41 +1479,96 @@ irt::component_id build_closed_loop(irt::modeling&            mod,
 
     const auto omega_b = hsm(
       agent or belief, "omega-b.irt",
+      "Omega_B, belief revision: counts the arrivals (port 0) during a "
+      "window W; at its end, the empirical period p_w = W / count goes out "
+      "on port 1 and the believed period r1 is replaced by p_w when "
+      "|p_w - r1| > epsilon_0 (screened revision). The belief goes out on "
+      "port 0 after each window; a window without arrival gives no "
+      "information.",
       [&](auto& machine) { fill_omega_b(machine, cfg.window, cfg.epsilon); });
     const auto fusion = hsm(
-      agent and not gradient, "fusion.irt", [&](auto& machine) {
+      agent and not gradient, "fusion.irt",
+      "Omega_theta and C: receives the belief (port 0) and p_w (port 1) "
+      "in the same bag; the slow estimate r1 moves toward p_w "
+      "(r1 += eta (p_w - r1)), the merge 0.8 belief + 0.2 r1 is projected "
+      "on the admissible periods [0.2, 20] and goes out on port 0 as the "
+      "period of the arrivals of the inner model.",
+      [&](auto& machine) {
           fill_fusion(machine, cfg.eta, cfg.bounds ? P::period_min : 0.0,
                       cfg.bounds ? P::period_max : 1e30);
       });
     const auto hysteresis = hsm(
       cfg.policy == closed_loop_policy::hysteresis, "hysteresis.irt",
+      "Hysteresis policy (baseline without agent): i1 counts the "
+      "clients (arrivals on port 0, departures on port 1) and i2 is the "
+      "mode; the rate mu2 goes out when n > up in mu1, mu1 when n < down "
+      "in mu2.",
       [&](auto& machine) { fill_hysteresis(machine, cfg.up, cfg.down); });
     const auto client_count = hsm(
       with_counter, "client-count.irt",
+      "n_B: i1 counts the clients believed present (arrivals on "
+      "port 0, departures on port 1) and goes out on port 0 after each "
+      "change.",
       [](auto& machine) { fill_client_count(machine); });
-    const auto inner_count = hsm(policy, "inner-count.irt", [](auto& machine) {
-        fill_inner_count(machine);
-    });
+    const auto inner_count = hsm(
+      policy, "inner-count.irt",
+      "Counter of the inner model of the policy agent: n starts from "
+      "n_B (port 2, at t = 0), then counts the arrivals (port 0) and the "
+      "departures (port 1), and goes out on port 0 after each change.",
+      [](auto& machine) { fill_inner_count(machine); });
     const auto threshold_policy = hsm(
       policy or belief, "policy.irt",
+      "Threshold policy: i1 is the number of clients (port 0), the "
+      "thresholds (up, down) arrive on the ports 2 and 3, i2 is the mode "
+      "(0 mu1, 1 mu2, -1 unknown). Each message evaluates the policy: mu2 "
+      "goes out if n > up and the mode is not mu2, mu1 if n < down and the "
+      "mode is not mu1; (1e9, 1e9) is always mu1, (-1, -2) always mu2.",
       [](auto& machine) { fill_policy(machine); });
-    const auto selector     = hsm(belief, "selector.irt", [&](auto& machine) {
-        fill_selector(machine, cfg.up, cfg.down);
-    });
+    const auto selector = hsm(
+      belief, "selector.irt",
+      "Belief threshold (control without simulation): the believed "
+      "period (port 0) selects the thresholds of the real policy, always "
+      "mu2 (-1, -2) when the believed rate 1 / period exceeds mu1, "
+      "otherwise (up, down); the thresholds go out on the ports 0 and 1.",
+      [&](auto& machine) { fill_selector(machine, cfg.up, cfg.down); });
     const auto gradient_hsm = hsm(
       cfg.theta == T::gradient_without_c, "gradient.irt",
+      "Omega_theta by gradient, without C: at each arrival (port 0), "
+      "lambda -= eta 2 (a - 1 / lambda) / lambda^2 with the inter-arrival "
+      "a measured by a stopwatch (a timer armed at 1e6); the new lambda "
+      "goes out on port 0 and may become negative.",
       [](auto& machine) { fill_gradient(machine, 0.01); });
     const auto projected_gradient = hsm(
       cfg.theta == T::gradient_with_c, "projected-gradient.irt",
+      "Omega_theta by gradient with C: at each inter-arrival a, "
+      "lambda_o = theta - eta 2 (a - 1 / theta) / theta^2, then "
+      "theta = proj([0.05, 5], 0.8 lambda_B + 0.2 lambda_o) with lambda_B "
+      "the inverse of the belief (port 1). r1 is theta, i1 counts the "
+      "active projections, lambda_o goes out on port 1 and the period "
+      "1 / theta on port 0.",
       [](auto& machine) { fill_projected_gradient(machine, 0.01); });
-    const auto inverse = hsm(cfg.theta == T::gradient_without_c, "inverse.irt",
-                             [](auto& machine) { fill_inverse(machine); });
-    const auto clock_hsm = hsm(halving, "clock.irt",
-                               [](auto& machine) { fill_clock(machine); });
-    const auto omega_pi  = hsm(halving, "omega-pi.irt", [&](auto& machine) {
-        fill_omega_pi(machine, 2.0, 0.5, cfg.halving_bounds ? 1.0 : 0.0,
-                      cfg.halving_bounds ? 16.0 : 1e300);
-    });
+    const auto inverse = hsm(
+      cfg.theta == T::gradient_without_c, "inverse.irt",
+      "Without C: the period 1 / lambda of the gradient (port 0) goes "
+      "out as is, even when lambda is negative.",
+      [](auto& machine) { fill_inverse(machine); });
+    const auto clock_hsm = hsm(
+      halving, "clock.irt",
+      "Clock of the decisions with the period r1 = T_d: a tick of value 0 "
+      "(d_r = 0) goes out on port 0 and T_d on port 1; a new T_d received "
+      "on port 0 applies to the next period.",
+      [](auto& machine) { fill_clock(machine); });
+    const auto omega_pi = hsm(
+      halving, "omega-pi.irt",
+      "Omega_pi: at each tick (port 2 gives T_d), the anticipation "
+      "error is |n (port 0) - L predicted by the last decision (port 1)|; "
+      "its mean over blocks of 3 decisions halves T_d above 2 and doubles "
+      "it below 0.5, and the new T_d, bounded by C in [1, 16] when C is "
+      "present, goes out on port 0.",
+      [&](auto& machine) {
+          fill_omega_pi(machine, 2.0, 0.5, cfg.halving_bounds ? 1.0 : 0.0,
+                        cfg.halving_bounds ? 16.0 : 1e300);
+      });
 
     const auto policies   = policy ? build_policy_supervisor(
                                      mod, dir_id, inner_count, threshold_policy,
@@ -1527,6 +1618,27 @@ irt::component_id build_closed_loop(irt::modeling&            mod,
 
         constexpr auto never = irt::time_domain<irt::time>::infinity;
 
+        using child_t = std::remove_reference_t<decltype(gen.alloc(
+          irt::dynamics_type::constant))>;
+
+        // The names show the children in the graphical interface; the
+        // observable ones are plotted by the projects of generate().
+        const auto name = [&](child_t& child, const std::string_view child_name,
+                              const bool observable = false) {
+            gen.children_names[gen.children.get_id(child)] = irt::name_str(
+              child_name);
+            if (observable)
+                child.flags.set(irt::child_flags::observable);
+        };
+
+        // A state machine is not plotted: its sample holds its state and its
+        // registers. The values it sends are recorded by counters.
+        struct observed_output {
+            child_t* from = nullptr;
+            int      port = 0;
+        };
+        observed_output rate_out, belief_out, period_out, decision_period_out;
+
         const auto hsm_wrapper = [&](const irt::component_id machine,
                                      irt::i32 i1, irt::i32 i2, irt::real r1,
                                      irt::real r2) -> auto& {
@@ -1543,21 +1655,27 @@ irt::component_id build_closed_loop(irt::modeling&            mod,
           P::prior_period);
         param(gen_b).set_generator_ta(src[1]).set_generator_ta_scale(
           P::prior_period);
+        name(gen_a, "gen-a");
+        name(gen_b, "gen-b");
 
         // An exponential first delay at t = 500 keeps a Poisson process.
         auto& restart_b = gen.alloc(irt::dynamics_type::generator);
         param(restart_b).set_generator_ta(src[4]).set_generator_value(src[2]);
+        name(restart_b, "restart-b");
 
         auto& stop_b0 = gen.alloc(irt::dynamics_type::constant);
         auto& stop_b1 = gen.alloc(irt::dynamics_type::constant);
         param(stop_b0).set_constant(1e9, 0.0);
         param(stop_b1).set_constant(1e9, 1000.0);
+        name(stop_b0, "stop-b0");
+        name(stop_b1, "stop-b1");
 
         auto& queue = gen.alloc(irt::dynamics_type::single_server_queue);
         param(queue)
           .set_single_server_queue_ta(src[3])
           .set_single_server_queue_rate(
             cfg.policy == closed_loop_policy::mu2 ? P::mu2 : P::mu1);
+        name(queue, "queue", true);
 
         const auto connect = [&](auto& from, int out, auto& to,
                                  int in) noexcept {
@@ -1579,6 +1697,8 @@ irt::component_id build_closed_loop(irt::modeling&            mod,
         // ---- The reactive baseline.
         if (cfg.policy == closed_loop_policy::hysteresis) {
             auto& h = hsm_wrapper(hysteresis, 0, 0, 0.0, 0.0);
+            name(h, "hysteresis");
+            rate_out = { &h, 0 };
             arrivals_to(h, 0);
             connect(queue, 0, h, 1);
             connect(h, 0, queue, irt::single_server_queue::x_rate);
@@ -1593,6 +1713,10 @@ irt::component_id build_closed_loop(irt::modeling&            mod,
             auto& down0 = gen.alloc(irt::dynamics_type::constant);
             param(up0).set_constant(up, 0.0);
             param(down0).set_constant(down, 0.0);
+            name(real, "policy");
+            name(up0, "n-up0");
+            name(down0, "n-down0");
+            rate_out = { &real, 0 };
             connect(up0, 0, real, 2);
             connect(down0, 0, real, 3);
             connect(real, 0, queue, irt::single_server_queue::x_rate);
@@ -1601,6 +1725,7 @@ irt::component_id build_closed_loop(irt::modeling&            mod,
 
         const auto counter_of_clients = [&]() -> auto& {
             auto& count = hsm_wrapper(client_count, 0, 0, 0.0, 0.0);
+            name(count, "client-count");
             arrivals_to(count, 0);
             connect(queue, 0, count, 1);
             return count;
@@ -1610,6 +1735,9 @@ irt::component_id build_closed_loop(irt::modeling&            mod,
         if (belief) {
             auto& omega = hsm_wrapper(omega_b, 0, 0, P::prior_period, 0.0);
             auto& sel   = hsm_wrapper(selector, 0, 0, 0.0, 0.0);
+            name(omega, "omega-b");
+            name(sel, "selector");
+            belief_out  = { &omega, 0 };
             auto& real  = real_policy(cfg.up, cfg.down);
             auto& count = counter_of_clients();
             arrivals_to(omega, 0);
@@ -1628,14 +1756,20 @@ irt::component_id build_closed_loop(irt::modeling&            mod,
               sim_compo);
 
             auto& decisions = gen.alloc(irt::dynamics_type::counter);
+            name(sim_w, "supervisor");
+            name(decisions, "decisions", true);
 
             // The belief and the slow estimate.
             auto& omega = hsm_wrapper(omega_b, 0, 0, P::prior_period, 0.0);
             arrivals_to(omega, 0);
+            name(omega, "omega-b");
+            belief_out = { &omega, 0 };
 
             switch (cfg.theta) {
             case T::smoothing: {
                 auto& c = hsm_wrapper(fusion, 0, 0, P::prior_period, 0.0);
+                name(c, "c");
+                period_out = { &c, 0 };
                 connect(omega, 0, c, 0);
                 connect(omega, 1, c, 1);
                 connect(c, 0, sim_w, 2 + lambda_pos);
@@ -1647,6 +1781,8 @@ irt::component_id build_closed_loop(irt::modeling&            mod,
                 param(c).set_hsm_wrapper(ordinal(projected_gradient));
                 param(c).set_hsm_wrapper(0, marker_fusion,
                                          1.0 / P::prior_period, 0.0, 1e6);
+                name(c, "c");
+                period_out = { &c, 0 };
                 arrivals_to(c, 0);
                 connect(omega, 0, c, 1);
                 connect(c, 0, sim_w, 2 + lambda_pos);
@@ -1656,6 +1792,9 @@ irt::component_id build_closed_loop(irt::modeling&            mod,
                 auto& g   = hsm_wrapper(gradient_hsm, 0, marker_gradient,
                                         1.0 / P::prior_period, 0.0);
                 auto& inv = hsm_wrapper(inverse, 0, 0, 0.0, 0.0);
+                name(g, "gradient");
+                name(inv, "inverse");
+                period_out = { &inv, 0 };
                 arrivals_to(g, 0);
                 connect(g, 0, inv, 0);
                 connect(inv, 0, sim_w, 2 + lambda_pos);
@@ -1673,6 +1812,9 @@ irt::component_id build_closed_loop(irt::modeling&            mod,
                 connect(clock, 0, sim_w, 1);
 
                 auto& pi = hsm_wrapper(omega_pi, 0, 0, 0.0, 0.0);
+                name(clock, "clock");
+                name(pi, "omega-pi");
+                decision_period_out = { &pi, 0 };
                 connect(clock, 1, pi, 2);
                 connect(pi, 0, clock, 0);
 
@@ -1684,6 +1826,7 @@ irt::component_id build_closed_loop(irt::modeling&            mod,
                 param(clock)
                   .set_generator_ta(cfg.decision)
                   .reals[irt::generator_tag::value] = P::latency;
+                name(clock, "clock");
                 connect(clock, 0, sim_w, 0);
                 connect(clock, 0, sim_w, 1);
             }
@@ -1706,6 +1849,7 @@ irt::component_id build_closed_loop(irt::modeling&            mod,
                 connect(sim_w, supervisor.mu_pos, queue,
                         irt::single_server_queue::x_rate);
                 connect(sim_w, supervisor.mu_pos, decisions, 0);
+                rate_out = { &sim_w, supervisor.mu_pos };
 
                 // n_B for the initial state of the projections.
                 if (cfg.initial_clients) {
@@ -1715,6 +1859,25 @@ irt::component_id build_closed_loop(irt::modeling&            mod,
             }
         }
 
+        // Allocated last: the models above keep their identifiers.
+        const auto observed_counter = [&](const observed_output& out,
+                                          const std::string_view counter_name) {
+            if (not out.from)
+                return;
+
+            auto& c = gen.alloc(irt::dynamics_type::counter);
+            param(c).integers[irt::counter_tag::i_obs_type] = ordinal(
+              irt::counter::observation_type::last_value);
+            name(c, counter_name, true);
+            connect(*out.from, out.port, c, 0);
+        };
+        observed_counter(rate_out, "rate");
+        observed_counter(belief_out, "belief");
+        observed_counter(period_out, "period");
+        observed_counter(decision_period_out, "decision-period");
+
+        ids.component_descriptions[compo_id] = irt::description_str(
+          cfg.description);
         ids.component_file_paths[compo_id].file = top_file;
         mod.files.read([&](const auto& fs, auto) {
             irt::fatal::ensure(mod.save(ids, fs, compo_id).has_value());
@@ -1809,8 +1972,11 @@ closed_loop_result run_closed_loop(closed_loop_model&        m,
     for (const auto& mdl : pj.sim.models) {
         if (mdl.type == irt::dynamics_type::single_server_queue)
             queue = &irt::get_dyn<irt::single_server_queue>(mdl);
-        if (mdl.type == irt::dynamics_type::counter)
-            decisions = &irt::get_dyn<irt::counter>(mdl);
+        if (mdl.type == irt::dynamics_type::counter) {
+            const auto& c = irt::get_dyn<irt::counter>(mdl);
+            if (c.type == irt::counter::observation_type::event_number)
+                decisions = &c;
+        }
         if (mdl.type == irt::dynamics_type::hsm_wrapper) {
             const auto& w = irt::get_dyn<irt::hsm_wrapper>(mdl);
             if (w.exec.r2 == marker_real_policy)

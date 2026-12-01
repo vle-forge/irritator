@@ -1463,6 +1463,8 @@ int main(int argc, const char* argv[])
             loaded.mod.files.read([&](const auto& fs, auto) {
                 for (const auto id : ids) {
                     expect(irt::is_loaded(ids.components[id].file_status));
+                    expect(not ids.component_descriptions[id].empty())
+                      << ids.components[id].name.sv();
                     const auto* f = fs.file_paths.try_to_get(
                       ids.component_file_paths[id].file);
                     const auto* d = f ? fs.dir_paths.try_to_get(f->parent)
@@ -1474,6 +1476,38 @@ int main(int argc, const char* argv[])
             });
         });
         expect(fatal(irt::is_defined(loaded.top)));
+
+        // Each project plots the observed children of its closed loop.
+        struct expected_project {
+            std::string_view dir;
+            unsigned         observers;
+        };
+        constexpr expected_project projects[] = {
+            { "dama-mode", 5u },
+            { "dama-policy", 5u },
+            { "dama-belief-threshold", 3u },
+            { "dama-hysteresis", 2u },
+            { "dama-grad-with-c", 5u },
+            { "dama-halving-with-c", 6u },
+        };
+        for (const auto& e : projects) {
+            auto pj = loaded.mod.ids.read([&](const auto& ids, auto) {
+                return loaded.mod.files.read([&](const auto& fs, auto) {
+                    auto file = irt::undefined<irt::file_path_id>();
+                    for (const auto& f : fs.file_paths) {
+                        const auto* d = fs.dir_paths.try_to_get(f.parent);
+                        if (d and d->path.sv() == e.dir and
+                            f.path.sv() == "closed-loop.pirt")
+                            file = fs.file_paths.get_id(f);
+                    }
+                    return irt::project::load(fs, ids, file);
+                });
+            });
+            expect(fatal(pj.has_value())) << e.dir;
+            expect(eq(pj->variable_observers.size(), e.observers)) << e.dir;
+            expect(fatal(pj->simulation_init(loaded.mod).has_value())) << e.dir;
+            expect(eq(pj->sim.observers.size(), e.observers)) << e.dir;
+        }
 
         const auto r = run_closed_loop(loaded, cfg, 1u, 600.0);
         expect(r.error == irt::error_code{});

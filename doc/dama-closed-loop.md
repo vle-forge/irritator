@@ -23,7 +23,17 @@ irritator-dama stats closed-loop.csv [--grid grid.csv] [--reliability reliabilit
   the closed loops `dama-mode`, `dama-policy`, `dama-belief-threshold`,
   `dama-hysteresis`, `dama-grad-with-c` and `dama-halving-with-c`, each
   directory with the project `closed-loop.pirt` (horizon 2000). The build
-  writes them in the system components of the graphical interface.
+  writes them in the system components of the graphical interface. Every
+  component has a description (its `.desc` file): its role in DEVS-DAMA, its
+  ports and its registers. The children of a closed loop are named, and its
+  project plots, when the configuration has them: `queue` (the clients of
+  the real queue), `rate` (its service rate), `belief` (the believed arrival
+  period, output of Omega_B), `period` (the period given to the supervisor
+  by C), `decision-period` (T_d, output of Omega_pi) and `decisions` (their
+  number). A state machine is not plotted directly, its sample holds its
+  state and its registers: the values it sends are recorded by counters in
+  `last-value` mode, added after the other children so that the results of
+  the campaigns do not change.
 
 - `stats`: the tables of the article from the CSV, without simulation (see
   below).

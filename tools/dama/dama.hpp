@@ -141,6 +141,7 @@ struct closed_loop_config {
     closed_loop_theta          theta          = closed_loop_theta::smoothing;
     bool                       halving        = false; //!< Omega_pi.
     bool                       halving_bounds = true;  //!< T_d in [1, 16].
+    std::string_view description; //!< Of the component, for the interface.
 };
 
 /// The parameters of the agent, see doc/dama-closed-loop.md.
