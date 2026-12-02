@@ -2774,6 +2774,11 @@ struct embedded_simulation {
     vector<scenario_result> results;
     sz                      best_scenario = 0u;
 
+    /// The values of the factors sent to each scenario in the last decision,
+    /// one row by scenario in the order of the @c factors. Not saved in the
+    /// snapshots.
+    vector<real> scenario_factors;
+
     /// Measures of the work of the wrapper, wall clock in nanoseconds, not
     /// saved in the snapshots. A transition is an imminent model of a step
     /// of a sub-simulation.

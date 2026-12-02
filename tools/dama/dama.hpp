@@ -63,6 +63,9 @@ struct supervisor_config {
     irt::u32                   replications = 1u;
     irt::u64                   seed = irt::simulation_component::default_seed;
     bool initial_clients = false; //!< A factor n-b: clients at t = 0.
+
+    /// Receives the last decision of the wrapper when defined.
+    std::FILE* decision_out = nullptr;
 };
 
 /// A sub-simulation: its scenario, its replication and what it observed.
@@ -85,7 +88,8 @@ struct supervisor_result {
     /// The results of the wrapper by scenario: the means and standard
     /// deviations of the selections (queue, cost) and of the objective.
     irt::vector<irt::embedded_simulation::scenario_result> results;
-    std::size_t                                            best_scenario = 0;
+    irt::vector<irt::real> scenario_factors; //!< By scenario, as the factors.
+    std::size_t            best_scenario                                 = 0;
     double                                                 decision_ms   = 0;
     double                                                 init_ms       = 0;
     irt::embedded_simulation::statistics                   stats;

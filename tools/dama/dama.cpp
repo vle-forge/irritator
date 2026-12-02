@@ -437,8 +437,13 @@ supervisor_result run_supervisor(const supervisor_config& cfg) noexcept
 
         for (const auto& r : embed.results)
             result.results.push_back(r);
+        for (const auto v : embed.scenario_factors)
+            result.scenario_factors.push_back(v);
         result.best_scenario = embed.best_scenario;
         result.stats         = embed.stats;
+
+        if (cfg.decision_out)
+            irt::print_last_decision(cfg.decision_out, embed);
     }
 
     return result;

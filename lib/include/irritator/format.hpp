@@ -114,6 +114,11 @@ inline small_string<N> format_n(fmt::format_string<Args...> fmt_str,
     return str;
 }
 
+/// Writes the last decision of the wrapper: the factors, the selections and
+/// the objective of each scenario, the chosen scenario and the statistics.
+void print_last_decision(std::FILE*                 out,
+                         const embedded_simulation& embed_sims) noexcept;
+
 } //  irt
 
 /**

@@ -368,23 +368,17 @@ static status embedded_sims_copy_parameters(
         ++i;
     }
 
-    dlogln(0, "embedded_sim = {}", embed_sims.embedded_sims.size());
-    dlogln(0, "parameters  = {}", embed_sims.input_parameters.size());
-
-    dlog(0, "{:^12}", "subid");
-    for (sz i = 0, e = params.size(); i < e; ++i) {
-        const auto factor_id = params[i];
-        const auto name      = embed_sims.factors.get<name_str>(factor_id).sv();
-        dlog(0, "{:^12}", name);
-    }
-    dlog(0, "\n");
-
     const auto replications = std::max(embed_sims.replications, 1u);
     u32        replication  = 0u;
 
-    for (const auto id : embed_sims.embedded_sims) {
-        dlog(0, "{:^12}", get_index(id));
+    const auto scenarios = embed_sims.embedded_sims.size() / replications;
+    embed_sims.scenario_factors.clear();
+    if (not embed_sims.scenario_factors.resize(scenarios * params.size(), zero))
+        return make_error(
+          simulation_errc::simulation_wrapper_not_enough_memory);
 
+    sz scenario = 0u;
+    for (const auto id : embed_sims.embedded_sims) {
         // Common random numbers: the replication r of every scenario uses
         // the same seed.
         sims[id].srcs.seed = replication_seed(embed_sims.seed[0], replication);
@@ -435,10 +429,10 @@ static status embedded_sims_copy_parameters(
 
             sims[id].parameters[mdl_idx].reals[0] = new_value;
 
-            dlog(0, "{:^12}", new_value);
+            if (replication == 0u and scenario < scenarios)
+                embed_sims
+                  .scenario_factors[scenario * params.size() + i] = new_value;
         }
-
-        dlog(0, "\n");
 
         // Second we advance the cross product of the units (the linked
         // factors share a position). For example for 3 units of 3 values:
@@ -457,6 +451,7 @@ static status embedded_sims_copy_parameters(
             continue;
 
         replication = 0u;
+        ++scenario;
 
         for (auto& unit : units) {
             ++unit.position;
@@ -467,8 +462,6 @@ static status embedded_sims_copy_parameters(
             unit.position = 0u;
         }
     }
-
-    dlog(0, "\n");
 
     return success();
 }
@@ -874,52 +867,6 @@ static auto compute_embedded_simulation_results(
         }
     }
 
-    dlogln(0, "full observation (selections in {} objective",
-           embed_sims.selections.size());
-
-    for (const auto obj_fn_id : embed_sims.selections) {
-        dlogln(2, "- model {}",
-               embed_sims.selections.get<name_str>(obj_fn_id).sv());
-
-        const auto mdl_id = embed_sims.selections.get<model_id>(obj_fn_id);
-
-        for (const auto sub_id : embed_sims.embedded_sims) {
-            dlogln(4, "- sub-id {}", get_index(sub_id));
-            dlogln(4, "|{:^12}|{:^12}|", "time", "value");
-            dlogln(4, "|{:-^12}|{:-^12}|", "", "");
-            if (const auto* ptr = sim_obs[sub_id].get(mdl_id)) {
-                for (const auto& v : ptr->values)
-                    dlogln(4, "|{:^12.5}|{:^12.5}|", v.t, v.value);
-            }
-            dlogln(1, "\n");
-        }
-    }
-
-    dlogln(0, "compute embedded selection");
-    dlog(4, "|{:^12}|", "sub-id");
-    for (const auto obj_fn_id : embed_sims.selections) {
-        dlog(0, "{:^12}|", embed_sims.selections.get<name_str>(obj_fn_id).sv());
-    }
-    dlogln(0, "");
-    dlog(4, "|{:-^12}|", "");
-    for (const auto obj_fn_id : embed_sims.selections) {
-        (void)obj_fn_id;
-        dlog(0, "{:-^12}|", "");
-    }
-
-    dlogln(0, "");
-    for (const auto sub_id : embed_sims.embedded_sims) {
-        dlog(4, "|{:^12}|", get_index(sub_id));
-
-        for (const auto obj_fn_id : embed_sims.selections) {
-            const auto idx = pos(sub_id, obj_fn_id);
-
-            dlog(0, "{:^12.5}|", objective_fn[idx]);
-        }
-
-        dlogln(0, "");
-    }
-
     return objective_fn;
 }
 
@@ -1323,8 +1270,6 @@ static auto do_epsilon_constrained_optimization(
       primary_score(embed_sims,
                     embed_sims.objective.epsilon_constrained_params.primary));
 
-    dlogln(0, "select sub-id {}", get_index(best_sub_id));
-
     return embed_sims.embedded_sims.exists(best_sub_id)
              ? send(embed_sims, wrapper, best_sub_id, *objective_fn_ret, sim)
              : success();
@@ -1379,8 +1324,6 @@ static auto do_simple_optimization(embedded_simulation&      embed_sims,
             }
         }
     }
-
-    dlogln(0, "select sub-id {}", get_index(best_sub_id));
 
     record_objective(embed_sims, *raw, best_sub_id,
                      primary_score(embed_sims, sel_id));
@@ -1455,6 +1398,55 @@ status simulation_wrapper::finalize(simulation& sim) noexcept
     }
 
     return success();
+}
+
+void print_last_decision(std::FILE*                 out,
+                         const embedded_simulation& embed_sims) noexcept
+{
+    const auto& st = embed_sims.stats;
+    if (embed_sims.results.empty() or st.decisions == 0u) {
+        fmt::print(out, "no decision\n");
+        return;
+    }
+
+    const auto replications = std::max(embed_sims.replications, 1u);
+    const auto factors      = embed_sims.factors.size();
+
+    fmt::print(out,
+               "decision {}: {} scenarios x {} replications, scenario {} "
+               "chosen\n",
+               st.decisions, embed_sims.results.size(), replications,
+               embed_sims.best_scenario);
+
+    fmt::print(out, "  {:>8}", "scenario");
+    for (const auto f_id : embed_sims.factors)
+        fmt::print(out, " {:>12}", embed_sims.factors.get<name_str>(f_id).sv());
+    for (const auto s_id : embed_sims.selections)
+        fmt::print(out, " {:>21}",
+                   embed_sims.selections.get<name_str>(s_id).sv());
+    fmt::print(out, " {:>21}\n", "objective");
+
+    for (sz k = 0, e = embed_sims.results.size(); k < e; ++k) {
+        const auto& r = embed_sims.results[k];
+
+        fmt::print(out, "{} {:>8}", k == embed_sims.best_scenario ? '*' : ' ',
+                   k);
+        for (sz f = 0; f < factors; ++f)
+            if (k * factors + f < embed_sims.scenario_factors.size())
+                fmt::print(out, " {:>12.6g}",
+                           embed_sims.scenario_factors[k * factors + f]);
+        for (sz i = 0, n = r.means.size(); i < n; ++i)
+            fmt::print(out, " {:>10.6g} +- {:<7.3g}", r.means[i], r.stddevs[i]);
+        fmt::print(out, " {:>10.6g} +- {:.3g}\n", r.objective_mean,
+                   r.objective_stddev);
+    }
+
+    const auto total_ns = st.reset_ns + st.run_ns + st.eval_ns;
+    fmt::print(out, "  {} transitions, {:.3f} ms by decision (max {:.3f} ms)\n",
+               st.transitions,
+               static_cast<double>(total_ns) /
+                 static_cast<double>(st.decisions) / 1e6,
+               static_cast<double>(st.decision_max_ns) / 1e6);
 }
 
 } // namespace irt

@@ -1137,12 +1137,13 @@ int main(int argc, const char* argv[])
         const auto run = [&](const irt::real      lambda,
                              const irt::norm_type norm) {
             const auto r = run_supervisor(
-              { .mu       = mu,
-                .cost     = cost,
-                .lambda   = lambda,
-                .horizon  = 2e5,
-                .criteria = irt::criteria_type::time_mean,
-                .norm     = norm });
+              { .mu           = mu,
+                .cost         = cost,
+                .lambda       = lambda,
+                .horizon      = 2e5,
+                .criteria     = irt::criteria_type::time_mean,
+                .norm         = norm,
+                .decision_out = stdout });
 
             expect(r.error == irt::error_code{});
             expect(eq(r.messages, 1));
@@ -1184,6 +1185,9 @@ int main(int argc, const char* argv[])
         const irt::real cost[] = { 0.0, 3.0 };
         constexpr auto  R      = 3u;
 
+        auto* decision = std::tmpfile();
+        expect(fatal(decision != nullptr));
+
         const auto r = run_supervisor(
           { .mu           = mu,
             .cost         = cost,
@@ -1192,7 +1196,8 @@ int main(int argc, const char* argv[])
             .criteria     = irt::criteria_type::time_mean,
             .norm         = irt::norm_type::none,
             .replications = R,
-            .seed         = 42u });
+            .seed         = 42u,
+            .decision_out = decision });
 
         expect(r.error == irt::error_code{});
         expect(fatal(eq(r.scenarios.size(), 2u * R)));
@@ -1266,6 +1271,30 @@ int main(int argc, const char* argv[])
         expect(eq(r.stats.decision_max_ns, one));
         expect(eq(r.stats.decision_sq_ns,
                   static_cast<double>(one) * static_cast<double>(one)));
+
+        // The factors of the last decision: one row by scenario, mu is the
+        // column that holds 0.6 then 1.2.
+        expect(fatal(eq(r.scenario_factors.size() % 2u, 0u)));
+        const auto columns = r.scenario_factors.size() / 2u;
+        bool       mu_seen = false;
+        for (std::size_t j = 0; j < columns; ++j)
+            mu_seen = mu_seen or (r.scenario_factors[j] == mu[0] and
+                                  r.scenario_factors[columns + j] == mu[1]);
+        expect(mu_seen);
+
+        std::rewind(decision);
+        std::string text;
+        for (int c = std::fgetc(decision); c != EOF; c = std::fgetc(decision))
+            text.push_back(static_cast<char>(c));
+        std::fclose(decision);
+
+        expect(text.starts_with("decision 1: 2 scenarios x 3 replications"))
+          << text;
+        expect(text.find(" mu ") != std::string::npos) << text;
+        expect(text.find("objective") != std::string::npos) << text;
+        expect(text.find(fmt::format("\n* {:>8}", r.best_scenario)) !=
+               std::string::npos)
+          << text;
     };
 
     "simulation_wrapper: the supervisor with 30 replications"_test = [] {
@@ -1279,18 +1308,12 @@ int main(int argc, const char* argv[])
             .horizon      = 2e4,
             .criteria     = irt::criteria_type::time_mean,
             .norm         = irt::norm_type::none,
-            .replications = 30u });
+            .replications = 30u,
+            .decision_out = stdout });
 
         expect(r.error == irt::error_code{});
         expect(fatal(eq(r.results.size(), 2u)));
         expect(eq(r.selected_mu, 0.6));
-
-        fmt::print("supervisor lambda=0.4 T=2e4 R=30 ({:.0f} ms):\n",
-                   r.decision_ms);
-        for (std::size_t sc = 0; sc < 2; ++sc)
-            fmt::print("  mu={} U={:.4f} sd={:.4f}\n", mu[sc],
-                       -r.results[sc].objective_mean,
-                       r.results[sc].objective_stddev);
     };
     "closed_loop: the agent switches to mu2 during the burst"_test = [] {
         closed_loop_model        m;
