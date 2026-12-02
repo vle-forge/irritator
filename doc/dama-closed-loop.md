@@ -120,7 +120,9 @@ The tests of `test/dama.cpp` run short replications of each part.
 ## Baselines and ablation
 
 `irritator-dama closed-loop` runs them on the seeds 1 to 30 (table 11 of the
-article).
+article); `dama_empty`, `no_omega_b`, `no_omega_theta`, `mu1`, `mu2`,
+`hysteresis_5_2` and `hysteresis_8_3` run on the seeds 1 to 100 for the
+second review, the seeds 1 to 30 are unchanged.
 
 | configuration | construction |
 |---|---|
@@ -131,6 +133,7 @@ article).
 | `no_omega_b` | epsilon_0 = 1e9: the belief stays at 2.5 |
 | `no_omega_theta` | eta_w = 0: the slow estimate stays at 2.5 |
 | `no_bounds` | the bounds of C are [0, 1e30] |
+| `dama_no_omega_theta` | the merge of C weights the belief 1 and the slow estimate 0: the projected belief alone (seeds 1 to 100) |
 
 ## Measures
 
@@ -170,7 +173,12 @@ until the next decision:
 - 5 policies x 10 replications: 50 sub-simulations by decision.
 
 Configurations: `dama_policy` (T_d = 4), `dama_policy_T16` (T_d = 16) and
-`dama_policy_no_omega_b` (epsilon_0 = 1e9). The CSV gives the choices of the
+`dama_policy_no_omega_b` (epsilon_0 = 1e9). The ablations of the second
+review, T_d = 4 and seeds 1 to 100: `dama_policy_no_nbel` (the factor `n-b`
+is not connected and keeps 0: the projections start from an empty queue),
+`dama_policy_no_omega_theta` (merge weights 1 and 0), `dama_policy_R30`
+(R = 30), `dama_policy_h20` and `dama_policy_h200` (h = 20 and 200). The CSV
+gives the choices of the
 threshold pairs by phase (columns `choices_*`: mu1, mu2, (3,1), (5,2),
 (8,3)).
 
@@ -245,8 +253,10 @@ archived CSV.
 | 15: failures of the gradient and of Omega_pi | `irritator-dama closed-loop closed-loop.csv` | `closed-loop.csv` |
 | 16: durations of the decisions | `irritator-dama closed-loop closed-loop.csv` | `closed-loop.csv` |
 
-`stats` prints the tables in the order 10, 11, 13, 14, 15, 16, then 12 with
-`--grid` and 9 with `--reliability`. In table 11, `dama`, `hysteresis_3_1`
+`stats` prints the tables in the order 10, 11, 13, 14, 15, 16, the
+distributions of the differences of table 13, the ablations on 100
+replications and their comparisons, then 12 with `--grid`, 9 and its Wilson
+intervals with `--reliability`. In table 11, `dama`, `hysteresis_3_1`
 and `halving_with_C` are their replications of seeds 1 to 30.
 
 Tables 7 and 8 validate the inner model and the wrapper; the tests print
@@ -302,21 +312,37 @@ before 71508e6e (such as those of 0abc79ba) the column `parameter` is not
 quoted and can hold commas: the
 extra fields of a row are merged back into `parameter`.
 
-- **Table 10**: the configurations without failure, U with the half width
+- **Table 10**: the configurations without failure with more than 30
+  replications, out of the ablations of the second review, U with the half width
   of the 95 % interval t(0.975, n - 1) s / sqrt(n), the means of L by phase,
   of `frac_mu2`, of the switches and of the duration of a decision.
 - **Table 13**: the ten planned paired comparisons on the common seeds,
   dU = U(first) - U(second), `better` the replications where the first has
   the lower U, the paired t test, the exact sign test without the ties
   (2 sum_{i <= k} C(nz, i) / 2^nz, in log space) and Holm-Bonferroni on the
-  ten p values of the t test.
+  ten p values of the t test. For each comparison, the distribution of the
+  differences: median and quartiles (linear between the order statistics,
+  type 7 of Hyndman and Fan), the Wilcoxon signed-rank test (zeros excluded,
+  mean ranks for the ties, normal approximation with the tie correction
+  n(n+1)(2n+1)/24 - sum (t^3 - t)/48, no continuity correction, two-sided)
+  and the percentile bootstrap 95 % interval of the mean (10 000 resamples,
+  indices drawn by splitmix64 from the seed 20261202).
+- **Ablations**: the 13 configurations of the second review on all their
+  seeds and ten paired comparisons, a second family with its own
+  Holm-Bonferroni adjustment: `dama_policy` against `dama_policy_no_nbel`,
+  `dama_policy_no_omega_theta`, `dama_policy_R30`, `dama_policy_h20`,
+  `dama_policy_h200` and `dama_policy_T16`, `dama` against `dama_empty`,
+  `no_omega_b`, `no_omega_theta` and `dama_no_omega_theta`.
+  `dama_policy - dama_policy_no_omega_b` stays in the family of table 13.
 - **Table 14**: the policies chosen in % of the decisions of each phase.
 - **Table 15**: the failures of `grad_*` and `halving_*` by error code
   (`inner_error_code`, otherwise `error_code`) with the range of their
   `failure_time` and their lowest `td_min`; over all the runs, the range of
   `lambda_min` and `lambda_max`, the mean and the range of
   `active_projections`, and the lowest `td_min` of the runs not failed.
-- **Table 16**: the durations of the decisions. The mean and the deviation of
+- **Table 16**: the durations of the decisions, on the seeds 1 to 30 for
+  the configurations extended from 30 to 100 replications and without the
+  new ablations. The mean and the deviation of
   all the decisions come from those of the replications weighted by their
   decisions: var = (sum (n_i - 1) s_i^2 + sum n_i (m_i - m)^2) / (N - 1).
 - **Table 12**: U by pair of thresholds, increasing.
@@ -326,7 +352,8 @@ extra fields of a row are merged back into `parameter`.
   transitions by sub-simulation (mean of the two modes, R = 30) and the time
   of a decision measured in the wrapper (R = 30). It also gives the largest
   ratios of the deviation and of the maximum of a decision to its mean for
-  R >= 10.
+  R >= 10. The Wilson 95 % score interval of each rate of correct decisions,
+  out of the `runs` decisions of the cell (50).
 
 The Student law uses the regularized incomplete beta function (continued
 fraction of Lentz): P(|T| > |t|) = I_x(df / 2, 1 / 2) with

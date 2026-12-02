@@ -49,6 +49,37 @@ double sign_test(int better, int nz) noexcept;
 /// Holm-Bonferroni step-down adjustment of @a p into @a adjusted (same size).
 void holm(std::span<const double> p, std::span<double> adjusted) noexcept;
 
+/// The quantile @a p of the values @a sorted in increasing order, linear
+/// between the order statistics (Hyndman and Fan type 7, as R and NumPy).
+double quantile(std::span<const double> sorted, double p) noexcept;
+
+struct wilcoxon_result {
+    std::size_t n      = 0; //!< The differences not zero.
+    double      w_plus = 0; //!< The sum of the ranks of the positive ones.
+    double      z      = 0;
+    double      p      = 1; //!< Two-sided.
+};
+
+/// The Wilcoxon signed-rank test of the paired differences @a d: the zeros
+/// are excluded, the ties take their mean rank, the p-value is the normal
+/// approximation with the tie correction and no continuity correction.
+wilcoxon_result wilcoxon(std::span<const double> d) noexcept;
+
+struct interval {
+    double low  = 0;
+    double high = 0;
+};
+
+/// The 95 % percentile bootstrap interval of the mean of @a d from
+/// @a resamples resamples; the indices come from splitmix64 started at
+/// @a seed, so the interval does not depend on the standard library.
+interval bootstrap_mean_95(std::span<const double> d,
+                           int                     resamples,
+                           u64                     seed) noexcept;
+
+/// The Wilson 95 % score interval of a proportion of @a n trials.
+interval wilson_95(double proportion, double n) noexcept;
+
 /* * * * * * * * *
  *
  * CSV
@@ -131,7 +162,17 @@ struct comparison_summary {
     double      p_t    = 1;
     double      p_sign = 1;
     double      p_holm = 1;
+
+    /// The distribution of U(first) - U(second).
+    double          median = 0;
+    double          q1     = 0;
+    double          q3     = 0;
+    wilcoxon_result signed_rank;
+    interval        bootstrap; //!< Of the mean.
 };
+
+inline constexpr int bootstrap_resamples = 10'000;
+inline constexpr u64 bootstrap_seed      = 20'261'202u;
 
 inline constexpr std::size_t max_choices = 8u;
 
@@ -190,7 +231,13 @@ struct closed_loop_summary {
     /// The seeds 1 to 30 (table 11).
     vector<configuration_summary> configurations_30;
 
-    vector<comparison_summary>    comparisons;
+    vector<comparison_summary> comparisons;
+
+    /// The ablations on 100 replications and their comparisons, a second
+    /// family with its own Holm adjustment.
+    vector<configuration_summary> ablations;
+    vector<comparison_summary>    ablation_comparisons;
+
     vector<choice_summary>        choices;
     vector<failure_summary>       failures;
     vector<decision_time_summary> times;
@@ -212,7 +259,9 @@ struct reliability_cell {
     double h      = 0;
 
     /// The rate of correct decisions for R in @c reliability_replications.
-    double correct_rate[std::size(reliability_replications)]{};
+    double   correct_rate[std::size(reliability_replications)]{};
+    interval correct_wilson[std::size(reliability_replications)]{};
+    double   decisions = 0; //!< The decisions of each rate.
 
     double diff_mean = 0; //!< U(mu1) - U(mu2) with R = 100.
     double diff_low  = 0; //!< 95 % interval with R = 100.

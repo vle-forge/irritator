@@ -215,6 +215,33 @@ void check_campaigns(const std::string_view commit)
     expect(rounded(high.loss, 0.024, 3)) << high.loss;
     expect(rounded(high.transitions, 29, 0)) << high.transitions;
 
+    // Table 9 with Wilson: 46 of 50 decisions, the score interval of
+    // Wilson (1927) computed by hand.
+    expect(rounded(100.0 * low.correct_wilson[0].low, 81.2, 1))
+      << low.correct_wilson[0].low;
+    expect(rounded(100.0 * low.correct_wilson[0].high, 96.8, 1))
+      << low.correct_wilson[0].high;
+    expect(eq(low.decisions, 50.0));
+
+    // Table 13 without the normal law, from scipy.stats.wilcoxon 1.11.4
+    // (zero_method="wilcox", correction=False, method="approx") and numpy
+    // quantiles.
+    const auto& first = s->comparisons[0];
+    expect(rounded(first.median, -0.0157, 4)) << first.median;
+    expect(rounded(first.q1, -0.0393, 4)) << first.q1;
+    expect(rounded(first.q3, 0.0005, 4)) << first.q3;
+    expect(eq(first.signed_rank.n, 100u));
+    expect(eq(first.signed_rank.w_plus, 1072.0));
+    expect(two_digits(first.signed_rank.p, 5.9e-7)) << first.signed_rank.p;
+    expect(rounded(first.bootstrap.low, -0.0274, 4)) << first.bootstrap.low;
+    expect(rounded(first.bootstrap.high, -0.0132, 4)) << first.bootstrap.high;
+
+    const auto& ties = s->comparisons[7];
+    expect(eq(ties.signed_rank.n, 92u));
+    expect(eq(ties.signed_rank.w_plus, 2792.0));
+    expect(two_digits(ties.signed_rank.p, 0.011)) << ties.signed_rank.p;
+    expect(eq(ties.median, 0.0));
+
     // Table 15.
     const auto* with_c = std::find_if(
       s->failures.begin(), s->failures.end(),
@@ -262,6 +289,60 @@ int main()
         holm(p, adjusted);
         for (int i = 0; i < 4; ++i)
             expect(near(adjusted[i], expected_p[i], 1e-12)) << i << adjusted[i];
+    };
+
+    "dama_stats: quantiles of type 7"_test = [] {
+        const double v[] = { 1.0, 2.0, 3.0, 4.0 };
+        expect(near(quantile(v, 0.25), 1.75, 1e-12));
+        expect(near(quantile(v, 0.5), 2.5, 1e-12));
+        expect(near(quantile(v, 0.75), 3.25, 1e-12));
+        expect(eq(quantile(v, 0.0), 1.0));
+        expect(eq(quantile(v, 1.0), 4.0));
+        expect(std::isnan(quantile(std::span<const double>{}, 0.5)));
+    };
+
+    "dama_stats: Wilcoxon signed-rank"_test = [] {
+        // By hand: the zero is excluded, |d| = 1 2 3 3 4 have the ranks
+        // 1 2 3.5 3.5 5, W+ = 8, the variance 5 6 11 / 24 - (2^3 - 2) / 48;
+        // scipy.stats.wilcoxon gives the same p-value.
+        const double d[] = { 1.0, -2.0, 3.0, 3.0, 0.0, -4.0 };
+        const auto   w   = wilcoxon(d);
+        expect(eq(w.n, 5u));
+        expect(eq(w.w_plus, 8.0));
+        expect(near(w.z, 0.5 / std::sqrt(13.625), 1e-12)) << w.z;
+        expect(near(w.p, 0.892250486903652, 1e-9)) << w.p;
+
+        const double zeros[] = { 0.0, 0.0 };
+        expect(eq(wilcoxon(zeros).n, 0u));
+        expect(eq(wilcoxon(zeros).p, 1.0));
+    };
+
+    "dama_stats: Wilson interval"_test = [] {
+        // Newcombe (1998), Statistics in Medicine 17(8), 857-872: the
+        // example 81 / 263 gives 0.2553 to 0.3662.
+        const auto a = wilson_95(81.0 / 263.0, 263.0);
+        expect(rounded(a.low, 0.2553, 4)) << a.low;
+        expect(rounded(a.high, 0.3662, 4)) << a.high;
+
+        const auto all = wilson_95(1.0, 50.0);
+        expect(near(all.low,
+                    50.0 / (50.0 + 1.959963984540054 * 1.959963984540054),
+                    1e-12))
+          << all.low;
+        expect(eq(all.high, 1.0));
+    };
+
+    "dama_stats: percentile bootstrap"_test = [] {
+        const double same[] = { 2.0, 2.0, 2.0 };
+        const auto   c      = bootstrap_mean_95(same, 1000, 1u);
+        expect(eq(c.low, 2.0) and eq(c.high, 2.0));
+
+        const double d[] = { -1.0, 0.5, 2.0, 3.0, 4.5 };
+        const auto   a   = bootstrap_mean_95(d, bootstrap_resamples, 7u);
+        const auto   b   = bootstrap_mean_95(d, bootstrap_resamples, 7u);
+        expect(eq(a.low, b.low) and eq(a.high, b.high));
+        expect(a.low < 1.8 and 1.8 < a.high);
+        expect(a.low >= -1.0 and a.high <= 4.5);
     };
 
     "dama_stats: CSV with quotes"_test = [] {

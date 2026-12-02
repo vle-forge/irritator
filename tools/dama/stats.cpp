@@ -179,6 +179,112 @@ void holm(std::span<const double> p, std::span<double> adjusted) noexcept
     }
 }
 
+double quantile(std::span<const double> sorted, const double p) noexcept
+{
+    if (sorted.empty())
+        return std::numeric_limits<double>::quiet_NaN();
+
+    const auto h  = p * static_cast<double>(sorted.size() - 1u);
+    const auto lo = static_cast<std::size_t>(std::floor(h));
+    const auto hi = std::min(lo + 1u, sorted.size() - 1u);
+    return sorted[lo] +
+           (h - static_cast<double>(lo)) * (sorted[hi] - sorted[lo]);
+}
+
+wilcoxon_result wilcoxon(std::span<const double> d) noexcept
+{
+    vector<double> a(static_cast<int>(d.size()), reserve_tag);
+    for (const auto v : d)
+        if (v != 0.0 and not std::isnan(v))
+            a.emplace_back(v);
+
+    wilcoxon_result r;
+    r.n = static_cast<std::size_t>(a.size());
+    if (r.n == 0u)
+        return r;
+
+    std::sort(a.begin(), a.end(), [](const auto x, const auto y) {
+        return std::abs(x) < std::abs(y);
+    });
+
+    double ties = 0.0;
+    for (std::size_t i = 0; i < r.n;) {
+        auto j = i + 1u;
+        while (j < r.n and std::abs(a[j]) == std::abs(a[i]))
+            ++j;
+
+        const auto t    = static_cast<double>(j - i);
+        const auto rank = static_cast<double>(i + j + 1u) / 2.0;
+        for (auto k = i; k < j; ++k)
+            if (a[k] > 0.0)
+                r.w_plus += rank;
+        ties += t * t * t - t;
+        i = j;
+    }
+
+    const auto n    = static_cast<double>(r.n);
+    const auto mean = n * (n + 1.0) / 4.0;
+    const auto var  = n * (n + 1.0) * (2.0 * n + 1.0) / 24.0 - ties / 48.0;
+    if (var <= 0.0)
+        return r;
+
+    r.z = (r.w_plus - mean) / std::sqrt(var);
+    r.p = std::min(1.0, std::erfc(std::abs(r.z) / std::sqrt(2.0)));
+    return r;
+}
+
+namespace {
+
+u64 splitmix64(u64& state) noexcept
+{
+    auto z = (state += 0x9E3779B97F4A7C15ull);
+    z      = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
+    z      = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
+    return z ^ (z >> 31);
+}
+
+} // namespace
+
+interval bootstrap_mean_95(std::span<const double> d,
+                           const int               resamples,
+                           const u64               seed) noexcept
+{
+    constexpr auto nan = std::numeric_limits<double>::quiet_NaN();
+    if (d.empty() or resamples <= 1)
+        return interval{ nan, nan };
+
+    vector<double> means(resamples, reserve_tag);
+    u64            state = seed;
+    const auto     n     = static_cast<u64>(d.size());
+
+    // The modulo bias, n / 2^64, is far below the resampling noise.
+    for (int b = 0; b < resamples; ++b) {
+        double sum = 0.0;
+        for (u64 i = 0; i < n; ++i)
+            sum += d[static_cast<std::size_t>(splitmix64(state) % n)];
+        means.emplace_back(sum / static_cast<double>(n));
+    }
+
+    std::sort(means.begin(), means.end());
+    return interval{ quantile(means, 0.025), quantile(means, 0.975) };
+}
+
+interval wilson_95(const double proportion, const double n) noexcept
+{
+    constexpr auto z = 1.959963984540054;
+    if (not(n > 0.0))
+        return interval{ std::numeric_limits<double>::quiet_NaN(),
+                         std::numeric_limits<double>::quiet_NaN() };
+
+    const auto z2     = z * z;
+    const auto center = (proportion + z2 / (2.0 * n)) / (1.0 + z2 / n);
+    const auto half   = z / (1.0 + z2 / n) *
+                      std::sqrt(proportion * (1.0 - proportion) / n +
+                                z2 / (4.0 * n * n));
+    return interval{ std::max(0.0, center - half),
+                     std::min(1.0, center + half) };
+}
+
 /* * * * * * * * *
  *
  * CSV
@@ -515,6 +621,64 @@ constexpr std::string_view planned[][2] = {
     { "grad_with_C", "dama" },
 };
 
+/// The ablations of the second review on 100 replications, in the order of
+/// their table.
+constexpr std::string_view ablations_100[] = {
+    "dama_empty",
+    "no_omega_b",
+    "no_omega_theta",
+    "dama_no_omega_theta",
+    "mu1",
+    "mu2",
+    "hysteresis_5_2",
+    "hysteresis_8_3",
+    "dama_policy_no_nbel",
+    "dama_policy_no_omega_theta",
+    "dama_policy_R30",
+    "dama_policy_h20",
+    "dama_policy_h200",
+};
+
+/// The ablations extended from the 30 replications of the first review:
+/// tables 10 and 16 keep their seeds 1 to 30.
+constexpr std::string_view extended_from_30[] = {
+    "dama_empty", "no_omega_b",     "no_omega_theta", "mu1",
+    "mu2",        "hysteresis_5_2", "hysteresis_8_3",
+};
+
+/// The second family of comparisons. dama_policy - dama_policy_no_omega_b
+/// belongs to the family of table 13 and is not repeated.
+constexpr std::string_view planned_ablations[][2] = {
+    { "dama_policy", "dama_policy_no_nbel" },
+    { "dama_policy", "dama_policy_no_omega_theta" },
+    { "dama_policy", "dama_policy_R30" },
+    { "dama_policy", "dama_policy_h20" },
+    { "dama_policy", "dama_policy_h200" },
+    { "dama_policy", "dama_policy_T16" },
+    { "dama", "dama_empty" },
+    { "dama", "no_omega_b" },
+    { "dama", "no_omega_theta" },
+    { "dama", "dama_no_omega_theta" },
+};
+
+bool contains(std::span<const std::string_view> names,
+              const std::string_view            name) noexcept
+{
+    return std::find(names.begin(), names.end(), name) != names.end();
+}
+
+group first_seeds(const csv_table&  csv,
+                  const group&      g,
+                  const std::size_t seed,
+                  const double      last) noexcept
+{
+    group first{ .name = g.name, .rows = {} };
+    for (const auto r : g.rows)
+        if (csv.number(r, seed) <= last)
+            first.rows.emplace_back(r);
+    return first;
+}
+
 constexpr std::string_view policy_configurations[] = {
     "dama_policy",
     "dama_policy_no_omega_b",
@@ -580,7 +744,8 @@ void summarize_configurations(const csv_table&     csv,
                               closed_loop_summary& s) noexcept
 {
     for (const auto& g : groups)
-        if (g.rows.size() > 30u and count_failures(csv, g, c[c_failed]) == 0)
+        if (g.rows.size() > 30u and not contains(ablations_100, g.name) and
+            count_failures(csv, g, c[c_failed]) == 0)
             s.configurations.emplace_back(summarize_configuration(csv, g, c));
 
     for (const auto name : configurations_30) {
@@ -588,24 +753,26 @@ void summarize_configurations(const csv_table&     csv,
         if (not g)
             continue;
 
-        group first{ .name = g->name, .rows = {} };
-        for (const auto r : g->rows)
-            if (csv.number(r, c[c_seed]) <= 30.0)
-                first.rows.emplace_back(r);
-
+        const auto first = first_seeds(csv, *g, c[c_seed], 30.0);
         if (not first.rows.empty() and
             count_failures(csv, first, c[c_failed]) == 0)
             s.configurations_30.emplace_back(
               summarize_configuration(csv, first, c));
     }
+
+    for (const auto name : ablations_100)
+        if (const auto* g = find(groups, name); g)
+            s.ablations.emplace_back(summarize_configuration(csv, *g, c));
 }
 
-void summarize_comparisons(const csv_table&     csv,
-                           const vector<group>& groups,
-                           const std::size_t (&c)[c_count],
-                           closed_loop_summary& s) noexcept
+vector<comparison_summary> compare_pairs(
+  const csv_table&     csv,
+  const vector<group>& groups,
+  const std::size_t (&c)[c_count],
+  std::span<const std::string_view[2]> pairs) noexcept
 {
-    for (const auto& pair : planned) {
+    vector<comparison_summary> v;
+    for (const auto& pair : pairs) {
         const auto* a = find(groups, pair[0]);
         const auto* b = find(groups, pair[1]);
         if (not a or not b)
@@ -613,6 +780,7 @@ void summarize_comparisons(const csv_table&     csv,
 
         vector<double> x(a->rows.size(), reserve_tag);
         vector<double> y(a->rows.size(), reserve_tag);
+        vector<double> d(a->rows.size(), reserve_tag);
         for (const auto ra : a->rows) {
             const auto seed = csv.number(ra, c[c_seed]);
             const auto ua   = csv.number(ra, c[c_U]);
@@ -624,32 +792,51 @@ void summarize_comparisons(const csv_table&     csv,
                 if (csv.number(rb, c[c_seed]) == seed and not std::isnan(ub)) {
                     x.emplace_back(ua);
                     y.emplace_back(ub);
+                    d.emplace_back(ua - ub);
                     break;
                 }
             }
         }
 
         const auto t = compare(x, y);
-        s.comparisons.emplace_back(
-          comparison_summary{ .first  = name_string(pair[0]),
-                              .second = name_string(pair[1]),
-                              .n      = t.n,
-                              .mean   = t.mean,
-                              .half   = t.half,
-                              .better = t.wins,
-                              .nz     = t.wins + t.losses,
-                              .p_t    = t.p_t,
-                              .p_sign = t.p_sign,
-                              .p_holm = 1.0 });
+        std::sort(d.begin(), d.end());
+        v.emplace_back(
+          comparison_summary{ .first       = name_string(pair[0]),
+                              .second      = name_string(pair[1]),
+                              .n           = t.n,
+                              .mean        = t.mean,
+                              .half        = t.half,
+                              .better      = t.wins,
+                              .nz          = t.wins + t.losses,
+                              .p_t         = t.p_t,
+                              .p_sign      = t.p_sign,
+                              .p_holm      = 1.0,
+                              .median      = quantile(d, 0.5),
+                              .q1          = quantile(d, 0.25),
+                              .q3          = quantile(d, 0.75),
+                              .signed_rank = wilcoxon(d),
+                              .bootstrap   = bootstrap_mean_95(
+                                d, bootstrap_resamples, bootstrap_seed) });
     }
 
-    vector<double> p(s.comparisons.size(), reserve_tag);
-    for (const auto& cmp : s.comparisons)
+    vector<double> p(v.size(), reserve_tag);
+    for (const auto& cmp : v)
         p.emplace_back(cmp.p_t);
-    vector<double> adjusted(s.comparisons.size(), 0.0);
+    vector<double> adjusted(v.size(), 0.0);
     holm(p, adjusted);
-    for (std::size_t i = 0; i < s.comparisons.size(); ++i)
-        s.comparisons[i].p_holm = adjusted[i];
+    for (std::size_t i = 0; i < v.size(); ++i)
+        v[i].p_holm = adjusted[i];
+
+    return v;
+}
+
+void summarize_comparisons(const csv_table&     csv,
+                           const vector<group>& groups,
+                           const std::size_t (&c)[c_count],
+                           closed_loop_summary& s) noexcept
+{
+    s.comparisons          = compare_pairs(csv, groups, c, planned);
+    s.ablation_comparisons = compare_pairs(csv, groups, c, planned_ablations);
 }
 
 /// The grid configuration names its pairs in its parameter, the others use
@@ -816,7 +1003,15 @@ void summarize_times(const csv_table&     csv,
                      const std::size_t (&c)[c_count],
                      closed_loop_summary& s) noexcept
 {
-    for (const auto& g : groups) {
+    for (const auto& all : groups) {
+        if (contains(ablations_100, all.name) and
+            not contains(extended_from_30, all.name))
+            continue;
+
+        const auto g = contains(extended_from_30, all.name)
+                         ? first_seeds(csv, all, c[c_seed], 30.0)
+                         : all;
+
         decision_time_summary t;
         t.name = name_string(g.name);
 
@@ -939,6 +1134,7 @@ expected<reliability_summary> summarize_reliability(
         R,
         mu,
         correct_rate,
+        runs,
         diff_mean,
         diff_low,
         diff_high,
@@ -954,6 +1150,7 @@ expected<reliability_summary> summarize_reliability(
                                                 "R",
                                                 "mu",
                                                 "correct_rate",
+                                                "runs",
                                                 "diff_mean",
                                                 "diff_ci95_low",
                                                 "diff_ci95_high",
@@ -989,8 +1186,12 @@ expected<reliability_summary> summarize_reliability(
         const auto replications = csv.number(r, c[R]);
         const auto first_mode   = std::abs(csv.number(r, c[mu]) - 0.6) < 1e-9;
         for (std::size_t k = 0; k < std::size(reliability_replications); ++k)
-            if (replications == reliability_replications[k] and first_mode)
-                it->correct_rate[k] = csv.number(r, c[correct_rate]);
+            if (replications == reliability_replications[k] and first_mode) {
+                it->correct_rate[k]   = csv.number(r, c[correct_rate]);
+                it->decisions         = csv.number(r, c[runs]);
+                it->correct_wilson[k] = wilson_95(it->correct_rate[k],
+                                                  it->decisions);
+            }
 
         if (replications == 100.0 and first_mode) {
             it->diff_mean = csv.number(r, c[diff_mean]);
@@ -1051,21 +1252,49 @@ void print(const closed_loop_summary& s, std::FILE* out) noexcept
     configurations("\nTable 11: configurations without failure, seeds 1 to 30",
                    s.configurations_30);
 
-    fmt::print(out, "\nTable 13: planned paired comparisons of U\n");
-    fmt::print(out, "{:<56} {:>4} {:>18} {:>8} {:>9} {:>9} {:>9}\n",
-               "first - second", "n", "dU +- 95 %", "better", "p_t", "p_sign",
-               "p_Holm");
-    for (const auto& c : s.comparisons) {
-        char       buffer[64];
+    const auto pair_name = [](const comparison_summary& c, auto& buffer) {
         const auto ret = fmt::format_to_n(buffer, sizeof(buffer), "{} - {}",
                                           c.first.sv(), c.second.sv());
+        return std::string_view(buffer, std::min(ret.size, sizeof(buffer)));
+    };
+
+    const auto comparisons = [&](std::string_view                    title,
+                                 std::span<const comparison_summary> v) {
+        fmt::print(out, "{}\n", title);
+        fmt::print(out, "{:<56} {:>4} {:>18} {:>8} {:>9} {:>9} {:>9}\n",
+                   "first - second", "n", "dU +- 95 %", "better", "p_t",
+                   "p_sign", "p_Holm");
+        for (const auto& c : v) {
+            char buffer[64];
+            fmt::print(
+              out,
+              "{:<56} {:>4} {:>+8.4f} +- {:<6.4f} {:>4}/{:<3} {:>9.2g} "
+              "{:>9.2g} {:>9.2g}\n",
+              pair_name(c, buffer), c.n, c.mean, c.half, c.better, c.nz, c.p_t,
+              c.p_sign, c.p_holm);
+        }
+    };
+
+    const auto distributions = [&](std::string_view                    title,
+                                   std::span<const comparison_summary> v) {
+        fmt::print(out, "{}\n", title);
         fmt::print(out,
-                   "{:<56} {:>4} {:>+8.4f} +- {:<6.4f} {:>4}/{:<3} {:>9.2g} "
-                   "{:>9.2g} {:>9.2g}\n",
-                   std::string_view(buffer, std::min(ret.size, sizeof(buffer))),
-                   c.n, c.mean, c.half, c.better, c.nz, c.p_t, c.p_sign,
-                   c.p_holm);
-    }
+                   "{:<56} {:>4} {:>8} {:>8} {:>8} {:>4} {:>7} {:>7} {:>9} "
+                   "{:>20}\n",
+                   "first - second", "n", "median", "Q1", "Q3", "nz", "W+", "z",
+                   "p_W", "bootstrap 95 %");
+        for (const auto& c : v) {
+            char buffer[64];
+            fmt::print(out,
+                       "{:<56} {:>4} {:>+8.4f} {:>+8.4f} {:>+8.4f} {:>4} "
+                       "{:>7.1f} {:>+7.3f} {:>9.2g} [{:>+8.4f}, {:>+8.4f}]\n",
+                       pair_name(c, buffer), c.n, c.median, c.q1, c.q3,
+                       c.signed_rank.n, c.signed_rank.w_plus, c.signed_rank.z,
+                       c.signed_rank.p, c.bootstrap.low, c.bootstrap.high);
+        }
+    };
+
+    comparisons("\nTable 13: planned paired comparisons of U", s.comparisons);
 
     constexpr std::string_view phases[] = { "before", "burst", "after" };
     fmt::print(out, "\nTable 14: policies chosen, % of the decisions\n");
@@ -1113,6 +1342,19 @@ void print(const closed_loop_summary& s, std::FILE* out) noexcept
                    "{:>8.4f} {:>12.1f}\n",
                    t.name.sv(), t.decisions, t.mean_ms, t.sd_ms, t.max_ms,
                    t.reset_ms, t.run_ms, t.inner_transitions);
+
+    distributions(
+      "\nTable 13, distributions of the differences U(first) - U(second): "
+      "quartiles, Wilcoxon signed-rank test (normal approximation, zeros "
+      "excluded, tie correction) and percentile bootstrap of the mean",
+      s.comparisons);
+
+    configurations("\nAblations: 100 replications", s.ablations);
+    comparisons("\nAblations: paired comparisons of U, Holm on this family "
+                "(dama_policy - dama_policy_no_omega_b is in table 13)",
+                s.ablation_comparisons);
+    distributions("\nAblations: distributions of the differences",
+                  s.ablation_comparisons);
 }
 
 void print(std::span<const grid_summary> s, std::FILE* out) noexcept
@@ -1151,6 +1393,19 @@ void print(const reliability_summary& s, std::FILE* out) noexcept
                "R >= 10: max decision_ms_sd / mean {:.3f}, max "
                "decision_ms_max / mean {:.3f}\n",
                s.max_sd_ratio, s.max_max_ratio);
+
+    fmt::print(out, "\nTable 9, Wilson 95 % intervals of the rates of correct "
+                    "decisions (%)\n");
+    fmt::print(out, "{:>6} {:>4} {:>9} {:>14} {:>14} {:>14} {:>14}\n", "lambda",
+               "h", "decisions", "R=1", "R=10", "R=30", "R=100");
+    for (const auto& c : s.cells) {
+        fmt::print(out, "{:>6.1f} {:>4.0f} {:>9.0f}", c.lambda, c.h,
+                   c.decisions);
+        for (const auto& w : c.correct_wilson)
+            fmt::print(out, " [{:>5.1f}, {:>5.1f}]", 100.0 * w.low,
+                       100.0 * w.high);
+        fmt::print(out, "\n");
+    }
 }
 
 status run_stats(file&      closed_loop,
