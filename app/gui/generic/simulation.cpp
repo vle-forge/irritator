@@ -700,12 +700,79 @@ static void show_dynamics_values(application& /*app*/,
     ImGui::LabelFormat("value", "{}", dyn.value[0]);
 }
 
+static void show_last_decision(const embedded_simulation& embed) noexcept
+{
+    const auto& st = embed.stats;
+    ImGui::LabelFormat("decisions", "{}", st.decisions);
+    if (st.decisions == 0u or embed.results.empty())
+        return;
+
+    const auto total_ns = st.reset_ns + st.run_ns + st.eval_ns;
+    ImGui::LabelFormat("transitions", "{}", st.transitions);
+    ImGui::LabelFormat("ms/decision", "{:.3f} (max {:.3f})",
+                       static_cast<double>(total_ns) /
+                         static_cast<double>(st.decisions) / 1e6,
+                       static_cast<double>(st.decision_max_ns) / 1e6);
+
+    const auto factors = embed.factors.size();
+    const auto columns = static_cast<int>(2u + factors +
+                                          embed.selections.size());
+    if (columns > IMGUI_TABLE_MAX_COLUMNS)
+        return;
+
+    // A fixed width: the panel is drawn inside a node of the node editor,
+    // whose available width is not bounded.
+    if (not ImGui::BeginTable("last-decision", columns,
+                              ImGuiTableFlags_SizingFixedFit |
+                                ImGuiTableFlags_Borders |
+                                ImGuiTableFlags_RowBg))
+        return;
+
+    ImGui::TableSetupColumn("scenario");
+    for (const auto f_id : embed.factors)
+        ImGui::TableSetupColumn(embed.factors.get<name_str>(f_id).c_str());
+    for (const auto s_id : embed.selections)
+        ImGui::TableSetupColumn(embed.selections.get<name_str>(s_id).c_str());
+    ImGui::TableSetupColumn("objective");
+    ImGui::TableHeadersRow();
+
+    for (sz k = 0, e = embed.results.size(); k < e; ++k) {
+        const auto& r = embed.results[k];
+
+        ImGui::TableNextRow();
+        if (k == embed.best_scenario)
+            ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg1,
+                                   ImGui::GetColorU32(ImGuiCol_TextSelectedBg));
+
+        ImGui::TableNextColumn();
+        ImGui::TextFormat("{}", k);
+        for (sz f = 0; f < factors; ++f) {
+            ImGui::TableNextColumn();
+            if (k * factors + f < embed.scenario_factors.size())
+                ImGui::TextFormat("{:.6g}",
+                                  embed.scenario_factors[k * factors + f]);
+        }
+        for (sz i = 0, n = r.means.size(); i < n; ++i) {
+            ImGui::TableNextColumn();
+            ImGui::TextFormat("{:.6g} +- {:.3g}", r.means[i], r.stddevs[i]);
+        }
+        ImGui::TableNextColumn();
+        ImGui::TextFormat("{:.6g} +- {:.3g}", r.objective_mean,
+                          r.objective_stddev);
+    }
+
+    ImGui::EndTable();
+}
+
 static void show_dynamics_values(application& /*app*/,
-                                 project_editor& /*pj_ed*/,
+                                 project_editor&           pj_ed,
                                  const simulation_wrapper& dyn)
 {
     ImGui::LabelFormat("run-type", "{}", ordinal(dyn.run));
     ImGui::LabelFormat("id", "{}", ordinal(dyn.sim_id));
+
+    if (const auto* embed = pj_ed.pj.sim.sims.try_to_get(dyn.sim_id))
+        show_last_decision(*embed);
 }
 
 template<std::size_t QssLevel>
