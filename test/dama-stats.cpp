@@ -253,6 +253,82 @@ void check_campaigns(const std::string_view commit)
     expect(rounded(with_c->projections, 12.2, 1)) << with_c->projections;
 }
 
+/// The ablations of the second review, 100 replications.
+constexpr expected_configuration ablations[] = {
+    { "dama_empty", 1.565, 0.039, 15 },
+    { "no_omega_b", 1.572, 0.040, 65 },
+    { "no_omega_theta", 1.407, 0.025, 46 },
+    { "dama_no_omega_theta", 1.423, 0.025, 45 },
+    { "mu2", 1.727, 0.016, 0 },
+    { "hysteresis_5_2", 1.444, 0.027, 55 },
+    { "hysteresis_8_3", 1.749, 0.032, 26 },
+    { "dama_policy_no_nbel", 1.312, 0.025, 76 },
+    { "dama_policy_no_omega_theta", 1.287, 0.022, 85 },
+    { "dama_policy_R30", 1.282, 0.023, 88 },
+    { "dama_policy_h20", 1.326, 0.025, 93 },
+    { "dama_policy_h200", 1.276, 0.022, 82 },
+};
+
+constexpr expected_comparison ablation_comparisons[] = {
+    { "dama_policy", "dama_policy_no_nbel", -0.0251, 0.0085, 82, 100, 3.4e-7 },
+    { "dama_policy", "dama_policy_no_omega_theta", -0.0005, 0.0037, 57, 100,
+      1.0 },
+    { "dama_policy", "dama_policy_R30", 0.0046, 0.0046, 46, 100, 0.14 },
+    { "dama_policy", "dama_policy_h20", -0.0390, 0.0084, 88, 100, 3.1e-14 },
+    { "dama_policy", "dama_policy_h200", 0.0104, 0.0052, 37, 100, 5.8e-4 },
+    { "dama_policy", "dama_policy_T16", -0.0129, 0.0050, 68, 100, 7.0e-6 },
+    { "dama", "dama_empty", -0.1590, 0.0242, 100, 100, 3.2e-22 },
+    { "dama", "no_omega_b", -0.1656, 0.0311, 83, 100, 6.1e-17 },
+    { "dama", "no_omega_theta", -0.0011, 0.0040, 50, 100, 1.0 },
+    { "dama", "dama_no_omega_theta", -0.0171, 0.0035, 84, 100, 6.0e-15 },
+};
+
+/// The campaign of the second review adds 100 replications of ablations:
+/// tables 9 to 16 keep their rows and their values out of the durations.
+void check_ablations(const std::string_view commit)
+{
+    auto closed_loop = open_data(commit, "dama-closed-loop.csv");
+    auto csv         = csv_table::read(closed_loop, "parameter");
+    expect(fatal(csv.has_value()));
+
+    const auto s = summarize_closed_loop(*csv);
+    expect(fatal(s.has_value()));
+
+    expect(eq(s->configurations.size(), 12u));
+    expect(find_configuration(s->configurations, "dama_empty") == nullptr);
+    expect(eq(s->configurations_30.size(), 13u));
+
+    expect(fatal(eq(s->ablations.size(), 13u)));
+    check_configurations(s->ablations, ablations, commit);
+    for (const auto& a : s->ablations)
+        expect(eq(a.n, 100u)) << commit << a.name.sv();
+
+    expect(fatal(
+      eq(s->ablation_comparisons.size(), std::size(ablation_comparisons))));
+    for (std::size_t i = 0; i < std::size(ablation_comparisons); ++i) {
+        const auto& c = s->ablation_comparisons[i];
+        const auto& e = ablation_comparisons[i];
+        expect(c.first.sv() == e.first and c.second.sv() == e.second)
+          << commit << c.first.sv() << c.second.sv();
+        expect(eq(c.n, 100u));
+        expect(rounded(c.mean, e.mean, 4)) << commit << e.second << c.mean;
+        expect(rounded(c.half, e.half, 4)) << commit << e.second << c.half;
+        expect(eq(c.better, e.better)) << commit << e.second;
+        expect(eq(c.nz, e.nz)) << commit << e.second;
+        expect(two_digits(c.p_holm, e.p_holm))
+          << commit << e.second << c.p_holm;
+    }
+
+    const auto empty = std::find_if(
+      s->times.begin(), s->times.end(),
+      [](const auto& t) { return t.name.sv() == "dama_empty"; });
+    expect(fatal(empty != s->times.end()));
+    expect(eq(empty->decisions, 14970.0));
+    expect(std::none_of(s->times.begin(), s->times.end(), [](const auto& t) {
+        return t.name.sv() == "dama_policy_h20";
+    }));
+}
+
 } // namespace
 
 int main()
@@ -378,5 +454,10 @@ int main()
 
     "dama_stats: the tables of the article from d8c1bdb8"_test = [] {
         check_campaigns("d8c1bdb8");
+    };
+
+    "dama_stats: the ablations of the second review from 15735315"_test = [] {
+        check_campaigns("15735315");
+        check_ablations("15735315");
     };
 }

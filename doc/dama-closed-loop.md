@@ -304,6 +304,15 @@ irritator-dama stats test/data/dama/d8c1bdb8/dama-closed-loop.csv \
 
 `test-dama-stats` checks values of tables 9 to 13 and 15 on these CSV.
 
+`test/data/dama/15735315/` holds the CSV of the second review, written by
+the same campaigns at commit 15735315: they add the ablations on 100
+replications. The rows of d8c1bdb8 are unchanged out of the durations and
+of the two replications stopped by the guard of 30 s of wall clock: on an
+unloaded machine `grad_without_C` seed 8 ends before the guard (19 failures
+out of 30 instead of 20 in table 15) and `halving_without_C` seed 3 makes
+more decisions before it. The tables of the first review stay those of
+d8c1bdb8. `test-dama-stats` checks the ablations on these CSV.
+
 ### Methods
 
 The columns are found by their names. An empty field or `nan` is a missing
