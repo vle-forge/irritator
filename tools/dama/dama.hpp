@@ -89,10 +89,10 @@ struct supervisor_result {
     /// deviations of the selections (queue, cost) and of the objective.
     irt::vector<irt::embedded_simulation::scenario_result> results;
     irt::vector<irt::real> scenario_factors; //!< By scenario, as the factors.
-    std::size_t            best_scenario                                 = 0;
-    double                                                 decision_ms   = 0;
-    double                                                 init_ms       = 0;
-    irt::embedded_simulation::statistics                   stats;
+    std::size_t            best_scenario = 0;
+    double                 decision_ms   = 0;
+    double                 init_ms       = 0;
+    irt::embedded_simulation::statistics stats;
 };
 
 /// The simulation component of the supervisor and the positions of the
@@ -126,6 +126,10 @@ inline constexpr irt::real policy_down[] = { 1e9, -2, 1, 2, 3 };
 /// The number of candidate policies at most.
 inline constexpr std::size_t max_policies = 8u;
 
+/// The weights of the merge of C: the belief and the slow estimate.
+inline constexpr irt::real merge_w_belief = 0.8;
+inline constexpr irt::real merge_w_slow   = 0.2;
+
 /// A configuration of the experiment: a policy and its parameters.
 struct closed_loop_config {
     std::string_view   name;
@@ -145,14 +149,21 @@ struct closed_loop_config {
     closed_loop_theta          theta          = closed_loop_theta::smoothing;
     bool                       halving        = false; //!< Omega_pi.
     bool                       halving_bounds = true;  //!< T_d in [1, 16].
+    irt::real                  horizon        = 50.0;  //!< h of the wrapper.
+    irt::u32                   replications   = 10u;   //!< R of the wrapper.
+
+    /// The weights of the belief and of the slow estimate in the merge of C;
+    /// a weight 0 for the slow estimate removes Omega_theta.
+    irt::real        w_belief = merge_w_belief;
+    irt::real        w_slow   = merge_w_slow;
     std::string_view description; //!< Of the component, for the interface.
 };
 
 /// The parameters of the agent, see doc/dama-closed-loop.md.
 struct closed_loop_parameters {
     static constexpr irt::real prior_period = 2.5; //!< 1 / 0.4.
-    static constexpr irt::real w_belief     = 0.8;
-    static constexpr irt::real w_slow       = 0.2;
+    static constexpr irt::real w_belief     = merge_w_belief;
+    static constexpr irt::real w_slow       = merge_w_slow;
     static constexpr irt::real period_min   = 0.2;  //!< 1 / 5.
     static constexpr irt::real period_max   = 20.0; //!< 1 / 0.05.
     static constexpr irt::real latency      = 0.1;  //!< d_r.
@@ -306,10 +317,14 @@ supervisor_result run_supervisor(const supervisor_config& cfg) noexcept;
 void fill_omega_b(irt::hierarchical_state_machine& m,
                   irt::real                        window,
                   irt::real                        epsilon) noexcept;
+/// The merge @a w_belief belief + @a w_slow slow estimate, projected on
+/// [@a lower, @a upper]; with @a w_slow = 0 the slow estimate is not used.
 void fill_fusion(irt::hierarchical_state_machine& m,
                  irt::real                        eta,
                  irt::real                        lower,
-                 irt::real                        upper) noexcept;
+                 irt::real                        upper,
+                 irt::real                        w_belief,
+                 irt::real                        w_slow) noexcept;
 void fill_hysteresis(irt::hierarchical_state_machine& m,
                      int                              up,
                      int                              down) noexcept;

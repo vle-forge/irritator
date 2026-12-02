@@ -553,17 +553,19 @@ void fill_omega_b(irt::hierarchical_state_machine& m,
 
 /// C with Omega_theta: receives the belief (port 0) and p_w (port 1) in the
 /// same bag. The slow estimate r1 moves toward p_w (r1 += eta (p_w - r1)),
-/// the fusion 0.8 belief + 0.2 r1 is bounded and goes out on port 0.
+/// the fusion w_belief belief + w_slow r1 is bounded and goes out on port 0.
 void fill_fusion(irt::hierarchical_state_machine& m,
                  const irt::real                  eta,
                  const irt::real                  lower,
-                 const irt::real                  upper) noexcept
+                 const irt::real                  upper,
+                 const irt::real                  w_belief,
+                 const irt::real                  w_slow) noexcept
 {
     constexpr auto none = irt::hierarchical_state_machine::invalid_state_id;
 
     m.constants[0] = eta;
-    m.constants[1] = closed_loop_parameters::w_belief;
-    m.constants[2] = closed_loop_parameters::w_slow;
+    m.constants[1] = w_belief;
+    m.constants[2] = w_slow;
     m.constants[3] = lower;
     m.constants[4] = upper;
 
@@ -585,20 +587,29 @@ void fill_fusion(irt::hierarchical_state_machine& m,
     st[3].exit_action.set_plus(hsm_var::var_r1, hsm_var::var_r2);
     st[3].if_transition = 4u;
 
-    irt::fatal::ensure(!!m.set_state(4u, 0u)); // r2 = 0.8 belief
+    irt::fatal::ensure(!!m.set_state(4u, 0u)); // r2 = w_belief belief
     st[4].enter_action.set_affect(hsm_var::var_r2, hsm_var::port_0);
     st[4].exit_action.set_multiplies(hsm_var::var_r2, hsm_var::hsm_constant_1);
-    st[4].if_transition = 5u;
 
-    // Two registers only: r1 is scaled by 0.2, added, then restored.
-    irt::fatal::ensure(!!m.set_state(5u, 0u));
-    st[5].enter_action.set_multiplies(hsm_var::var_r1, hsm_var::hsm_constant_2);
-    st[5].exit_action.set_plus(hsm_var::var_r2, hsm_var::var_r1);
-    st[5].if_transition = 6u;
+    // Without the slow estimate, scaling r1 by 0 then dividing it back would
+    // give NaN: the merge goes straight to the bounds.
+    if (w_slow == 0.0) {
+        st[4].if_transition = 7u;
+    } else {
+        st[4].if_transition = 5u;
 
-    irt::fatal::ensure(!!m.set_state(6u, 0u));
-    st[6].enter_action.set_divides(hsm_var::var_r1, hsm_var::hsm_constant_2);
-    st[6].if_transition = 7u;
+        // Two registers only: r1 is scaled by w_slow, added, then restored.
+        irt::fatal::ensure(!!m.set_state(5u, 0u));
+        st[5].enter_action.set_multiplies(hsm_var::var_r1,
+                                          hsm_var::hsm_constant_2);
+        st[5].exit_action.set_plus(hsm_var::var_r2, hsm_var::var_r1);
+        st[5].if_transition = 6u;
+
+        irt::fatal::ensure(!!m.set_state(6u, 0u));
+        st[6].enter_action.set_divides(hsm_var::var_r1,
+                                       hsm_var::hsm_constant_2);
+        st[6].if_transition = 7u;
+    }
 
     irt::fatal::ensure(!!m.set_state(7u, 0u)); // lower bound
     st[7].condition.set_less(hsm_var::var_r2, hsm_var::hsm_constant_3);
@@ -815,7 +826,9 @@ static policy_supervisor_model build_policy_supervisor(
   const irt::component_id    count_hsm,
   const irt::component_id    policy_hsm,
   std::span<const irt::real> actions_up,
-  std::span<const irt::real> actions_down) noexcept
+  std::span<const irt::real> actions_down,
+  const irt::real            horizon,
+  const irt::u32             replications) noexcept
 {
     using P = closed_loop_parameters;
 
@@ -932,7 +945,7 @@ static policy_supervisor_model build_policy_supervisor(
         mod.files.write([&](auto& fs) {
             irt::project pj;
             pj.project_file = project_file;
-            pj.sim.limits.set_bound(0, 50);
+            pj.sim.limits.set_bound(0, horizon);
             irt::fatal::ensure(pj.set(ids, fs, gen_compo).has_value());
             irt::fatal::ensure(pj.save(fs, ids).has_value());
         });
@@ -1027,15 +1040,15 @@ static policy_supervisor_model build_policy_supervisor(
             ++out;
         }
 
-        sim.replications                     = 10u;
+        sim.replications                     = replications;
         sim.file_id                          = project_file;
         ids.component_descriptions[compo_id] = irt::description_str(
           "Psi + Delta of the policy agent: a simulation wrapper of "
           "policy-gen whose actions are threshold pairs (n-up, n-down), "
           "including always mu1 (1e9, 1e9) and always mu2 (-1, -2), each "
-          "simulated with 10 replications on common random numbers over the "
-          "horizon h = 50. The selected pair goes out to the threshold policy "
-          "of the real queue.");
+          "simulated with R replications on common random numbers over the "
+          "horizon h (R = 10 and h = 50 in the article). The selected pair "
+          "goes out to the threshold policy of the real queue.");
         ids.component_file_paths[compo_id].file = sim_file;
 
         mod.files.read([&](const auto& fs, auto) {
@@ -1454,7 +1467,7 @@ irt::component_id build_closed_loop(irt::modeling&            mod,
     const auto policy   = agent and cfg.policies;
     const auto gradient = cfg.theta != T::smoothing;
 
-    // Psi + Delta: the supervisor, R = 10, h = 50.
+    // Psi + Delta: the supervisor.
     const irt::real mu[]   = { P::mu1, P::mu2 };
     const irt::real cost[] = { 0.0, 3.0 };
 
@@ -1463,10 +1476,10 @@ irt::component_id build_closed_loop(irt::modeling&            mod,
                                   mod, dir_id,
                                   { .mu       = mu,
                                     .cost     = cost,
-                                    .horizon  = 50,
+                                    .horizon  = cfg.horizon,
                                     .criteria = irt::criteria_type::time_mean,
                                     .norm     = irt::norm_type::none,
-                                    .replications    = 10u,
+                                    .replications    = cfg.replications,
                                     .initial_clients = cfg.initial_clients })
                               : supervisor_model{};
 
@@ -1500,7 +1513,8 @@ irt::component_id build_closed_loop(irt::modeling&            mod,
       "period of the arrivals of the inner model.",
       [&](auto& machine) {
           fill_fusion(machine, cfg.eta, cfg.bounds ? P::period_min : 0.0,
-                      cfg.bounds ? P::period_max : 1e30);
+                      cfg.bounds ? P::period_max : 1e30, cfg.w_belief,
+                      cfg.w_slow);
       });
     const auto hysteresis = hsm(
       cfg.policy == closed_loop_policy::hysteresis, "hysteresis.irt",
@@ -1577,7 +1591,8 @@ irt::component_id build_closed_loop(irt::modeling&            mod,
 
     const auto policies   = policy ? build_policy_supervisor(
                                      mod, dir_id, inner_count, threshold_policy,
-                                     cfg.actions_up, cfg.actions_down)
+                                     cfg.actions_up, cfg.actions_down,
+                                     cfg.horizon, cfg.replications)
                                    : policy_supervisor_model{};
     const auto lambda_pos = policy ? policies.lambda_pos
                                    : supervisor.lambda_pos;
@@ -1842,7 +1857,10 @@ irt::component_id build_closed_loop(irt::modeling&            mod,
                 auto& count = counter_of_clients();
 
                 connect(count, 0, real, 0);
-                connect(count, 0, sim_w, 2 + policies.nb_pos);
+                // Without n_B, the factor n-b keeps 0: the projections start
+                // from an empty queue.
+                if (cfg.initial_clients)
+                    connect(count, 0, sim_w, 2 + policies.nb_pos);
                 connect(sim_w, policies.up_pos, real, 2);
                 connect(sim_w, policies.down_pos, real, 3);
                 connect(real, 0, sim_w, 2 + policies.mode_pos);
