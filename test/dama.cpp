@@ -34,6 +34,25 @@ constexpr closed_loop_guard steps_only{
     .max_ms = std::numeric_limits<double>::infinity()
 };
 
+#ifdef NDEBUG
+constexpr bool debug_build = false;
+#else
+constexpr bool debug_build = true;
+#endif
+
+// The debug builds of MSVC run the closed loop about 60 times slower than the
+// release builds: they use a shorter horizon.
+constexpr double horizon(const double release, const double debug) noexcept
+{
+    return debug_build ? debug : release;
+}
+
+// One decision every 4 units of time.
+constexpr irt::i64 decisions_until(const double horizon) noexcept
+{
+    return static_cast<irt::i64>(horizon / 4.0) - 1;
+}
+
 template<typename Dynamics>
 inline auto get_p(irt::simulation& sim, const Dynamics& d) noexcept
   -> irt::parameter&
@@ -1278,17 +1297,18 @@ int main(int argc, const char* argv[])
         const closed_loop_config cfg{ .name = "dama" };
         build_closed_loop(m, cfg);
 
-        const auto r = run_closed_loop(m, cfg, 1u, 1000.0, steps_only);
+        // The burst starts at t = 500.
+        const auto h = horizon(1000.0, 600.0);
+        const auto r = run_closed_loop(m, cfg, 1u, h, steps_only);
         expect(r.error == irt::error_code{});
 
-        fmt::print("closed loop (dama, seed 1, T=1000): L={:.3f} "
+        fmt::print("closed loop (dama, seed 1, T={}): L={:.3f} "
                    "L=[{:.3f} {:.3f}] mu2={:.3f} switches={} up={} "
                    "decisions={} ({:.0f} ms)\n",
-                   r.L, r.L_phase[0], r.L_phase[1], r.frac_mu2, r.switches,
+                   h, r.L, r.L_phase[0], r.L_phase[1], r.frac_mu2, r.switches,
                    r.detect_up, r.decisions, r.total_ms);
 
-        // One decision every 4 units of time.
-        expect(eq(r.decisions, 249));
+        expect(eq(r.decisions, decisions_until(h)));
         expect(not std::isnan(r.detect_up));
         expect(r.frac_mu2 > 0.0);
     };
@@ -1298,23 +1318,24 @@ int main(int argc, const char* argv[])
         const closed_loop_config cfg{ .name = "dama_policy", .policies = true };
         build_closed_loop(m, cfg);
 
-        // 100 units of burst after t = 500.
-        const auto r = run_closed_loop(m, cfg, 1u, 600.0, steps_only);
+        // 100 units of burst after t = 500 in release.
+        const auto h = horizon(600.0, 300.0);
+        const auto r = run_closed_loop(m, cfg, 1u, h, steps_only);
         expect(r.error == irt::error_code{});
 
         int pairs = 0;
         for (std::size_t i = 0; i < cfg.actions_up.size(); ++i)
             pairs += (r.choices[0][i] + r.choices[1][i]) > 0;
 
-        fmt::print("closed loop (dama_policy, seed 1, T=600): L={:.3f} "
+        fmt::print("closed loop (dama_policy, seed 1, T={}): L={:.3f} "
                    "mu2={:.3f} switches={} decisions={} ({:.0f} ms)\n",
-                   r.L, r.frac_mu2, r.switches, r.decisions, r.total_ms);
+                   h, r.L, r.frac_mu2, r.switches, r.decisions, r.total_ms);
         for (int p = 0; p < 2; ++p)
             fmt::print("  phase {}: {} {} {} {} {}\n", p, r.choices[p][0],
                        r.choices[p][1], r.choices[p][2], r.choices[p][3],
                        r.choices[p][4]);
 
-        expect(eq(r.decisions, 149));
+        expect(eq(r.decisions, decisions_until(h)));
         expect(pairs >= 2);
     };
 
@@ -1344,12 +1365,14 @@ int main(int argc, const char* argv[])
         };
         build_closed_loop(m, cfg);
 
-        const auto r = run_closed_loop(m, cfg, 1u, 1000.0, steps_only);
+        const auto h = horizon(1000.0, 300.0);
+        const auto r = run_closed_loop(m, cfg, 1u, h, steps_only);
         expect(r.error == irt::error_code{});
         expect(not std::isnan(r.lambda_min));
-        fmt::print("grad_with_C (seed 1, T=1000): L={:.3f} lambda in [{:.3f}, "
+        fmt::print("grad_with_C (seed 1, T={}): L={:.3f} lambda in [{:.3f}, "
                    "{:.3f}] projections={} decisions={}\n",
-                   r.L, r.lambda_min, r.lambda_max, r.projections, r.decisions);
+                   h, r.L, r.lambda_min, r.lambda_max, r.projections,
+                   r.decisions);
     };
 
     "closed_loop: the gradient of Omega_theta without C"_test = [] {
@@ -1456,8 +1479,8 @@ int main(int argc, const char* argv[])
 
         closed_loop_model built;
         build_closed_loop(built, cfg);
-        const auto expected_r = run_closed_loop(built, cfg, 1u, 600.0,
-                                                steps_only);
+        const auto h          = horizon(600.0, 300.0);
+        const auto expected_r = run_closed_loop(built, cfg, 1u, h, steps_only);
 
         closed_loop_model loaded;
         loaded.mod.files.write([&](auto& fs) {
@@ -1516,7 +1539,7 @@ int main(int argc, const char* argv[])
             expect(eq(pj->sim.observers.size(), e.observers)) << e.dir;
         }
 
-        const auto r = run_closed_loop(loaded, cfg, 1u, 600.0, steps_only);
+        const auto r = run_closed_loop(loaded, cfg, 1u, h, steps_only);
         expect(r.error == irt::error_code{});
         expect(eq(r.U, expected_r.U));
         expect(eq(r.decisions, expected_r.decisions));
