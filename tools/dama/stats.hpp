@@ -209,6 +209,11 @@ struct failure_summary {
     double              projections_min = 0;
     double              projections_max = 0;
     double              td_min          = 0; //!< T_d of the runs not failed.
+
+    /// The T_d at the end of the runs not failed, NaN in the CSV written
+    /// before the column td_end.
+    double td_end_min = 0;
+    double td_end_max = 0;
 };
 
 /// The durations of the decisions (table 16), the means are weighted by the

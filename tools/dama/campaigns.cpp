@@ -431,7 +431,8 @@ irt::status run_review(irt::file& csv_file,
                "first_negative_t,lambda_before_negative,"
                "lambda_after_negative,choices_before,choices_burst,"
                "choices_after,decision_ms_mean,decision_ms_sd,"
-               "decision_ms_max,theta_min,theta_max,inner_error_code\n");
+               "decision_ms_max,theta_min,theta_max,inner_error_code,"
+               "td_end\n");
 
     const auto opt = [](const double x) {
         return std::isnan(x) ? text{} : make_text("{:.6g}", x);
@@ -477,7 +478,7 @@ irt::status run_review(irt::file& csv_file,
               // The parameter can hold commas: it is quoted.
               "{},\"{}\",{},{},{},{},{},{:.6f},{:.6f},{:.6f},{:.6f},{:.6f},"
               "{:.6f},{},{},{},{},{},{:.3f},{},{},{},{},{},{},{},{},{},{},"
-              "{},{},{},{},{},{},{},{},{},{},{}\n",
+              "{},{},{},{},{},{},{},{},{},{},{},{}\n",
               set.cfg.name, set.parameter, rep + 1, seed, failed ? 1 : 0,
               r.zeno ? "zeno-guard" : error_name(r.error).sv(),
               opt(r.failure_time), r.L, r.L_phase[0], r.L_phase[1],
@@ -496,7 +497,7 @@ irt::status run_review(irt::file& csv_file,
               opt(r.negative_after), choices(0), choices(1), choices(2),
               opt(times.mean_ms()), opt(times.sd_ms()), opt(times.max_ms()),
               opt(r.theta_min), opt(r.theta_max),
-              error_name(r.inner_error).sv());
+              error_name(r.inner_error).sv(), opt(r.td_end));
             std::fflush(csv);
 
             u_of[c].push_back(failed ? nan : r.U);

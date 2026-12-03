@@ -940,9 +940,10 @@ void summarize_failures(const csv_table&     csv,
         f.name = name_string(g.name);
         f.runs = static_cast<int>(g.rows.size());
 
-        min_max lambda, projections, td;
-        double  projections_sum = 0.0;
-        int     projections_n   = 0;
+        min_max    lambda, projections, td, td_end;
+        double     projections_sum = 0.0;
+        int        projections_n   = 0;
+        const auto td_end_column   = csv.column("td_end");
 
         for (const auto r : g.rows) {
             lambda.add(csv.number(r, c[c_lambda_min]));
@@ -956,6 +957,8 @@ void summarize_failures(const csv_table&     csv,
 
             if (csv.number(r, c[c_failed]) != 1.0) {
                 td.add(csv.number(r, c[c_td_min]));
+                if (td_end_column != csv_table::npos)
+                    td_end.add(csv.number(r, td_end_column));
                 continue;
             }
 
@@ -990,6 +993,8 @@ void summarize_failures(const csv_table&     csv,
         f.projections_min = projections.min;
         f.projections_max = projections.max;
         f.td_min          = td.min;
+        f.td_end_min      = td_end.min;
+        f.td_end_max      = td_end.max;
 
         s.failures.emplace_back(std::move(f));
     }
@@ -1330,6 +1335,11 @@ void print(const closed_loop_summary& s, std::FILE* out) noexcept
                 fmt::print(out, ", T_d >= {:g}", e.td_min);
             fmt::print(out, "\n");
         }
+
+        if (not std::isnan(f.td_end_min))
+            fmt::print(
+              out, "  T_d at the end of the runs not failed in [{:g}, {:g}]\n",
+              f.td_end_min, f.td_end_max);
     }
 
     fmt::print(out, "\nTable 16: durations of the decisions (ms)\n");
