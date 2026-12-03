@@ -284,6 +284,10 @@ static void shift_tn_and_models(auto&            data,
             const auto cur = stack.back();
             stack.pop_back();
 
+            move_models(data, *cur, shift_x, shift_y);
+            data.tn_centers[pj.tree_nodes.get_id(*cur)].x += shift_x;
+            data.tn_centers[pj.tree_nodes.get_id(*cur)].y += shift_y;
+
             if (auto* sibling = cur->tree.get_sibling(); sibling)
                 stack.emplace_back(sibling);
 
@@ -291,6 +295,20 @@ static void shift_tn_and_models(auto&            data,
                 stack.emplace_back(child);
         }
     }
+}
+
+/// The children of a grid or a graph are indexed by the identifiers of a cache
+/// which exists only during the build of the project: uses the unique name.
+static void shift_child(auto&                  data,
+                        const project&         pj,
+                        const tree_node&       parent,
+                        const std::string_view unique_id,
+                        const float            shift_x,
+                        const float            shift_y) noexcept
+{
+    if (const auto id = parent.get_tree_node_id(unique_id); id.has_value())
+        if (const auto* tn = pj.tree_nodes.try_to_get(*id))
+            shift_tn_and_models(data, pj, *tn, shift_x, shift_y);
 }
 
 class rect_bound
@@ -309,15 +327,22 @@ public:
         y_max = std::max(y_max, y);
     }
 
+    constexpr auto is_empty() const noexcept { return x_max < x_min; }
+
     constexpr auto width_height() const noexcept
     {
+        if (is_empty())
+            return ImVec2(0.f, 0.f);
+
         return ImVec2(std::abs(x_max - x_min), std::abs(y_max - y_min));
     }
 
     constexpr auto center() const noexcept
     {
-        return ImVec2((x_max + x_min) / 2.f + x_min,
-                      (y_max + y_min) / 2.f + y_min);
+        if (is_empty())
+            return ImVec2(0.f, 0.f);
+
+        return ImVec2((x_max + x_min) / 2.f, (y_max + y_min) / 2.f);
     }
 
     constexpr auto top_left() const noexcept { return ImVec2(x_min, y_min); }
@@ -364,14 +389,6 @@ static auto compute_automatic_layout(const project&        pj,
                                      const grid_component& gen,
                                      auto&                 data) noexcept
 {
-    struct node {
-        component_id id;
-        float        width;
-        float        height;
-        float        x;
-        float        y;
-    };
-
     // To keep the grid position, we compute the greater width,height from
     // children and affect this tuple for each following nodes.
 
@@ -382,30 +399,20 @@ static auto compute_automatic_layout(const project&        pj,
              max_width_height.y * to_float(gen.row()));
     const auto grid_width_height_2 = grid_width_height / 2.f;
 
-    vector<node> nodes(gen.cells_number(), reserve_tag);
-    rect_bound   bound;
-    for (auto x = 0; x < gen.column(); ++x) {
-        for (auto y = 0; y < gen.row(); ++y) {
-            nodes.push_back(
-              node{ .id     = gen.children()[gen.pos(x, y)],
-                    .width  = max_width_height.x,
-                    .height = max_width_height.y,
-                    .x      = (max_width_height.x * to_float(x + 1)) -
-                              max_width_height_2.x - grid_width_height_2.x,
-                    .y      = (max_width_height.y * to_float(y + 1)) -
-                              max_width_height_2.y - grid_width_height_2.y });
+    rect_bound bound;
+    for (auto col = 0; col < gen.column(); ++col) {
+        for (auto row = 0; row < gen.row(); ++row) {
+            const auto x = (max_width_height.x * to_float(col + 1)) -
+                           max_width_height_2.x - grid_width_height_2.x;
+            const auto y = (max_width_height.y * to_float(row + 1)) -
+                           max_width_height_2.y - grid_width_height_2.y;
 
-            bound.update(nodes.back().x - max_width_height_2.x,
-                         nodes.back().y - max_width_height_2.y);
-            bound.update(nodes.back().x + max_width_height_2.x,
-                         nodes.back().y + max_width_height_2.y);
+            bound.update(x - max_width_height_2.x, y - max_width_height_2.y);
+            bound.update(x + max_width_height_2.x, y + max_width_height_2.y);
+
+            const auto uid = gen.make_unique_name_id(row, col);
+            shift_child(data, pj, tn, uid.sv(), x, y);
         }
-    }
-
-    for (auto& node : nodes) {
-        const auto* sub_tn = tn.children[node.id].tn;
-
-        shift_tn_and_models(data, pj, *sub_tn, node.x, node.y);
     }
 
     data.tn_rects[pj.tree_nodes.get_id(tn)] = bound.width_height();
@@ -503,6 +510,11 @@ static void compute_automatic_layout(const project&         pj,
              h_v_lines.vpoints * max_width_height.y);
     const auto graph_center = graph_width_height / 2.f;
 
+    // The length is null if the nodes are aligned or if the graph has one node.
+    const auto ratio = [](const float position, const float length) noexcept {
+        return length > 0.f ? position / length : 0.f;
+    };
+
     vector<node> nodes(gen.g.nodes.size(), reserve_tag);
     rect_bound   bound;
     for (const auto& c : gen.g.nodes) {
@@ -511,10 +523,10 @@ static void compute_automatic_layout(const project&         pj,
                 .width  = max_width_height.x,
                 .height = max_width_height.y,
                 .x      = (h_v_lines.hpoints * center_width_height.x *
-                           gen.g.node_positions[c][0] / width_height.x) -
+                           ratio(gen.g.node_positions[c][0], width_height.x)) -
                           graph_center.x,
                 .y      = (h_v_lines.vpoints * center_width_height.y *
-                           gen.g.node_positions[c][1] / width_height.y) -
+                           ratio(gen.g.node_positions[c][1], width_height.y)) -
                           graph_center.y });
 
         bound.update(nodes.back().x - nodes.back().width,
@@ -523,10 +535,9 @@ static void compute_automatic_layout(const project&         pj,
                      nodes.back().y + nodes.back().height);
     }
 
-    for (auto& node : nodes) {
-        const auto* sub_tn = tn.children[node.id].tn;
-
-        shift_tn_and_models(data, pj, *sub_tn, node.x, node.y);
+    for (const auto& node : nodes) {
+        const auto uid = gen.make_unique_name_id(node.id);
+        shift_child(data, pj, tn, uid.sv(), node.x, node.y);
     }
 
     data.tn_rects[pj.tree_nodes.get_id(tn)] = bound.width_height();
@@ -546,35 +557,29 @@ static void compute_automatic_layout(const project&           pj,
         float    y;
     };
 
-    vector<node>        nodes(gen.children.ssize(), reserve_tag);
-    table<child_id, sz> map(gen.children.ssize(), reserve_tag);
+    vector<node> nodes(gen.children.ssize(), reserve_tag);
     for (const auto& c : gen.children) {
         const auto c_id = gen.children.get_id(c);
-        map.data.emplace_back(c_id, nodes.size());
 
-        switch (c.type) {
-        case child_type::model:
-            nodes.push_back(node{ .id     = c_id,
-                                  .width  = MW,
-                                  .height = MH,
-                                  .x      = gen.children_positions[c_id].x,
-                                  .y      = gen.children_positions[c_id].y });
-            break;
+        // The component may be missing, the model freed during the simulation
+        // or the child added after the build of the project.
+        if (std::cmp_greater_equal(get_index(c_id), tn.children.size()))
+            continue;
 
-        case child_type::component: {
-            const auto* sub_tn    = tn.children[c_id].tn;
-            const auto  sub_tn_id = pj.tree_nodes.get_id(*sub_tn);
+        const auto& child = tn.children[c_id];
+        if (not child.is_model() and not child.is_tree_node())
+            continue;
 
-            nodes.push_back(node{ .id     = c_id,
-                                  .width  = data.tn_rects[sub_tn_id].x,
-                                  .height = data.tn_rects[sub_tn_id].y,
-                                  .x      = gen.children_positions[c_id].x,
-                                  .y      = gen.children_positions[c_id].y });
-        } break;
-        }
+        const auto size = child.is_model()
+                            ? model_width_height
+                            : data.tn_rects[pj.tree_nodes.get_id(*child.tn)];
+
+        nodes.push_back(node{ .id     = c_id,
+                              .width  = size.x,
+                              .height = size.y,
+                              .x      = gen.children_positions[c_id].x,
+                              .y      = gen.children_positions[c_id].y });
     }
-    map.sort();
-
     std::ranges::sort(nodes, [](const auto& left, const auto& rigth) {
         return left.y < rigth.y;
     });
@@ -594,6 +599,11 @@ static void compute_automatic_layout(const project&           pj,
             }
         }
     }
+
+    table<child_id, sz> map(nodes.size(), reserve_tag);
+    for (sz i = 0, e = nodes.size(); i < e; ++i)
+        map.data.emplace_back(nodes[i].id, i);
+    map.sort();
 
     rect_bound bound;
     for (auto& node : nodes) {
@@ -632,15 +642,13 @@ static void compute_automatic_layout(const project&           pj,
     }
 
     for (auto& node : nodes) {
-        const auto& c = gen.children.get(node.id);
+        const auto& child = tn.children[node.id];
 
-        if (c.type == child_type::model) {
-            data.positions[tn.children[node.id].mdl].x += node.x;
-            data.positions[tn.children[node.id].mdl].y += node.y;
+        if (child.is_model()) {
+            data.positions[child.mdl].x += node.x;
+            data.positions[child.mdl].y += node.y;
         } else {
-            const auto* sub_tn = tn.children[node.id].tn;
-
-            shift_tn_and_models(data, pj, *sub_tn, node.x, node.y);
+            shift_tn_and_models(data, pj, *child.tn, node.x, node.y);
         }
     }
 
