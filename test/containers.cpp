@@ -3207,36 +3207,28 @@ int main()
     "test_self_assignment"_test = [] {
         std::vector<int> sorted_vec{ 0, 1, 2, 3, 4, 5, 6, 7, 8, 9 };
 
+        // To avoid preprocessor directives, we use an intermediate
+        // reference to hide self-assignment from the static analyzer.
+
         {
             vec data(sorted_vec.begin(), sorted_vec.end());
             vec other_data(data);
 
-#if defined(__GNUC__) || defined(__clang__)
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wself-assign-overloaded"
-#endif
-            other_data = other_data;
-#if defined(__GNUC__) || defined(__clang__)
-#pragma GCC diagnostic pop
-#endif
+            auto& self_ref = other_data;
+            other_data     = self_ref;
 
             bool is_equal = std::equal(data.begin(), data.end(),
                                        other_data.begin());
 
             expect(is_equal);
         }
+
         {
             svec data(sorted_vec.begin(), sorted_vec.end());
             svec other_data(data);
 
-#if defined(__GNUC__) || defined(__clang__)
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wself-assign-overloaded"
-#endif
-            other_data = other_data;
-#if defined(__GNUC__) || defined(__clang__)
-#pragma GCC diagnostic pop
-#endif
+            auto& self_ref = other_data;
+            other_data     = self_ref;
 
             bool is_equal = std::equal(data.begin(), data.end(),
                                        other_data.begin());

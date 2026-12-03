@@ -48,16 +48,6 @@ irt::file open_data(const std::string_view commit, const std::string_view name)
     return std::move(*f);
 }
 
-const comparison_summary* find_comparison(const closed_loop_summary& s,
-                                          const std::string_view     first,
-                                          const std::string_view     second)
-{
-    for (const auto& c : s.comparisons)
-        if (c.first.sv() == first and c.second.sv() == second)
-            return &c;
-    return nullptr;
-}
-
 const configuration_summary* find_configuration(
   std::span<const configuration_summary> configurations,
   const std::string_view                 name)

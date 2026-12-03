@@ -6169,7 +6169,6 @@ struct json_writer {
           p.integers[hsm_wrapper_tag::id]);
 
         if (ids.exists(id)) {
-            const auto& c = ids.components[id];
             const auto& f = ids.component_file_paths[id];
 
             writer.Key("hsm");

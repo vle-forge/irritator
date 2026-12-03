@@ -133,7 +133,7 @@ inline constexpr irt::real merge_w_slow   = 0.2;
 /// A configuration of the experiment: a policy and its parameters.
 struct closed_loop_config {
     std::string_view   name;
-    std::string_view   parameter;
+    std::string_view   parameter = {};
     closed_loop_policy policy          = closed_loop_policy::agent;
     bool               initial_clients = true; //!< Projections from n_B.
     irt::real          window          = 25.0; //!< Omega_B window W.
@@ -156,7 +156,7 @@ struct closed_loop_config {
     /// a weight 0 for the slow estimate removes Omega_theta.
     irt::real        w_belief = merge_w_belief;
     irt::real        w_slow   = merge_w_slow;
-    std::string_view description; //!< Of the component, for the interface.
+    std::string_view description = {}; //!< Of the component, for the interface.
 };
 
 /// The parameters of the agent, see doc/dama-closed-loop.md.
