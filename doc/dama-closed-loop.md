@@ -269,49 +269,48 @@ them:
 
 Not every value of the article comes from `stats`:
 
-- **Table 15**: `stats` gives the failed runs, their codes and times, the
-  range of lambda of the gradient, the active projections and the lowest T_d.
-  The largest T_d of the 5 runs of `halving_without_C` that do not fail
-  (`td_end`) is printed by `irritator-dama closed-loop` only, it is not in the
-  CSV. The rows of the model of theorem 3.9(b) come from the test
-  `closed_loop: Omega_pi without C on the model of theorem 3.9(b)` of
-  `test-dama`.
-- **Table 16**: the column of the sub-simulations is |A| R, 2 x 10 for the
-  mode agents and 5 x 10 for the policy agents; it is not in the CSV. Tables 12, 13, 14 and 15 and the columns
-U, L, `frac_mu2` and switches of table 10 do not depend on the machine; the
-durations of tables 9, 10 and 16 do.
+- **Table 15** (16 of the second version): the rows of the model of
+  theorem 3.9(b) come from the test `closed_loop: Omega_pi without C on the
+  model of theorem 3.9(b)` of `test-dama`; this model is built in the test,
+  not by the campaigns. The final T_d of the runs of `halving_*` that do not
+  fail is the column `td_end` of the CSV since dc52c618; `stats` prints its
+  range ("T_d rises to 16-64"). Before, it was read from the standard output
+  of `irritator-dama closed-loop` (`td_end=` in the list of the runs of
+  `halving_without_C`).
+- **Table 16** (17 of the second version): the column of the
+  sub-simulations is |A| R, 2 x 10 for the mode agents and 5 x 10 for the
+  policy agents; it is constant by construction and not in the CSV.
+
+Tables 12, 13, 14 and 15 and the columns U, L, `frac_mu2` and switches of
+table 10 do not depend on the machine; the durations of tables 9, 10 and 16
+do. Two replications are stopped by a guard of 30 s of wall clock
+(`grad_without_C` seed 8, `halving_without_C` seed 3): their decisions, and
+for `grad_without_C` seed 8 whether the guard stops it at all, depend on
+the speed of the machine. They enter no comparison.
 
 ### The archived CSV
 
-`test/data/dama/d8c1bdb8/` holds `dama-reliability.csv`,
-`dama-closed-loop.csv` and `dama-grid.csv`, the CSV of the tables of the
-article written by `irritator-dama reliability` and
-`irritator-dama closed-loop --grid` of commit d8c1bdb8. Out of the durations,
-they are those of the first version of the article (commit 0abc79ba), except
-the two replications stopped by the guard of 30 s of wall clock
-(`grad_without_C` seed 8, `halving_without_C` seed 3), which enter no
-comparison; the ablations of table 11 give the same replications as the test
-`closed_loop: the experiment of the article` of commit cbf769c9. The CSV of
-0abc79ba and of 71508e6e are archived in commit 1addc2c2.
+`test/data/dama/jos-r1/` holds `reliability.csv`, `closed-loop.csv`,
+`grid.csv` and `closed-loop.log` (the standard output of the closed loop),
+written by `irritator-dama` of commit dc52c618; its `MANIFEST.md` gives the
+compiler, the machine, the commands, the table of the article each file
+gives, and the comparison with the archives it replaces. Out of the
+durations and of the two replications of the guard, these CSV are equal, as
+text, to those of commit d8c1bdb8 (first version of the article) and of
+commit 15735315 (the ablations on 100 replications), archived in
+`test/data/dama/d8c1bdb8/` and `test/data/dama/15735315/` until commit
+dba0bdad.
 
 To recompute the tables from the archive:
 
 ```
-irritator-dama stats test/data/dama/d8c1bdb8/dama-closed-loop.csv \
-  --grid test/data/dama/d8c1bdb8/dama-grid.csv \
-  --reliability test/data/dama/d8c1bdb8/dama-reliability.csv
+cd test/data/dama/jos-r1
+irritator-dama stats closed-loop.csv --grid grid.csv \
+  --reliability reliability.csv
 ```
 
-`test-dama-stats` checks values of tables 9 to 13 and 15 on these CSV.
-
-`test/data/dama/15735315/` holds the CSV of the second review, written by
-the same campaigns at commit 15735315: they add the ablations on 100
-replications. The rows of d8c1bdb8 are unchanged out of the durations and
-of the two replications stopped by the guard of 30 s of wall clock: on an
-unloaded machine `grad_without_C` seed 8 ends before the guard (19 failures
-out of 30 instead of 20 in table 15) and `halving_without_C` seed 3 makes
-more decisions before it. The tables of the first review stay those of
-d8c1bdb8. `test-dama-stats` checks the ablations on these CSV.
+`test-dama-stats` checks values of tables 9 to 15 and of the ablations on
+these CSV.
 
 ### Methods
 
@@ -348,7 +347,9 @@ extra fields of a row are merged back into `parameter`.
   (`inner_error_code`, otherwise `error_code`) with the range of their
   `failure_time` and their lowest `td_min`; over all the runs, the range of
   `lambda_min` and `lambda_max`, the mean and the range of
-  `active_projections`, and the lowest `td_min` of the runs not failed.
+  `active_projections`, the lowest `td_min` and the range of `td_end` of
+  the runs not failed (`td_end` is absent from the CSV written before
+  dc52c618).
 - **Table 16**: the durations of the decisions, on the seeds 1 to 30 for
   the configurations extended from 30 to 100 replications and without the
   new ablations. The mean and the deviation of

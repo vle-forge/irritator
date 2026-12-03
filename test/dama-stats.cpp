@@ -38,10 +38,10 @@ bool rounded(const double value, const double expected, const int decimals)
     return std::abs(value - expected) <= 0.5 * std::pow(10.0, -decimals);
 }
 
-irt::file open_data(const std::string_view commit, const std::string_view name)
+irt::file open_data(const std::string_view archive, const std::string_view name)
 {
     const auto p = irt::format_n<1024>("{}/data/dama/{}/{}", EXAMPLES_DIR,
-                                       commit, name);
+                                       archive, name);
     auto       f = irt::file::open(irt::path(p.sv()),
                                    irt::file_mode(irt::file_open_options::read));
     expect(fatal(f.has_value())) << p.sv();
@@ -117,20 +117,20 @@ constexpr expected_configuration table_11[] = {
 
 void check_configurations(std::span<const configuration_summary>  values,
                           std::span<const expected_configuration> expected,
-                          const std::string_view                  commit)
+                          const std::string_view                  archive)
 {
     for (const auto& e : expected) {
         const auto* c = find_configuration(values, e.name);
-        expect(fatal(c != nullptr)) << commit << e.name;
-        expect(rounded(c->U, e.U, 3)) << commit << e.name << c->U;
-        expect(rounded(c->U_half, e.half, 3)) << commit << e.name << c->U_half;
-        expect(eq(std::round(c->switches), e.switches)) << commit << e.name;
+        expect(fatal(c != nullptr)) << archive << e.name;
+        expect(rounded(c->U, e.U, 3)) << archive << e.name << c->U;
+        expect(rounded(c->U_half, e.half, 3)) << archive << e.name << c->U_half;
+        expect(eq(std::round(c->switches), e.switches)) << archive << e.name;
     }
 }
 
-void check_campaigns(const std::string_view commit)
+void check_campaigns(const std::string_view archive)
 {
-    auto closed_loop = open_data(commit, "dama-closed-loop.csv");
+    auto closed_loop = open_data(archive, "closed-loop.csv");
     auto csv         = csv_table::read(closed_loop, "parameter");
     expect(fatal(csv.has_value()));
 
@@ -142,24 +142,25 @@ void check_campaigns(const std::string_view commit)
         const auto& e = table_13[i];
         const auto& c = s->comparisons[i];
         expect(c.first.sv() == e.first and c.second.sv() == e.second)
-          << commit << c.first.sv() << c.second.sv();
+          << archive << c.first.sv() << c.second.sv();
         expect(eq(c.n, 100u));
-        expect(rounded(c.mean, e.mean, 4)) << commit << e.first << c.mean;
-        expect(rounded(c.half, e.half, 4)) << commit << e.first << c.half;
-        expect(eq(c.better, e.better)) << commit << e.first;
-        expect(eq(c.nz, e.nz)) << commit << e.first;
-        expect(two_digits(c.p_holm, e.p_holm)) << commit << e.first << c.p_holm;
+        expect(rounded(c.mean, e.mean, 4)) << archive << e.first << c.mean;
+        expect(rounded(c.half, e.half, 4)) << archive << e.first << c.half;
+        expect(eq(c.better, e.better)) << archive << e.first;
+        expect(eq(c.nz, e.nz)) << archive << e.first;
+        expect(two_digits(c.p_holm, e.p_holm))
+          << archive << e.first << c.p_holm;
     }
 
-    check_configurations(s->configurations, table_10, commit);
-    check_configurations(s->configurations_30, table_11, commit);
+    check_configurations(s->configurations, table_10, archive);
+    check_configurations(s->configurations_30, table_11, archive);
 
     const auto* mu1 = find_configuration(s->configurations_30, "mu1");
-    expect(fatal(mu1 != nullptr)) << commit;
-    expect(rounded(mu1->U, 16.9, 1)) << commit << mu1->U;
-    expect(rounded(mu1->U_half, 2.5, 1)) << commit << mu1->U_half;
+    expect(fatal(mu1 != nullptr)) << archive;
+    expect(rounded(mu1->U, 16.9, 1)) << archive << mu1->U;
+    expect(rounded(mu1->U_half, 2.5, 1)) << archive << mu1->U_half;
 
-    auto grid_file = open_data(commit, "dama-grid.csv");
+    auto grid_file = open_data(archive, "grid.csv");
     auto grid_csv  = csv_table::read(grid_file, {});
     expect(fatal(grid_csv.has_value()));
     const auto grid = summarize_grid(*grid_csv);
@@ -168,16 +169,16 @@ void check_campaigns(const std::string_view commit)
 
     const auto check_pair = [&](const grid_summary& p, const int up,
                                 const int down, const double U) {
-        expect(eq(p.up, up) and eq(p.down, down)) << commit << p.up << p.down;
+        expect(eq(p.up, up) and eq(p.down, down)) << archive << p.up << p.down;
         expect(eq(p.n, 30u));
-        expect(rounded(p.U, U, 3)) << commit << p.U;
+        expect(rounded(p.U, U, 3)) << archive << p.U;
     };
     check_pair((*grid)[0], 2, 1, 1.264);
     check_pair((*grid)[1], 3, 2, 1.282);
     check_pair((*grid)[2], 3, 1, 1.290);
     check_pair((*grid)[28], 8, 7, 1.970);
 
-    auto rel_file = open_data(commit, "dama-reliability.csv");
+    auto rel_file = open_data(archive, "reliability.csv");
     auto rel_csv  = csv_table::read(rel_file, {});
     expect(fatal(rel_csv.has_value()));
     const auto rel = summarize_reliability(*rel_csv);
@@ -241,6 +242,14 @@ void check_campaigns(const std::string_view commit)
     expect(rounded(with_c->lambda_min, -11.0, 1)) << with_c->lambda_min;
     expect(rounded(with_c->lambda_max, 160.0, 1)) << with_c->lambda_max;
     expect(rounded(with_c->projections, 12.2, 1)) << with_c->projections;
+
+    const auto* halving = std::find_if(
+      s->failures.begin(), s->failures.end(),
+      [](const auto& f) { return f.name.sv() == "halving_without_C"; });
+    expect(fatal(halving != s->failures.end()));
+    expect(eq(halving->failures, 25));
+    expect(eq(halving->td_end_min, 16.0)) << halving->td_end_min;
+    expect(eq(halving->td_end_max, 64.0)) << halving->td_end_max;
 }
 
 /// The ablations of the second review, 100 replications.
@@ -275,9 +284,9 @@ constexpr expected_comparison ablation_comparisons[] = {
 
 /// The campaign of the second review adds 100 replications of ablations:
 /// tables 9 to 16 keep their rows and their values out of the durations.
-void check_ablations(const std::string_view commit)
+void check_ablations(const std::string_view archive)
 {
-    auto closed_loop = open_data(commit, "dama-closed-loop.csv");
+    auto closed_loop = open_data(archive, "closed-loop.csv");
     auto csv         = csv_table::read(closed_loop, "parameter");
     expect(fatal(csv.has_value()));
 
@@ -289,9 +298,9 @@ void check_ablations(const std::string_view commit)
     expect(eq(s->configurations_30.size(), 13u));
 
     expect(fatal(eq(s->ablations.size(), 13u)));
-    check_configurations(s->ablations, ablations, commit);
+    check_configurations(s->ablations, ablations, archive);
     for (const auto& a : s->ablations)
-        expect(eq(a.n, 100u)) << commit << a.name.sv();
+        expect(eq(a.n, 100u)) << archive << a.name.sv();
 
     expect(fatal(
       eq(s->ablation_comparisons.size(), std::size(ablation_comparisons))));
@@ -299,14 +308,14 @@ void check_ablations(const std::string_view commit)
         const auto& c = s->ablation_comparisons[i];
         const auto& e = ablation_comparisons[i];
         expect(c.first.sv() == e.first and c.second.sv() == e.second)
-          << commit << c.first.sv() << c.second.sv();
+          << archive << c.first.sv() << c.second.sv();
         expect(eq(c.n, 100u));
-        expect(rounded(c.mean, e.mean, 4)) << commit << e.second << c.mean;
-        expect(rounded(c.half, e.half, 4)) << commit << e.second << c.half;
-        expect(eq(c.better, e.better)) << commit << e.second;
-        expect(eq(c.nz, e.nz)) << commit << e.second;
+        expect(rounded(c.mean, e.mean, 4)) << archive << e.second << c.mean;
+        expect(rounded(c.half, e.half, 4)) << archive << e.second << c.half;
+        expect(eq(c.better, e.better)) << archive << e.second;
+        expect(eq(c.nz, e.nz)) << archive << e.second;
         expect(two_digits(c.p_holm, e.p_holm))
-          << commit << e.second << c.p_holm;
+          << archive << e.second << c.p_holm;
     }
 
     const auto empty = std::find_if(
@@ -442,12 +451,8 @@ int main()
         expect(not csv_table::parse("a,b\n1\n"sv, {}).has_value());
     };
 
-    "dama_stats: the tables of the article from d8c1bdb8"_test = [] {
-        check_campaigns("d8c1bdb8");
-    };
-
-    "dama_stats: the ablations of the second review from 15735315"_test = [] {
-        check_campaigns("15735315");
-        check_ablations("15735315");
+    "dama_stats: the tables of the article from the archive jos-r1"_test = [] {
+        check_campaigns("jos-r1");
+        check_ablations("jos-r1");
     };
 }
