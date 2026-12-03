@@ -419,14 +419,14 @@ static auto compute_automatic_layout(const project&        pj,
     data.tn_centers[pj.tree_nodes.get_id(tn)] += bound.center();
 }
 
-static auto compute_width_height(const graph_component& g) noexcept
+static auto compute_bound(const graph_component& g) noexcept
 {
     rect_bound bound;
     for (const auto node_id : g.g.nodes)
         bound.update(g.g.node_positions[node_id][0],
                      g.g.node_positions[node_id][1]);
 
-    return bound.width_height();
+    return bound;
 }
 
 struct max_point_in_vh_lines_result {
@@ -484,64 +484,120 @@ static auto max_point_in_vh_lines(const graph_component& g,
     return { .hpoints = hlines.size(), .vpoints = vlines.size() };
 }
 
+struct graph_layout_node {
+    static constexpr u32 none = std::numeric_limits<u32>::max();
+
+    graph_node_id id;
+    float         x;
+    float         y;
+    u32           above = none; ///< Previous node in the same column.
+};
+
+/// Moves down the nodes that overlap. The columns have the width of a node: the
+/// nodes of a column are sorted from top to bottom and a node can only overlap
+/// the nodes of its column and of the two neighbors.
+static void separate_nodes(vector<graph_layout_node>& nodes,
+                           const ImVec2               size,
+                           const sz                   columns) noexcept
+{
+    constexpr auto none = graph_layout_node::none;
+
+    std::ranges::sort(nodes, [](const auto& left, const auto& right) {
+        return left.y < right.y;
+    });
+
+    vector<u32> lowest(columns, none);
+
+    for (u32 i = 0, e = static_cast<u32>(nodes.size()); i != e; ++i) {
+        auto&      node = nodes[i];
+        const auto col =
+          std::min(static_cast<sz>(node.x / size.x), columns - 1);
+        const auto first = col == 0 ? col : col - 1;
+        const auto last  = std::min(col + 1, columns - 1);
+
+        for (auto c = first; c <= last; ++c) {
+            for (auto j = lowest[c]; j != none; j = nodes[j].above) {
+                const auto bottom = nodes[j].y + size.y;
+                if (bottom <= node.y)
+                    break;
+
+                if (std::abs(nodes[j].x - node.x) < size.x) {
+                    node.y = bottom;
+                    break;
+                }
+            }
+        }
+
+        node.above  = lowest[col];
+        lowest[col] = i;
+    }
+}
+
 static void compute_automatic_layout(const project&         pj,
                                      const tree_node&       tn,
                                      const graph_component& gen,
                                      auto&                  data) noexcept
 {
-    struct node {
-        graph_node_id id;
-        float         width;
-        float         height;
-        float         x;
-        float         y;
-    };
-
     // To keep the graph position, we compute (1) the greater width,height
     // from children and the positions factors from the underlying
     // graph_component::graph width, height.
 
-    const auto max_width_height    = compute_max_rect(data.tn_rects, pj, tn);
-    const auto center_width_height = max_width_height / 2.f;
-    const auto width_height        = compute_width_height(gen);
-    const auto h_v_lines           = max_point_in_vh_lines(gen, width_height);
-    const auto graph_width_height =
-      ImVec2(h_v_lines.hpoints * max_width_height.x,
-             h_v_lines.vpoints * max_width_height.y);
-    const auto graph_center = graph_width_height / 2.f;
+    const auto size         = compute_max_rect(data.tn_rects, pj, tn);
+    const auto half_size    = size / 2.f;
+    const auto graph_bound  = compute_bound(gen);
+    const auto origin       = graph_bound.top_left();
+    const auto width_height = graph_bound.width_height();
+    const auto h_v_lines    = max_point_in_vh_lines(gen, width_height);
+    const auto scale        = ImVec2(to_float(h_v_lines.hpoints) * size.x,
+                              to_float(h_v_lines.vpoints) * size.y);
 
     // The length is null if the nodes are aligned or if the graph has one node.
     const auto ratio = [](const float position, const float length) noexcept {
         return length > 0.f ? position / length : 0.f;
     };
 
-    vector<node> nodes(gen.g.nodes.size(), reserve_tag);
-    rect_bound   bound;
-    for (const auto& c : gen.g.nodes) {
-        nodes.push_back(
-          node{ .id     = c,
-                .width  = max_width_height.x,
-                .height = max_width_height.y,
-                .x      = (h_v_lines.hpoints * center_width_height.x *
-                           ratio(gen.g.node_positions[c][0], width_height.x)) -
-                          graph_center.x,
-                .y      = (h_v_lines.vpoints * center_width_height.y *
-                           ratio(gen.g.node_positions[c][1], width_height.y)) -
-                          graph_center.y });
+    vector<graph_layout_node> nodes(gen.g.nodes.size(), reserve_tag);
 
-        bound.update(nodes.back().x - nodes.back().width,
-                     nodes.back().y - nodes.back().height);
-        bound.update(nodes.back().x + nodes.back().width,
-                     nodes.back().y + nodes.back().height);
+    if (width_height.x > 0.f or width_height.y > 0.f) {
+        for (const auto id : gen.g.nodes) {
+            const auto& pos = gen.g.node_positions[id];
+
+            nodes.push_back(graph_layout_node{
+              .id = id,
+              .x  = scale.x * ratio(pos[0] - origin.x, width_height.x),
+              .y  = scale.y * ratio(pos[1] - origin.y, width_height.y) });
+        }
+
+        separate_nodes(nodes, size, h_v_lines.hpoints + 1);
+    } else {
+        // A dot file without position: all the nodes are at the same place.
+        const auto columns = static_cast<sz>(
+          std::ceil(std::sqrt(static_cast<double>(gen.g.nodes.size()))));
+
+        for (const auto id : gen.g.nodes) {
+            const auto i = nodes.size();
+
+            nodes.push_back(
+              graph_layout_node{ .id = id,
+                                 .x  = size.x * to_float(i % columns),
+                                 .y  = size.y * to_float(i / columns) });
+        }
     }
 
+    rect_bound bound;
+    for (const auto& node : nodes) {
+        bound.update(node.x - half_size.x, node.y - half_size.y);
+        bound.update(node.x + half_size.x, node.y + half_size.y);
+    }
+
+    const auto center = bound.center();
     for (const auto& node : nodes) {
         const auto uid = gen.make_unique_name_id(node.id);
-        shift_child(data, pj, tn, uid.sv(), node.x, node.y);
+        shift_child(
+          data, pj, tn, uid.sv(), node.x - center.x, node.y - center.y);
     }
 
     data.tn_rects[pj.tree_nodes.get_id(tn)] = bound.width_height();
-    data.tn_centers[pj.tree_nodes.get_id(tn)] += bound.center();
 }
 
 static void compute_automatic_layout(const project&           pj,
