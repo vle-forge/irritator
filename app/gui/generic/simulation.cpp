@@ -1335,7 +1335,7 @@ void generic_simulation_editor::start_init_task(
 {
     enable_show = false;
 
-    app.add_gui_task([&, tn_id]() {
+    pj_ed.add_view_task(app, [&, tn_id]() {
         nodes_2nd.clear();
         links_2nd.clear();
 

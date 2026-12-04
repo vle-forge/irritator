@@ -1209,6 +1209,17 @@ public:
      * (without observation). */
     graph_editor graph_ed;
 
+    flat_simulation_editor    flat_sim;
+    generic_simulation_editor generic_sim;
+
+    /// Adds a GUI task that uses the views of the project: the destructor waits
+    /// for its end.
+    template<typename Fn>
+        requires(std::is_invocable_v<Fn>)
+    void add_view_task(application& app, Fn&& fn) noexcept;
+
+    std::atomic<u32> view_tasks{ 0 };
+
     struct visualisation_editor {
         graph_editor_id   graph_ed_id  = undefined<graph_editor_id>();
         tree_node_id      tn_id        = undefined<tree_node_id>();
@@ -1687,8 +1698,6 @@ public:
 
     plot_copy_widget plot_copy_wgt;
 
-    flat_simulation_editor         flat_sim;
-    generic_simulation_editor      generic_sim;
     grid_simulation_editor         grid_sim;
     hsm_simulation_editor          hsm_sim;
     project_external_source_editor data_ed;
@@ -1828,6 +1837,18 @@ template<typename Fn>
 void application::add_gui_task(Fn&& fn) noexcept
 {
     task_mgr.ordered(0).add(std::forward<Fn>(fn));
+}
+
+template<typename Fn>
+    requires(std::is_invocable_v<Fn>)
+void project_editor::add_view_task(application& app, Fn&& fn) noexcept
+{
+    view_tasks.fetch_add(1, std::memory_order_relaxed);
+
+    app.add_gui_task([this, fn = std::forward<Fn>(fn)]() noexcept {
+        fn();
+        view_tasks.fetch_sub(1, std::memory_order_release);
+    });
 }
 
 template<typename T>

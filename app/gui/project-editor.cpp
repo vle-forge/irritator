@@ -56,6 +56,9 @@ project_editor::~project_editor() noexcept
     while (sim_player.busy.test(std::memory_order_acquire))
         std::this_thread::yield();
 
+    while (view_tasks.load(std::memory_order_acquire) != 0)
+        std::this_thread::yield();
+
     if (output_context)
         ImPlot::DestroyContext(output_context);
 }
@@ -74,14 +77,13 @@ void project_editor::select(application& app, tree_node_id id) noexcept
                     if (compo.type == component_type::generic) {
                         if (auto* gen = ids.generic_components.try_to_get(
                               compo.id.generic_id)) {
-                            app.generic_sim.init(app, *this, *tree, compo,
-                                                 *gen);
+                            generic_sim.init(app, *this, *tree, compo, *gen);
                         }
                     }
                 }
             });
         } else {
-            app.generic_sim.init(app, *this);
+            generic_sim.init(app, *this);
         }
     }
 }
@@ -1214,7 +1216,7 @@ static void show_simulation_editor_treenode(application&    app,
             break;
 
         case component_type::generic:
-            app.generic_sim.display(app, ed);
+            ed.generic_sim.display(app, ed);
             break;
 
         case component_type::grid:
@@ -1356,7 +1358,7 @@ auto project_editor::show(application& app) noexcept -> show_result_t
                     if (selected)
                         show_simulation_editor_treenode(app, *this, *selected);
                     else
-                        app.flat_sim.display(app, *this);
+                        flat_sim.display(app, *this);
                     ImGui::EndTabItem();
                 }
 

@@ -783,7 +783,7 @@ void flat_simulation_editor::compute_rects(application&    app,
 void flat_simulation_editor::rebuild(application&    app,
                                      project_editor& pj_ed) noexcept
 {
-    app.add_gui_task([&]() {
+    pj_ed.add_view_task(app, [&]() {
         // The containers stay as they are during the layout: no rewind, no
         // edition, no rebuild of the simulation.
         const auto structure = pj_ed.sim_player.player.lock_structure();
