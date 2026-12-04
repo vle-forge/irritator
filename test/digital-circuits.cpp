@@ -616,7 +616,7 @@ public:
     {
         const auto& head = *m_pj.tree_nodes.try_to_get(m_pj.tn_head());
 
-        for (int i = 0, e = m_bench.inputs.ssize(); i != e; ++i)
+        for (irt::ssz i = 0, e = m_bench.inputs.ssize(); i != e; ++i)
             boost::ut::expect(!!m_pj.sim.send_value(
               head.children[m_bench.inputs[i]].mdl,
               static_cast<irt::real>((inputs >> i) & 1u)));
@@ -649,7 +649,7 @@ private:
         const auto& head = *m_pj.tree_nodes.try_to_get(m_pj.tn_head());
 
         irt::u64 outputs = 0;
-        for (int i = 0, e = m_bench.outputs.ssize(); i != e; ++i) {
+        for (irt::ssz i = 0, e = m_bench.outputs.ssize(); i != e; ++i) {
             const auto& cnt = irt::get_dyn<irt::counter>(
               m_pj.sim.models.get(head.children[m_bench.outputs[i]].mdl));
             if (cnt.last_value != 0.0)
@@ -805,10 +805,10 @@ void report_progress(const irt::i64                              cycle,
     const auto seconds = std::chrono::duration<double>(
                            std::chrono::steady_clock::now() - start)
                            .count();
-    const auto speed = seconds > 0.0 ? static_cast<double>(cycle) / seconds
-                                     : 0.0;
-    const auto left  = speed > 0.0 ? static_cast<double>(cycles - cycle) / speed
-                                   : 0.0;
+    const auto speed   = seconds > 0.0 ? static_cast<double>(cycle) / seconds
+                                       : 0.0;
+    const auto left = speed > 0.0 ? static_cast<double>(cycles - cycle) / speed
+                                  : 0.0;
 
     std::printf("%lld / %lld cycles (%.1f%%), pc $%04X, %.0f cycles/s, "
                 "%.0f s left\n",
@@ -1581,7 +1581,7 @@ int main(int argc, const char* argv[])
     };
 
     "memory-content-survives-a-round-trip-through-irt-files"_test = [] {
-        const auto  temp = irt::temp_path_with_unlink{ "memory-content" };
+        const auto temp = irt::temp_path_with_unlink{ "memory-content" };
         expect(fatal(temp.success()));
         const std::string_view dir = temp.c_str();
 
@@ -2399,7 +2399,7 @@ int main(int argc, const char* argv[])
     };
 
     "cpu-survives-a-round-trip-through-irt-files"_test = [] {
-        const auto  temp = irt::temp_path_with_unlink{ "cpu" };
+        const auto temp = irt::temp_path_with_unlink{ "cpu" };
         expect(fatal(temp.success()));
         const std::string_view dir = temp.c_str();
 
@@ -2654,7 +2654,7 @@ int main(int argc, const char* argv[])
     };
 
     "alu-8-bits-survives-a-round-trip-through-irt-files"_test = [] {
-        const auto  temp = irt::temp_path_with_unlink{ "digital-circuits" };
+        const auto temp = irt::temp_path_with_unlink{ "digital-circuits" };
         expect(fatal(temp.success()));
         const std::string_view dir = temp.c_str();
 
