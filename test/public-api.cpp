@@ -5,6 +5,7 @@
 #include <irritator/core.hpp>
 #include <irritator/ext.hpp>
 #include <irritator/file.hpp>
+#include <irritator/global.hpp>
 #include <irritator/io.hpp>
 #include <irritator/modeling-helpers.hpp>
 #include <irritator/modeling.hpp>
@@ -12,6 +13,7 @@
 
 #include <fmt/format.h>
 
+#include <filesystem>
 #include <map>
 #include <numbers>
 #include <random>
@@ -4171,5 +4173,45 @@ int main()
           irt::ordinal(irt::write_test_simulation_result::success)));
 
         std::fclose(os);
+    };
+
+    "config-save-and-load"_test = [] {
+        const auto file = std::filesystem::temp_directory_path() /
+                          "irritator-test-config.ini";
+        const auto name = file.string();
+
+        std::filesystem::remove(file);
+
+        {
+            irt::config_manager config{ irt::path(name) };
+            config.vars.theme = 2;
+            expect(not config.save());
+        }
+
+        irt::config_manager config{ irt::path(name) };
+        expect(eq(config.vars.theme.load(), 2));
+
+        std::filesystem::remove(file);
+    };
+
+    "config-ignores-unknown-data"_test = [] {
+        const auto file = std::filesystem::temp_directory_path() /
+                          "irritator-test-config-unknown.ini";
+        const auto name = file.string();
+
+        const std::string_view content = "[options]\nunknown=3\n"
+                                         "[unknown]\nkey=1\nelement\n"
+                                         "[themes]\nselected=Dark";
+
+        auto* os = std::fopen(name.c_str(), "wb");
+        expect(fatal(os != nullptr));
+        std::fwrite(content.data(), 1, content.size(), os);
+        std::fclose(os);
+
+        irt::config_manager config{ irt::path(name) };
+        expect(eq(config.vars.theme.load(), 1));
+        expect(eq(std::filesystem::file_size(file), content.size()));
+
+        std::filesystem::remove(file);
     };
 }

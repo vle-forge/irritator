@@ -181,10 +181,11 @@ static bool do_read_section(variables& /*vars*/,
               return a.name < b;
       });
 
+    current_section.reset();
+
     if (it == std::end(m))
         return false;
 
-    current_section.reset();
     current_section.set(it->section);
     return true;
 }
@@ -287,21 +288,6 @@ static bool do_read_elem(variables&             vars,
 {
     return vars.rec_paths.write([&](recorded_paths& rec_paths) noexcept {
         if (current_section.test(section_paths)) {
-            if (not(rec_paths.recs.can_alloc(1) or
-                    rec_paths.recs.grow<3, 2>(1)))
-                return false;
-
-            const auto id  = rec_paths.recs.alloc_id();
-            const auto idx = get_index(id);
-
-            auto& paths      = rec_paths.recs.get<path>();
-            auto& names      = rec_paths.recs.get<recorded_paths::name_str>();
-            auto& priorities = rec_paths.recs.get<i8>();
-
-            priorities[idx] = 0;
-            names[idx].clear();
-            paths[idx].clear();
-
             const auto sep_1 = element.find(' ');
             if (sep_1 == std::string_view::npos or sep_1 + 1 > element.size())
                 return false;
@@ -314,10 +300,21 @@ static bool do_read_elem(variables&             vars,
                 return false;
 
             const auto priority = priority_and_path.substr(0, sep_2);
-            const auto path     = priority_and_path.substr(sep_2 + 1);
+            const auto dir      = priority_and_path.substr(sep_2 + 1);
+
+            if (not(rec_paths.recs.can_alloc(1) or
+                    rec_paths.recs.grow<3, 2>(1)))
+                return false;
+
+            const auto id  = rec_paths.recs.alloc_id();
+            const auto idx = get_index(id);
+
+            auto& paths      = rec_paths.recs.get<path>();
+            auto& names      = rec_paths.recs.get<recorded_paths::name_str>();
+            auto& priorities = rec_paths.recs.get<i8>();
 
             names[idx]      = name;
-            paths[idx]      = path;
+            paths[idx]      = dir;
             priorities[idx] = static_cast<int>(
               std::clamp(do_read_integer(priority).value_or(10),
                          i64{ INT8_MIN }, i64{ INT8_MAX }));
@@ -365,6 +362,8 @@ static_assert(not in_range("totoa"sv, 5));
 
 }
 
+/// The unknown sections, variables and values are ignored: the file can come
+/// from another version of irritator. An error makes the caller overwrite it.
 static std::error_code do_parse(variables& v, std::string_view buffer) noexcept
 {
     std::bitset<3> s;
@@ -390,26 +389,22 @@ static std::error_code do_parse(variables& v, std::string_view buffer) noexcept
                 return std::make_error_code(std::errc::io_error);
 
             auto sec = buffer.substr(pos + 1u, end_section - pos - 1u);
-            if (not do_read_section(v, s, sec))
-                return std::make_error_code(std::errc::argument_out_of_domain);
+            (void)do_read_section(v, s, sec);
             buffer = buffer.substr(end_section + 1u);
         } else if (buffer[pos] == '=') { // Read affectation
             if (not in_range(buffer, pos + 1u))
                 return std::make_error_code(std::errc::io_error);
 
             auto new_line = buffer.find('\n', pos + 1u);
-            if (not do_read_affect(
-                  v, s, buffer.substr(0, pos),
-                  buffer.substr(pos + 1u, new_line - pos - 1u)))
-                return std::make_error_code(std::errc::argument_out_of_domain);
+            (void)do_read_affect(
+              v, s, buffer.substr(0, pos),
+              buffer.substr(pos + 1u, new_line - pos - 1u));
             if (not in_range(buffer, new_line + 1u))
                 return std::error_code();
             buffer = buffer.substr(new_line + 1u);
         } else if (buffer[pos] == '\n') { // Read elemet in list
             if (pos > 0u) {
-                if (not do_read_elem(v, s, buffer.substr(0, pos)))
-                    return std::make_error_code(
-                      std::errc::argument_out_of_domain);
+                (void)do_read_elem(v, s, buffer.substr(0, pos));
 
                 if (not in_range(buffer, pos + 1u))
                     return std::error_code();
@@ -434,13 +429,18 @@ static std::error_code do_load(std::FILE* file, variables& vars) noexcept
 
     std::fseek(file, 0u, SEEK_SET);
 
-    vector<char> buffer(size, '\0');
+    vector<char> buffer(size + 1, '\0');
 
+    // On Windows, the text mode replaces "\r\n" with "\n": fewer characters are
+    // read than the size of the file.
     const auto read = std::fread(buffer.data(), 1u, size, file);
-    if (std::cmp_not_equal(read, size))
+    if (std::ferror(file))
         return std::make_error_code(std::errc(std::errc::io_error));
 
-    return do_parse(vars, std::string_view{ buffer.data(), buffer.size() });
+    // The parser needs a new line at the end of the last line.
+    buffer[read] = '\n';
+
+    return do_parse(vars, std::string_view{ buffer.data(), read + 1u });
 }
 
 static std::error_code do_load(const path& filename, variables& vars) noexcept
@@ -461,7 +461,7 @@ config_manager::config_manager(const path& config_path) noexcept
     do_build_default(vars);
 
     if (do_load(config_path, vars)) {
-        if (not save()) {
+        if (save()) {
             std::fprintf(stderr, "Fail to store configuration in %s\n",
                          config_path.c_str());
         }
