@@ -439,6 +439,11 @@ inline expected<fraction> parse_fraction(std::string_view text) noexcept
     return fraction(num, den);
 }
 
+/// An intrusive tree: the @c hierarchy is a member of the @c T it links
+/// (see @c set_id()), its parent, siblings and children are other @c T.
+///
+/// A node can not be copied: it would share the links of the original. A move
+/// links the new node in place of the old one, @c id() included.
 template<typename T>
 class hierarchy
 {
@@ -455,19 +460,43 @@ public:
     hierarchy() noexcept = default;
     ~hierarchy() noexcept;
 
+    hierarchy(const hierarchy&)            = delete;
+    hierarchy& operator=(const hierarchy&) = delete;
+    hierarchy(hierarchy&& other) noexcept;
+    hierarchy& operator=(hierarchy&&) = delete;
+
     void set_id(T* object) noexcept;
     T*   id() const noexcept;
 
+    /// Becomes the first child of @c node. @c node can not be this node or
+    /// one of its descendants.
     void parent_to(hierarchy& node) noexcept;
+
+    /// Becomes the next sibling of @c node. @c node must have a parent.
     void make_sibling_after(hierarchy& node) noexcept;
+
     bool parented_by(const hierarchy& node) const noexcept;
     void remove_from_parent() noexcept;
+
+    /// Removes this node from the tree: its children take its place in the
+    /// children of its parent, or become roots.
     void remove_from_hierarchy() noexcept;
 
-    T* get_parent() const noexcept;  // parent of this node
-    T* get_child() const noexcept;   // first child of this ndoe
-    T* get_sibling() const noexcept; // next node with the same parent
+    /// Gives this unlinked node the links of @c src, a node of another tree
+    /// of the same shape: @c to_this returns the node of this tree that
+    /// corresponds to a node of the tree of @c src (@c nullptr for
+    /// @c nullptr). Used to copy a tree whose nodes are copied without their
+    /// links.
+    template<typename Fn>
+    void link_as(const hierarchy& src, T* object, Fn&& to_this) noexcept;
+
+    T* get_parent() const noexcept;
+    T* get_child() const noexcept;   ///< The first child.
+    T* get_sibling() const noexcept; ///< The next node with the same parent.
     T* get_prior_sibling() const noexcept;
+
+    /// The next node of a depth-first traversal: it continues after the
+    /// subtree of this node with the siblings of its ancestors.
     T* get_next() const noexcept;
     T* get_next_leaf() const noexcept;
 
@@ -587,6 +616,38 @@ hierarchy<T>::~hierarchy() noexcept
 }
 
 template<typename T>
+hierarchy<T>::hierarchy(hierarchy&& other) noexcept
+  : m_parent(other.m_parent)
+  , m_sibling(other.m_sibling)
+  , m_child(other.m_child)
+{
+    // The hierarchy is a member of the object pointed by m_id: the object
+    // moves with the hierarchy. Integer arithmetic, the two objects are not in
+    // the same array.
+    if (other.m_id) {
+        const auto shift = reinterpret_cast<std::uintptr_t>(this) -
+                           reinterpret_cast<std::uintptr_t>(&other);
+        m_id = reinterpret_cast<T*>(
+          reinterpret_cast<std::uintptr_t>(other.m_id) + shift);
+    }
+
+    if (m_parent) {
+        if (auto* prev = other.get_prior_sibling_node())
+            prev->m_sibling = this;
+        else
+            m_parent->m_child = this;
+    }
+
+    for (auto* child = m_child; child; child = child->m_sibling)
+        child->m_parent = this;
+
+    other.m_parent  = nullptr;
+    other.m_sibling = nullptr;
+    other.m_child   = nullptr;
+    other.m_id      = nullptr;
+}
+
+template<typename T>
 T* hierarchy<T>::id() const noexcept
 {
     return m_id;
@@ -601,11 +662,9 @@ void hierarchy<T>::set_id(T* id) noexcept
 template<typename T>
 bool hierarchy<T>::parented_by(const hierarchy& node) const noexcept
 {
-    if (m_parent == &node)
-        return true;
-
-    if (m_parent)
-        return m_parent->parented_by(node);
+    for (auto* parent = m_parent; parent; parent = parent->m_parent)
+        if (parent == &node)
+            return true;
 
     return false;
 }
@@ -613,6 +672,11 @@ bool hierarchy<T>::parented_by(const hierarchy& node) const noexcept
 template<typename T>
 void hierarchy<T>::parent_to(hierarchy& node) noexcept
 {
+    debug::ensure(&node != this and not node.parented_by(*this));
+
+    if (&node == this or node.parented_by(*this))
+        return;
+
     remove_from_parent();
 
     m_parent     = &node;
@@ -623,6 +687,12 @@ void hierarchy<T>::parent_to(hierarchy& node) noexcept
 template<typename T>
 void hierarchy<T>::make_sibling_after(hierarchy& node) noexcept
 {
+    debug::ensure(&node != this and node.m_parent != nullptr and
+                  not node.parented_by(*this));
+
+    if (&node == this or node.m_parent == nullptr or node.parented_by(*this))
+        return;
+
     remove_from_parent();
 
     m_parent       = node.m_parent;
@@ -634,13 +704,10 @@ template<typename T>
 void hierarchy<T>::remove_from_parent() noexcept
 {
     if (m_parent) {
-        hierarchy<T>* prev = get_prior_sibling_node();
-
-        if (prev) {
+        if (auto* prev = get_prior_sibling_node())
             prev->m_sibling = m_sibling;
-        } else {
+        else
             m_parent->m_child = m_sibling;
-        }
     }
 
     m_parent  = nullptr;
@@ -650,19 +717,51 @@ void hierarchy<T>::remove_from_parent() noexcept
 template<typename T>
 void hierarchy<T>::remove_from_hierarchy() noexcept
 {
-    hierarchy<T>* parent_node = m_parent;
-    remove_from_parent();
+    if (m_parent) {
+        auto* prev = get_prior_sibling_node();
+        auto* next = m_sibling;
 
-    if (parent_node) {
-        while (m_child) {
-            hierarchy<T>* node = m_child;
-            node->remove_from_parent();
-            node->parent_to(*parent_node);
+        if (m_child) {
+            auto* last = m_child;
+            for (auto* child = m_child; child; child = child->m_sibling) {
+                child->m_parent = m_parent;
+                last            = child;
+            }
+
+            last->m_sibling = next;
+            next            = m_child;
         }
+
+        if (prev)
+            prev->m_sibling = next;
+        else
+            m_parent->m_child = next;
     } else {
-        while (m_child)
-            m_child->remove_from_parent();
+        while (m_child) {
+            auto* child      = m_child;
+            m_child          = child->m_sibling;
+            child->m_parent  = nullptr;
+            child->m_sibling = nullptr;
+        }
     }
+
+    m_parent  = nullptr;
+    m_sibling = nullptr;
+    m_child   = nullptr;
+}
+
+template<typename T>
+template<typename Fn>
+void hierarchy<T>::link_as(const hierarchy& src,
+                           T*               object,
+                           Fn&&             to_this) noexcept
+{
+    debug::ensure(not m_parent and not m_sibling and not m_child);
+
+    m_id      = object;
+    m_parent  = to_this(src.m_parent);
+    m_sibling = to_this(src.m_sibling);
+    m_child   = to_this(src.m_child);
 }
 
 template<typename T>
@@ -686,20 +785,14 @@ T* hierarchy<T>::get_sibling() const noexcept
 template<typename T>
 hierarchy<T>* hierarchy<T>::get_prior_sibling_node() const noexcept
 {
-    if (!m_parent || (m_parent->m_child == this))
+    if (not m_parent or m_parent->m_child == this)
         return nullptr;
 
-    hierarchy<T>* prev;
-    hierarchy<T>* node;
+    auto* prev = m_parent->m_child;
+    while (prev and prev->m_sibling != this)
+        prev = prev->m_sibling;
 
-    node = m_parent->m_child;
-    prev = nullptr;
-    while ((node != this) && (node != nullptr)) {
-        prev = node;
-        node = node->m_sibling;
-    }
-
-    debug::ensure(node == this &&
+    debug::ensure(prev != nullptr and
                   "could not find node in parent's list of children");
 
     return prev;
@@ -708,7 +801,7 @@ hierarchy<T>* hierarchy<T>::get_prior_sibling_node() const noexcept
 template<typename T>
 T* hierarchy<T>::get_prior_sibling() const noexcept
 {
-    hierarchy<T>* prior = get_prior_sibling_node();
+    auto* prior = get_prior_sibling_node();
 
     return prior ? prior->m_id : nullptr;
 }
@@ -719,8 +812,8 @@ T* hierarchy<T>::get_next() const noexcept
     if (m_child)
         return m_child->m_id;
 
-    const hierarchy<T>* node = this;
-    while (node && node->m_sibling == nullptr)
+    const auto* node = this;
+    while (node and node->m_sibling == nullptr)
         node = node->m_parent;
 
     return node ? node->m_sibling->m_id : nullptr;
@@ -729,27 +822,25 @@ T* hierarchy<T>::get_next() const noexcept
 template<typename T>
 T* hierarchy<T>::get_next_leaf() const noexcept
 {
+    const hierarchy* node = nullptr;
+
     if (m_child) {
-        const hierarchy<T>* node = m_child;
-        while (node->m_child)
-            node = node->m_child;
+        node = m_child;
+    } else {
+        node = this;
+        while (node and node->m_sibling == nullptr)
+            node = node->m_parent;
 
-        return node->m_id;
-    }
+        if (not node)
+            return nullptr;
 
-    const hierarchy<T>* node = this;
-    while (node && node->m_sibling == nullptr)
-        node = node->m_parent;
-
-    if (node) {
         node = node->m_sibling;
-        while (node->m_child) {
-            node = node->m_child;
-        }
-        return node->m_id;
     }
 
-    return nullptr;
+    while (node->m_child)
+        node = node->m_child;
+
+    return node->m_id;
 }
 
 } // namespace irt

@@ -17,6 +17,7 @@
 #include <map>
 #include <numbers>
 #include <random>
+#include <string>
 #include <vector>
 
 #include <cstdio>
@@ -239,6 +240,32 @@ struct hsm_bench {
         (void)sim.connect_dynamics(cst, 0, hsmw, port);
     }
 };
+
+struct node_t {
+    explicit node_t(int i_) noexcept
+      : i(i_)
+    {
+        h.set_id(this);
+    }
+
+    node_t(node_t&& other) noexcept = default;
+
+    int                    i;
+    irt::hierarchy<node_t> h;
+};
+
+static std::string children_of(const node_t& n) noexcept
+{
+    std::string ret;
+
+    for (const auto* c = n.h.get_child(); c; c = c->h.get_sibling()) {
+        if (not ret.empty())
+            ret += ' ';
+        ret += std::to_string(c->i);
+    }
+
+    return ret;
+}
 
 static void write_file(const std::filesystem::path& file,
                        const std::string_view       content) noexcept
@@ -1391,31 +1418,184 @@ int main()
         data_type              parent(999);
         parent.d.set_id(&parent);
 
-        data.emplace_back(0);
-        data[0].d.set_id(&parent);
-
-        for (int i = 0; i < 15; ++i) {
-            data.emplace_back(i + 1);
+        for (int i = 0; i < 16; ++i) {
+            data.emplace_back(i);
             data[i].d.set_id(&data[i]);
             data[i].d.parent_to(parent.d);
             expect(data[i].d.parented_by(parent.d));
         }
 
         expect(parent.d.get_parent() == nullptr);
-        expect(parent.d.get_child() != nullptr);
+        expect(parent.d.get_child() == &data[15]);
 
         auto* child = parent.d.get_child();
         expect(child->d.get_child() == nullptr);
 
-        int   i       = 1;
-        auto* sibling = child->d.get_sibling();
-        while (sibling) {
+        int i = 0;
+        for (auto* c = child; c; c = c->d.get_sibling()) {
+            expect(eq(c->i, 15 - i));
             ++i;
-
-            sibling = sibling->d.get_sibling();
         }
 
-        expect(i == 15);
+        expect(eq(i, 16));
+    };
+
+    "hierarchy-siblings"_test = [] {
+        node_t p(0), a(1), b(2), c(3);
+
+        a.h.parent_to(p.h);
+        b.h.make_sibling_after(a.h);
+        c.h.make_sibling_after(a.h);
+        expect(eq(children_of(p), std::string("1 3 2")));
+        expect(c.h.get_prior_sibling() == &a);
+        expect(a.h.get_prior_sibling() == nullptr);
+
+        c.h.remove_from_parent();
+        expect(eq(children_of(p), std::string("1 2")));
+        expect(c.h.get_parent() == nullptr);
+        expect(c.h.get_sibling() == nullptr);
+
+        b.h.parent_to(a.h);
+        expect(eq(children_of(p), std::string("1")));
+        expect(b.h.parented_by(p.h));
+        expect(not p.h.parented_by(b.h));
+    };
+
+    "hierarchy-remove-from-hierarchy"_test = [] {
+        node_t p(0), a(1), x(2), b(3), c(4), d(5);
+
+        d.h.parent_to(p.h);
+        x.h.parent_to(p.h);
+        a.h.parent_to(p.h);
+        c.h.parent_to(x.h);
+        b.h.parent_to(x.h);
+        expect(eq(children_of(p), std::string("1 2 5")));
+
+        x.h.remove_from_hierarchy();
+        expect(eq(children_of(p), std::string("1 3 4 5")));
+        expect(b.h.get_parent() == &p);
+        expect(c.h.get_parent() == &p);
+        expect(x.h.get_parent() == nullptr and x.h.get_child() == nullptr);
+
+        p.h.remove_from_hierarchy();
+        expect(p.h.get_child() == nullptr);
+        for (auto* n : { &a, &b, &c, &d }) {
+            expect(n->h.get_parent() == nullptr);
+            expect(n->h.get_sibling() == nullptr);
+        }
+    };
+
+    "hierarchy-destructor"_test = [] {
+        node_t p(0), b(2);
+        {
+            node_t a(1);
+            a.h.parent_to(p.h);
+            b.h.parent_to(p.h);
+            expect(eq(children_of(p), std::string("2 1")));
+        }
+        expect(eq(children_of(p), std::string("2")));
+
+        node_t c(3);
+        {
+            node_t q(4);
+            c.h.parent_to(q.h);
+            q.h.parent_to(p.h);
+        }
+        expect(eq(children_of(p), std::string("3 2")));
+        expect(c.h.get_parent() == &p);
+    };
+
+    "hierarchy-traversal"_test = [] {
+        node_t r(0), a(1), b(2), c(3), d(4), e(5);
+
+        e.h.parent_to(r.h);
+        a.h.parent_to(r.h);
+        c.h.parent_to(a.h);
+        b.h.parent_to(a.h);
+        d.h.parent_to(c.h);
+
+        std::string order;
+        for (const node_t* n = &r; n; n = n->h.get_next())
+            order += std::to_string(n->i);
+        expect(eq(order, std::string("012345")));
+
+        expect(r.h.get_next_leaf() == &b);
+        expect(b.h.get_next_leaf() == &d);
+        expect(d.h.get_next_leaf() == &e);
+        expect(e.h.get_next_leaf() == nullptr);
+    };
+
+    "hierarchy-move"_test = [] {
+        node_t p(0), a(1), c(3), x(9);
+
+        c.h.parent_to(p.h);
+        a.h.parent_to(p.h);
+        x.h.parent_to(a.h);
+
+        node_t moved(std::move(a));
+        expect(moved.h.id() == &moved);
+        expect(a.h.id() == nullptr);
+        expect(a.h.get_parent() == nullptr and a.h.get_child() == nullptr);
+        expect(p.h.get_child() == &moved);
+        expect(moved.h.get_sibling() == &c);
+        expect(moved.h.get_child() == &x);
+        expect(x.h.get_parent() == &moved);
+
+        node_t moved_c(std::move(c));
+        expect(moved.h.get_sibling() == &moved_c);
+        expect(moved_c.h.get_prior_sibling() == &moved);
+        expect(eq(children_of(p), std::string("1 3")));
+    };
+
+    "project-tree-copy"_test = [] {
+        irt::project pj;
+        expect(fatal(pj.tree_nodes.reserve(2)));
+
+        auto& root = pj.tree_nodes.alloc(irt::undefined<irt::component_id>(),
+                                         std::string_view("root"));
+        root.tree.set_id(&root);
+        const auto root_id = pj.tree_nodes.get_id(root);
+
+        auto& child = pj.tree_nodes.alloc(irt::undefined<irt::component_id>(),
+                                          std::string_view("child"));
+        child.tree.set_id(&child);
+        child.tree.parent_to(root.tree);
+        const auto child_id = pj.tree_nodes.get_id(child);
+
+        root.children.resize(1);
+        root.children[0].set(&child);
+
+        const auto check = [&](irt::project& p) {
+            auto* r = p.tree_nodes.try_to_get(root_id);
+            auto* c = p.tree_nodes.try_to_get(child_id);
+            expect(fatal(r != nullptr and c != nullptr));
+            expect(r->tree.id() == r);
+            expect(c->tree.id() == c);
+            expect(r->tree.get_child() == c);
+            expect(c->tree.get_parent() == r);
+            expect(r->children[0].is_tree_node());
+            expect(r->children[0].tn == c);
+            expect(eq(c->unique_id.sv(), std::string_view("child")));
+        };
+
+        {
+            irt::project copy(pj);
+            check(copy);
+            check(pj);
+
+            irt::project assigned;
+            assigned = copy;
+            check(assigned);
+            check(copy);
+        }
+
+        check(pj);
+
+        expect(fatal(pj.tree_nodes.reserve(64)));
+        check(pj);
+
+        irt::project moved(std::move(pj));
+        check(moved);
     };
 
     "simulation-dispatch"_test = [] {

@@ -971,6 +971,17 @@ struct component_file_path {
 struct tree_node {
     tree_node(component_id id_, const std::string_view unique_id_) noexcept;
 
+    /// A copy without links: @c tree is empty and the @c child_node::tn point
+    /// to the children of the original. The container of the copy links them
+    /// (see @c tree_node_array).
+    tree_node(const tree_node& other) noexcept;
+
+    /// The parent of the new node points to it in @c tree and in @c children.
+    tree_node(tree_node&& other) noexcept;
+
+    tree_node& operator=(const tree_node&) = delete;
+    tree_node& operator=(tree_node&&)      = delete;
+
     /// Intrusive hierarchy to the children, sibling and parent @c
     /// tree_node.
     hierarchy<tree_node> tree;
@@ -1096,6 +1107,30 @@ struct tree_node {
         return it == unique_id_to_model_id.data.end() ? std::string_view{}
                                                       : it->id.sv();
     }
+};
+
+/// The @c tree_node of a @c project: a copy links its nodes as the nodes of
+/// the original, in its own tree.
+class tree_node_array
+  : public id_data_array<tree_node,
+                         tree_node_id,
+                         allocator<new_delete_memory_resource>,
+                         sz>
+{
+public:
+    using base_type = id_data_array<tree_node,
+                                    tree_node_id,
+                                    allocator<new_delete_memory_resource>,
+                                    sz>;
+
+    tree_node_array() noexcept = default;
+    tree_node_array(const tree_node_array& other) noexcept;
+    tree_node_array(tree_node_array&& other) noexcept = default;
+    tree_node_array& operator=(const tree_node_array& other) noexcept;
+    tree_node_array& operator=(tree_node_array&& other) noexcept = default;
+
+private:
+    void link_as(const tree_node_array& src) noexcept;
 };
 
 struct project_reserve_definition {
@@ -1377,10 +1412,7 @@ public:
 
     using output_state = sz;
 
-    using tree_nodes_type = id_data_array<tree_node,
-                                          tree_node_id,
-                                          allocator<new_delete_memory_resource>,
-                                          output_state>;
+    using tree_nodes_type = tree_node_array;
 
     tree_nodes_type tree_nodes;
 
@@ -2047,6 +2079,81 @@ inline tree_node::tree_node(component_id           id_,
   : id(id_)
   , unique_id(uid)
 {}
+
+inline tree_node::tree_node(const tree_node& other) noexcept
+  : id(other.id)
+  , children(other.children)
+  , unique_id(other.unique_id)
+  , unique_id_to_tree_node_id(other.unique_id_to_tree_node_id)
+  , unique_id_to_model_id(other.unique_id_to_model_id)
+  , model_id_to_unique_id(other.model_id_to_unique_id)
+  , parameters_ids(other.parameters_ids)
+  , observables_ids(other.observables_ids)
+  , variable_observer_ids(other.variable_observer_ids)
+  , graph_observer_ids(other.graph_observer_ids)
+  , grid_observer_ids(other.grid_observer_ids)
+{}
+
+inline tree_node::tree_node(tree_node&& other) noexcept
+  : tree(std::move(other.tree))
+  , id(other.id)
+  , children(std::move(other.children))
+  , unique_id(other.unique_id)
+  , unique_id_to_tree_node_id(std::move(other.unique_id_to_tree_node_id))
+  , unique_id_to_model_id(std::move(other.unique_id_to_model_id))
+  , model_id_to_unique_id(std::move(other.model_id_to_unique_id))
+  , parameters_ids(std::move(other.parameters_ids))
+  , observables_ids(std::move(other.observables_ids))
+  , variable_observer_ids(std::move(other.variable_observer_ids))
+  , graph_observer_ids(std::move(other.graph_observer_ids))
+  , grid_observer_ids(std::move(other.grid_observer_ids))
+{
+    if (auto* parent = tree.get_parent())
+        for (auto& child : parent->children)
+            if (child.is_tree_node() and child.tn == &other)
+                child.tn = this;
+}
+
+inline tree_node_array::tree_node_array(const tree_node_array& other) noexcept
+  : base_type(other)
+{
+    link_as(other);
+}
+
+inline tree_node_array& tree_node_array::operator=(
+  const tree_node_array& other) noexcept
+{
+    if (this != &other) {
+        base_type::clear();
+        base_type::operator=(other);
+        link_as(other);
+    }
+
+    return *this;
+}
+
+inline void tree_node_array::link_as(const tree_node_array& src) noexcept
+{
+    const auto to_this = [&](const tree_node* tn) noexcept -> tree_node* {
+        return tn ? try_to_get(src.get_id(*tn)) : nullptr;
+    };
+
+    const auto to_this_tree =
+      [&](const hierarchy<tree_node>* h) noexcept -> hierarchy<tree_node>* {
+        auto* tn = h ? to_this(h->id()) : nullptr;
+        return tn ? &tn->tree : nullptr;
+    };
+
+    for (const auto& from : src) {
+        auto& to = *try_to_get(src.get_id(from));
+
+        to.tree.link_as(from.tree, &to, to_this_tree);
+
+        for (auto& child : to.children)
+            if (child.is_tree_node())
+                child.tn = to_this(child.tn);
+    }
+}
 
 /**
  * The journal of the commands applied to the simulation of a project: each
