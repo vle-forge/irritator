@@ -240,6 +240,32 @@ struct hsm_bench {
     }
 };
 
+static void write_file(const std::filesystem::path& file,
+                       const std::string_view       content) noexcept
+{
+    auto* os = std::fopen(file.string().c_str(), "wb");
+    if (os) {
+        std::fwrite(content.data(), 1, content.size(), os);
+        std::fclose(os);
+    }
+}
+
+/// The priority and the path of the recorded path @c name, empty if missing.
+static std::string find_recorded_path(const irt::config_manager& config,
+                                      const std::string_view     name) noexcept
+{
+    return config.vars.rec_paths.read(
+      [&](const irt::recorded_paths& r, auto) noexcept {
+          for (const auto id : r.recs)
+              if (r.recs.get<irt::recorded_paths::name_str>(id).sv() == name)
+                  return fmt::format("{} {}",
+                                     static_cast<int>(r.recs.get<irt::i8>(id)),
+                                     r.recs.get<irt::path>(id).sv());
+
+          return std::string();
+      });
+}
+
 int main()
 {
 #if defined(IRRITATOR_ENABLE_DEBUG)
@@ -4185,11 +4211,30 @@ int main()
         {
             irt::config_manager config{ irt::path(name) };
             config.vars.theme = 2;
+            config.vars.rec_paths.write([](irt::recorded_paths& r) noexcept {
+                expect(fatal(r.recs.can_alloc(2) or r.recs.grow<2, 1>(2)));
+
+                const auto id1 = r.recs.alloc_id();
+                r.recs.get<irt::recorded_paths::name_str>(id1) = "my models";
+                r.recs.get<irt::path>(id1) = "/tmp/a b/c=d#e;f[g]";
+                r.recs.get<irt::i8>(id1)   = -5;
+
+                const auto id2 = r.recs.alloc_id();
+                r.recs.get<irt::recorded_paths::name_str>(id2) = "other";
+                r.recs.get<irt::path>(id2)                     = "/tmp/other";
+                r.recs.get<irt::i8>(id2)                       = 7;
+            });
             expect(not config.save());
         }
 
+        expect(not std::filesystem::exists(name + ".tmp"));
+
         irt::config_manager config{ irt::path(name) };
         expect(eq(config.vars.theme.load(), 2));
+        expect(eq(find_recorded_path(config, "my models"),
+                  std::string("-5 /tmp/a b/c=d#e;f[g]")));
+        expect(
+          eq(find_recorded_path(config, "other"), std::string("7 /tmp/other")));
 
         std::filesystem::remove(file);
     };
@@ -4197,20 +4242,55 @@ int main()
     "config-ignores-unknown-data"_test = [] {
         const auto file = std::filesystem::temp_directory_path() /
                           "irritator-test-config-unknown.ini";
-        const auto name = file.string();
 
         const std::string_view content = "[options]\nunknown=3\n"
                                          "[unknown]\nkey=1\nelement\n"
                                          "[themes]\nselected=Dark";
 
-        auto* os = std::fopen(name.c_str(), "wb");
-        expect(fatal(os != nullptr));
-        std::fwrite(content.data(), 1, content.size(), os);
-        std::fclose(os);
+        write_file(file, content);
 
-        irt::config_manager config{ irt::path(name) };
+        irt::config_manager config{ irt::path(file.string()) };
         expect(eq(config.vars.theme.load(), 1));
         expect(eq(std::filesystem::file_size(file), content.size()));
+
+        std::filesystem::remove(file);
+    };
+
+    "config-parser"_test = [] {
+        const auto file = std::filesystem::temp_directory_path() /
+                          "irritator-test-config-parser.ini";
+
+        write_file(file, "# comment\r\n"
+                         "; comment\r\n"
+                         "\r\n"
+                         "  [ paths ]  \r\n"
+                         "  \"my models\"   3   /tmp/a b  \r\n"
+                         "simple 4 C:\\a=b#c\r\n"
+                         "noprio 1x /tmp/x\r\n"
+                         "incomplete 5\r\n"
+                         "\"unterminated 5 /tmp/u\r\n"
+                         "[options]\r\n"
+                         "  log-level  =  debug  \r\n"
+                         "text-file-viewer-max-file-size = 12a\r\n"
+                         "[themes\r\n"
+                         "selected = Light\r\n"
+                         "[themes]\r\n"
+                         "selected = Bess Dark\r\n"
+                         "# last line without new line");
+
+        irt::config_manager config{ irt::path(file.string()) };
+        expect(eq(config.vars.theme.load(), 3));
+        expect(config.vars.loglevel.load() == irt::log_level::debug);
+        expect(eq(config.vars.text_file_viewer_max_file_size.load(),
+                  irt::i64{ 1024 * 1024 }));
+        expect(eq(find_recorded_path(config, "my models"),
+                  std::string("3 /tmp/a b")));
+        expect(
+          eq(find_recorded_path(config, "simple"), std::string("4 C:\\a=b#c")));
+        expect(
+          eq(find_recorded_path(config, "noprio"), std::string("10 /tmp/x")));
+        expect(find_recorded_path(config, "incomplete").empty());
+        expect(find_recorded_path(config, "\"unterminated").empty());
 
         std::filesystem::remove(file);
     };

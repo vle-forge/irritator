@@ -99,7 +99,7 @@ static expected<path> get_local_home_directory() noexcept
     PWSTR p{ nullptr };
 
     if (SUCCEEDED(
-          ::SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &p) >= 0)) {
+          ::SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &p))) {
         std::filesystem::path ret;
         ret = p;
         ::CoTaskMemFree(p);
@@ -108,6 +108,8 @@ static expected<path> get_local_home_directory() noexcept
         const auto len = u8.size();
         return path{ std::string_view(ptr, len) };
     } else {
+        ::CoTaskMemFree(p);
+
         std::error_code ec;
         if (auto ret = std::filesystem::current_path(ec); !ec) {
             if (auto exists = std::filesystem::exists(ret, ec); !ec && exists) {
@@ -540,7 +542,7 @@ path get_config_home(bool log) noexcept
     }
 
     std::error_code ec;
-    if (auto path = std::filesystem::current_path(ec); ec)
+    if (auto path = std::filesystem::current_path(ec); not ec)
         if (auto ret = m(path.string(), home_dir.sv(), "config.ini");
             ret.has_value())
             return ret.value().sv();

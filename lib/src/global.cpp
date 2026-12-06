@@ -7,39 +7,10 @@
 #include <irritator/global.hpp>
 
 #include <charconv>
-#include <istream>
-#include <streambuf>
 
 #include <fmt/format.h>
 
 namespace irt {
-
-struct membuf : std::streambuf {
-    membuf(char const* base, size_t size)
-    {
-        char* p(const_cast<char*>(base));
-        this->setg(p, p, p + size);
-    }
-};
-
-struct imemstream
-  : virtual membuf
-  , std::istream {
-    imemstream(char const* base, size_t size)
-      : membuf(base, size)
-      , std::istream(static_cast<std::streambuf*>(this))
-    {}
-};
-
-template<typename Iterator, typename T, typename Compare>
-constexpr Iterator sorted_vector_find(Iterator begin,
-                                      Iterator end,
-                                      const T& value,
-                                      Compare  comp)
-{
-    begin = std::lower_bound(begin, end, value, comp);
-    return (begin != end && !comp(value, *begin)) ? begin : end;
-}
 
 static void do_build_default(variables& v) noexcept
 {
@@ -101,8 +72,22 @@ static void do_build_default(variables& v) noexcept
     v.theme    = 0;
 }
 
-static std::error_code do_write(const variables& vars, std::FILE* file) noexcept
+static constexpr std::string_view spaces = " \t\r\f\v";
+
+/// The name of a recorded path is quoted when it contains spaces: the
+/// priority and the path follow the name on the line.
+static bool need_quotes(const std::string_view name) noexcept
 {
+    return name.find_first_of(spaces) != std::string_view::npos or
+           name.front() == '"';
+}
+
+static std::error_code do_write(const variables& vars,
+                                const irt::file& f) noexcept
+{
+    auto* file = f.to_file();
+
+    fmt::print(file, "# irritator 0.x\n");
     fmt::print(file, "[paths]\n");
 
     vars.rec_paths.read([&](const recorded_paths& conf,
@@ -115,10 +100,18 @@ static std::error_code do_write(const variables& vars, std::FILE* file) noexcept
             if (paths[id].empty() or names[id].empty())
                 continue;
 
-            fmt::print(file, "{} {} {}\n", names[id].sv(),
-                       static_cast<int>(priorities[id]), paths[id].sv());
+            const auto name     = names[id].sv();
+            const auto priority = static_cast<int>(priorities[id]);
+
+            if (need_quotes(name))
+                fmt::print(file, "\"{}\" {} {}\n", name, priority,
+                           paths[id].sv());
+            else
+                fmt::print(file, "{} {} {}\n", name, priority, paths[id].sv());
         }
     });
+
+    const auto theme = vars.theme.load();
 
     fmt::print(file, "[options]\n");
     fmt::print(file, "log-level={}\n",
@@ -127,144 +120,106 @@ static std::error_code do_write(const variables& vars, std::FILE* file) noexcept
                vars.text_file_viewer_max_file_size.load());
 
     fmt::print(file, "[themes]\n");
-    fmt::print(file, "selected={}\n", themes[vars.theme]);
+    fmt::print(file, "selected={}\n",
+               0 <= theme and theme < static_cast<int>(std::size(themes))
+                 ? themes[theme]
+                 : themes[0]);
 
     return std::ferror(file)
              ? std::make_error_code(std::errc(std::errc::io_error))
              : std::error_code();
 }
 
-static std::error_code do_save(std::FILE* file, const variables& vars) noexcept
-{
-    fatal::ensure(file);
-
-    fmt::print(file, "# irritator 0.x\n");
-    if (std::ferror(file))
-        return std::make_error_code(std::errc(std::errc::io_error));
-
-    return do_write(vars, file);
-}
-
+/// Written in a temporary file then renamed: a crash during the write keeps
+/// the previous configuration.
 static std::error_code do_save(const path&      filename,
                                const variables& vars) noexcept
 {
     const auto std_path = filename.to_std_path();
-    auto       file     = filename.open_std_file("w");
+    auto       std_tmp  = std_path;
+    std_tmp += ".tmp";
 
-    if (not file.get())
+    const auto u8  = std_tmp.u8string();
+    const auto tmp = path{ std::string_view(
+      reinterpret_cast<const char*>(u8.c_str()), u8.size()) };
+
+    auto file = file::try_open(tmp, file_mode{ file_open_options::write });
+    if (not file.has_value())
         return std::make_error_code(
           std::errc(std::errc::no_such_file_or_directory));
 
-    return do_save(file.get(), vars);
+    if (const auto ec = do_write(vars, *file); ec)
+        return ec;
+
+    if (not file->close())
+        return std::make_error_code(std::errc(std::errc::io_error));
+
+    auto ec = std::error_code{};
+    std::filesystem::rename(std_tmp, std_path, ec);
+    return ec;
 }
 
-enum : u8 { section_colors, section_options, section_paths, section_COUNT };
+enum class ini_section : u8 { none, options, paths, themes };
 
-static bool do_read_section(variables& /*vars*/,
-                            std::bitset<3>&  current_section,
-                            std::string_view section) noexcept
+static constexpr std::string_view trim(const std::string_view str) noexcept
 {
-    struct map {
-        std::string_view name;
-        int              section;
-    };
+    const auto first = str.find_first_not_of(spaces);
+    if (first == std::string_view::npos)
+        return {};
 
-    static const map m[] = { { "options", section_options },
-                             { "paths", section_paths },
-                             { "themes", section_colors } };
-
-    auto it = sorted_vector_find(
-      std::begin(m), std::end(m), section, [](auto a, auto b) noexcept {
-          if constexpr (std::is_same_v<decltype(a), std::string_view>)
-              return a < b.name;
-          else
-              return a.name < b;
-      });
-
-    current_section.reset();
-
-    if (it == std::end(m))
-        return false;
-
-    current_section.set(it->section);
-    return true;
+    const auto last = str.find_last_not_of(spaces);
+    return str.substr(first, last - first + 1u);
 }
 
-std::optional<i64> do_read_integer(const std::string_view value) noexcept
+static ini_section read_section(const std::string_view name) noexcept
 {
-    i64 i = 0;
-    if (const auto ec = std::from_chars(value.data(),
-                                        value.data() + value.size(), i);
-        ec.ec == std::errc{}) {
+    if (name == "options")
+        return ini_section::options;
+    if (name == "paths")
+        return ini_section::paths;
+    if (name == "themes")
+        return ini_section::themes;
+
+    return ini_section::none;
+}
+
+static std::optional<i64> read_integer(const std::string_view value) noexcept
+{
+    i64        i   = 0;
+    const auto end = value.data() + value.size();
+
+    if (const auto ret = std::from_chars(value.data(), end, i);
+        ret.ec == std::errc{} and ret.ptr == end)
         return i;
-    } else {
-        return std::nullopt;
+
+    return std::nullopt;
+}
+
+static void read_option(variables&             vars,
+                        const std::string_view key,
+                        const std::string_view value) noexcept
+{
+    if (key == "log-level") {
+        for (sz i = 0; i < std::size(log_level_names); ++i)
+            if (log_level_names[i] == value)
+                vars.loglevel = static_cast<log_level>(i);
+    } else if (key == "text-file-viewer-max-file-size") {
+        if (const auto i = read_integer(value); i.has_value() and *i > 0)
+            vars.text_file_viewer_max_file_size = *i;
     }
 }
 
-static bool do_read_affect(variables&             vars,
-                           const std::bitset<3>&  current_section,
-                           const std::string_view key,
-                           const std::string_view val) noexcept
+static void read_theme(variables&             vars,
+                       const std::string_view key,
+                       const std::string_view value) noexcept
 {
-    if (current_section.test(section_colors) and key == "selected") {
-        if (val == std::string_view("Modern")) {
-            vars.theme = 0;
-            return true;
-        }
-        if (val == std::string_view("Dark")) {
-            vars.theme = 1;
-            return true;
-        }
-        if (val == std::string_view("Light")) {
-            vars.theme = 2;
-            return true;
-        }
-        if (val == std::string_view("Bess Dark")) {
-            vars.theme = 3;
-            return true;
-        }
-        if (val == std::string_view("Catpuccin Mocha")) {
-            vars.theme = 4;
-            return true;
-        }
-        if (val == std::string_view("Material You")) {
-            vars.theme = 5;
-            return true;
-        }
-        if (val == std::string_view("Fluent UI")) {
-            vars.theme = 6;
-            return true;
-        }
-        if (val == std::string_view("Fluent UI - Light")) {
-            vars.theme = 7;
-            return true;
-        } else {
-            vars.theme = 0;
-            return true;
-        }
-    }
+    if (key != "selected")
+        return;
 
-    if (current_section.test(section_options) and key == "log-level") {
-        for (sz i = 0; i < std::size(log_level_names); ++i) {
-            if (log_level_names[i] == val) {
-                vars.loglevel = static_cast<log_level>(i);
-                return true;
-            }
-        }
-    }
-
-    if (current_section.test(section_options) and
-        key == "text-file-viewer-max-file-size") {
-        const auto i = do_read_integer(val);
-        if (not i.has_value())
-            return false;
-
-        vars.text_file_viewer_max_file_size.store(*i);
-        return true;
-    }
-
-    return false;
+    vars.theme = 0;
+    for (int i = 0, e = static_cast<int>(std::size(themes)); i != e; ++i)
+        if (value == themes[i])
+            vars.theme = i;
 }
 
 static recorded_path_id find_name(const recorded_paths&  rec_paths,
@@ -282,175 +237,112 @@ static recorded_path_id find_name(const recorded_paths&  rec_paths,
     return undefined<recorded_path_id>();
 }
 
-static bool do_read_elem(variables&             vars,
-                         const std::bitset<3>&  current_section,
-                         const std::string_view element) noexcept
+/// Reads a `name priority path` line: the path is the end of the line, it
+/// can contain spaces and any character.
+static void read_recorded_path(variables&             vars,
+                               const std::string_view line) noexcept
 {
-    return vars.rec_paths.write([&](recorded_paths& rec_paths) noexcept {
-        if (current_section.test(section_paths)) {
-            const auto sep_1 = element.find(' ');
-            if (sep_1 == std::string_view::npos or sep_1 + 1 > element.size())
-                return false;
+    auto name = std::string_view{};
+    auto rest = std::string_view{};
 
-            const auto name              = element.substr(0, sep_1);
-            const auto priority_and_path = element.substr(sep_1 + 1);
-            const auto sep_2             = priority_and_path.find(' ');
-            if (sep_2 == std::string_view::npos or
-                sep_2 + 1 > priority_and_path.size())
-                return false;
+    if (line.front() == '"') {
+        const auto end = line.find('"', 1u);
+        if (end == std::string_view::npos)
+            return;
 
-            const auto priority = priority_and_path.substr(0, sep_2);
-            const auto dir      = priority_and_path.substr(sep_2 + 1);
+        name = line.substr(1u, end - 1u);
+        rest = line.substr(end + 1u);
+    } else {
+        const auto end = line.find_first_of(spaces);
+        if (end == std::string_view::npos)
+            return;
 
-            if (not(rec_paths.recs.can_alloc(1) or
-                    rec_paths.recs.grow<3, 2>(1)))
-                return false;
+        name = line.substr(0, end);
+        rest = line.substr(end);
+    }
 
-            const auto id  = rec_paths.recs.alloc_id();
-            const auto idx = get_index(id);
+    rest           = trim(rest);
+    const auto sep = rest.find_first_of(spaces);
+    if (name.empty() or sep == std::string_view::npos)
+        return;
 
-            auto& paths      = rec_paths.recs.get<path>();
-            auto& names      = rec_paths.recs.get<recorded_paths::name_str>();
-            auto& priorities = rec_paths.recs.get<i8>();
+    const auto priority = read_integer(rest.substr(0, sep));
+    const auto dir      = trim(rest.substr(sep));
+    if (dir.empty())
+        return;
 
-            names[idx]      = name;
-            paths[idx]      = dir;
-            priorities[idx] = static_cast<int>(
-              std::clamp(do_read_integer(priority).value_or(10),
-                         i64{ INT8_MIN }, i64{ INT8_MAX }));
+    vars.rec_paths.write([&](recorded_paths& rec_paths) noexcept {
+        if (not(rec_paths.recs.can_alloc(1) or rec_paths.recs.grow<3, 2>(1)))
+            return;
 
-            if (names[idx].empty() or paths[idx].empty()) {
-                rec_paths.recs.free(id);
-            } else if (const auto f_id = find_name(rec_paths, id);
-                       is_defined(f_id)) {
-                rec_paths.recs.free(f_id);
-            }
+        const auto id  = rec_paths.recs.alloc_id();
+        const auto idx = get_index(id);
 
-            return true;
-        }
+        rec_paths.recs.get<recorded_paths::name_str>()[idx] = name;
+        rec_paths.recs.get<path>()[idx]                     = dir;
+        rec_paths.recs.get<i8>()[idx]                       = static_cast<i8>(
+          std::clamp(priority.value_or(10), i64{ INT8_MIN }, i64{ INT8_MAX }));
 
-        return false;
+        if (const auto f_id = find_name(rec_paths, id); is_defined(f_id))
+            rec_paths.recs.free(f_id);
     });
 }
 
-/**
- * @brief Check if a position is in a range of a buffer.
- * @param buffer the buffer to test.
- * @param pos the position [0, std::string_view::npos].
- * @return True is pos is in range [0, buffer.size()[.
- */
-static constexpr bool in_range(const std::string_view      buffer,
-                               std::string_view::size_type pos) noexcept
+/// One element per line, spaces around are ignored:
+/// - `# comment` or `; comment`, only at the beginning of a line because a
+///   path can contain these characters,
+/// - `[section]`,
+/// - `key = value` in the options and themes sections,
+/// - `name priority path` in the paths section, `"name"` if it has spaces.
+///
+/// The unknown sections, keys and values are ignored: the file can come from
+/// another version of irritator.
+static void do_parse(variables& vars, std::string_view buffer) noexcept
 {
-    return buffer.empty() ? false : (pos <= buffer.size() - 1);
-}
+    auto section = ini_section::none;
 
-namespace {
+    while (not buffer.empty()) {
+        const auto eol  = buffer.find('\n');
+        const auto line = trim(buffer.substr(0, eol));
+        buffer          = eol == std::string_view::npos ? std::string_view{}
+                                                        : buffer.substr(eol + 1u);
 
-/**
- * @brief An anonymous namespace to test the in_range function.
- */
-using namespace std::string_view_literals;
+        if (line.empty() or line.front() == '#' or line.front() == ';')
+            continue;
 
-static_assert(in_range("totoa"sv, 0));
-static_assert(in_range("totoa"sv, 1));
-static_assert(in_range("totoa"sv, 2));
-static_assert(in_range("totoa"sv, 3));
-static_assert(in_range("totoa"sv, 4));
-static_assert(not in_range("totoa"sv, -1));
-static_assert(not in_range("totoa"sv, 5));
+        if (line.front() == '[') {
+            section = line.size() >= 2u and line.back() == ']'
+                        ? read_section(trim(line.substr(1u, line.size() - 2u)))
+                        : ini_section::none;
+            continue;
+        }
 
-}
+        if (section == ini_section::paths) {
+            read_recorded_path(vars, line);
+        } else if (const auto eq = line.find('=');
+                   eq != std::string_view::npos) {
+            const auto key   = trim(line.substr(0, eq));
+            const auto value = trim(line.substr(eq + 1u));
 
-/// The unknown sections, variables and values are ignored: the file can come
-/// from another version of irritator. An error makes the caller overwrite it.
-static std::error_code do_parse(variables& v, std::string_view buffer) noexcept
-{
-    std::bitset<3> s;
-
-    for (auto pos                           = buffer.find_first_of(";#[=\n");
-         pos != std::string_view::npos; pos = buffer.find_first_of(";#[=\n")) {
-
-        if (buffer[pos] == '#' or buffer[pos] == ';') { // A comment
-            if (not in_range(buffer, pos + 1u))
-                return std::error_code();
-
-            const auto new_line = buffer.find('\n', pos + 1u);
-            if (not in_range(buffer, new_line + 1u))
-                return std::error_code();
-
-            buffer = buffer.substr(new_line + 1u);
-        } else if (buffer[pos] == '[') { // Read a new section
-            if (not in_range(buffer, pos + 1u))
-                return std::make_error_code(std::errc::io_error);
-
-            const auto end_section = buffer.find(']', pos + 1u);
-            if (not in_range(buffer, end_section))
-                return std::make_error_code(std::errc::io_error);
-
-            auto sec = buffer.substr(pos + 1u, end_section - pos - 1u);
-            (void)do_read_section(v, s, sec);
-            buffer = buffer.substr(end_section + 1u);
-        } else if (buffer[pos] == '=') { // Read affectation
-            if (not in_range(buffer, pos + 1u))
-                return std::make_error_code(std::errc::io_error);
-
-            auto new_line = buffer.find('\n', pos + 1u);
-            (void)do_read_affect(
-              v, s, buffer.substr(0, pos),
-              buffer.substr(pos + 1u, new_line - pos - 1u));
-            if (not in_range(buffer, new_line + 1u))
-                return std::error_code();
-            buffer = buffer.substr(new_line + 1u);
-        } else if (buffer[pos] == '\n') { // Read elemet in list
-            if (pos > 0u) {
-                (void)do_read_elem(v, s, buffer.substr(0, pos));
-
-                if (not in_range(buffer, pos + 1u))
-                    return std::error_code();
-            }
-
-            buffer = buffer.substr(pos + 1u);
+            if (section == ini_section::options)
+                read_option(vars, key, value);
+            else if (section == ini_section::themes)
+                read_theme(vars, key, value);
         }
     }
-
-    return std::error_code();
-}
-
-static std::error_code do_load(std::FILE* file, variables& vars) noexcept
-{
-    std::fseek(file, 0u, SEEK_END);
-    auto size = std::ftell(file);
-
-    if (size == -1)
-        return std::make_error_code(std::errc(std::errc::io_error));
-    else if (size == 0)
-        return std::error_code{};
-
-    std::fseek(file, 0u, SEEK_SET);
-
-    vector<char> buffer(size + 1, '\0');
-
-    // On Windows, the text mode replaces "\r\n" with "\n": fewer characters are
-    // read than the size of the file.
-    const auto read = std::fread(buffer.data(), 1u, size, file);
-    if (std::ferror(file))
-        return std::make_error_code(std::errc(std::errc::io_error));
-
-    // The parser needs a new line at the end of the last line.
-    buffer[read] = '\n';
-
-    return do_parse(vars, std::string_view{ buffer.data(), read + 1u });
 }
 
 static std::error_code do_load(const path& filename, variables& vars) noexcept
 {
-    auto file = filename.open_std_file("r");
-    if (not file.get())
+    auto file = file::try_open(filename, file_mode{ file_open_options::read });
+    if (not file.has_value())
         return std::make_error_code(
           std::errc(std::errc::no_such_file_or_directory));
 
-    return do_load(file.get(), vars);
+    const auto buffer = file->read_entire_file();
+    do_parse(vars, std::string_view{ buffer.data(), buffer.size() });
+
+    return std::error_code{};
 }
 
 config_manager::config_manager() noexcept { do_build_default(vars); }
