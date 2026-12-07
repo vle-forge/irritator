@@ -1152,6 +1152,49 @@ int main(int argc, const char* argv[])
         }
     };
 
+    "clocks-of-commensurable-periods-toggle-together"_test = [] {
+        // Each edge of the clock of period 0.6 is an edge of the clock of
+        // period 0.2. A fixed-point time sums the half-periods exactly: the
+        // edges are simultaneous. A real only approaches them.
+        irt::simulation sim;
+        auto&           fast = sim.alloc<irt::logical_clock>();
+        auto&           slow = sim.alloc<irt::logical_clock>();
+        sim.parameters[sim.get_id(fast)].set_logical_clock(0.2);
+        sim.parameters[sim.get_id(slow)].set_logical_clock(0.6);
+
+        std::vector<irt::time> fast_edges, slow_edges;
+        bool                   fast_value = false, slow_value = false;
+
+        sim.limits.set_bound(0_t, 30_t);
+        expect(fatal(sim.initialize().has_value()));
+        do {
+            expect(fatal(sim.run().has_value()));
+            if (sim.current_time_expired())
+                break;
+            if (fast.value != fast_value) {
+                fast_value = fast.value;
+                fast_edges.push_back(sim.current_time());
+            }
+            if (slow.value != slow_value) {
+                slow_value = slow.value;
+                slow_edges.push_back(sim.current_time());
+            }
+        } while (true);
+
+        expect(fatal(ge(slow_edges.size(), 90u)));
+        expect(fatal(ge(fast_edges.size(), 3 * slow_edges.size() - 2)));
+
+        for (std::size_t i = 0; i != slow_edges.size(); ++i) {
+#ifdef IRRITATOR_FIXED_TIME
+            expect(eq(fast_edges[3 * i], slow_edges[i])) << "edge" << i;
+#else
+            expect(std::abs(irt::time_domain::to_real(fast_edges[3 * i] -
+                                                      slow_edges[i])) < 1e-9)
+              << "edge" << i;
+#endif
+        }
+    };
+
     "clock-refuses-a-null-period"_test = [] {
         irt::simulation sim;
         auto&           clk = sim.alloc<irt::logical_clock>();
