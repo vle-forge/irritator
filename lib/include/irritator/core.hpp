@@ -580,6 +580,14 @@ struct time_domain {
     {
         return static_cast<time>(r);
     }
+
+    /// The duration @c r computed by a model, a root of a polynomial for
+    /// instance, rounded toward +infinity: the event can not occur before the
+    /// date it was computed for. The identity when time is a real.
+    static constexpr time from_real_upward(const real r) noexcept
+    {
+        return static_cast<time>(r);
+    }
 };
 
 /** True for +0 and -0, as std::fpclassify(x) == FP_ZERO but in one
@@ -3034,7 +3042,7 @@ inline time compute_wake_up(real threshold, real value_0, real value_1) noexcept
 
     const auto d = (threshold - value_0) / value_1;
 
-    return d > zero ? time_domain::from_real(d) : time_domain::infinity;
+    return d > zero ? time_domain::from_real_upward(d) : time_domain::infinity;
 }
 
 /// @return The first strictly positive date where @c value_0 + @c value_1 * t
@@ -3065,7 +3073,7 @@ inline time compute_wake_up(real threshold,
     if (x2 > zero and x2 < ret)
         ret = x2;
 
-    return time_domain::from_real(ret);
+    return time_domain::from_real_upward(ret);
 }
 
 /// The bag of the port in this step. The messages are sorted by their values
@@ -3164,9 +3172,9 @@ struct abstract_integrator<1> {
             if (is_zero(u))
                 sigma = time_domain::infinity;
             else if (u > zero)
-                sigma = time_domain::from_real((q + dQ - X) / u);
+                sigma = time_domain::from_real_upward((q + dQ - X) / u);
             else
-                sigma = time_domain::from_real((q - dQ - X) / u);
+                sigma = time_domain::from_real_upward((q - dQ - X) / u);
         }
 
         return success();
@@ -3186,7 +3194,7 @@ struct abstract_integrator<1> {
         X += time_domain::to_real(sigma) * u;
         q     = X;
         sigma = is_zero(u) ? time_domain::infinity
-                           : time_domain::from_real(dQ / std::abs(u));
+                           : time_domain::from_real_upward(dQ / std::abs(u));
 
         return success();
     }
@@ -3339,7 +3347,7 @@ struct abstract_integrator<2> {
                     sig = s;
             }
 
-            sigma = time_domain::from_real(sig);
+            sigma = time_domain::from_real_upward(sig);
 
             if (((X - q) > dQ) || ((q - X) > dQ))
                 sigma = time_domain::zero;
@@ -3357,9 +3365,9 @@ struct abstract_integrator<2> {
         u += mu * sr;
         mq = u;
 
-        sigma = is_zero(mu)
-                  ? time_domain::infinity
-                  : time_domain::from_real(std::sqrt(two * dQ / std::abs(mu)));
+        sigma = is_zero(mu) ? time_domain::infinity
+                            : time_domain::from_real_upward(
+                                std::sqrt(two * dQ / std::abs(mu)));
 
         return success();
     }
@@ -3658,7 +3666,7 @@ struct abstract_integrator<3> {
                 }
             }
 
-            sigma = time_domain::from_real(sig);
+            sigma = time_domain::from_real_upward(sig);
 
             if ((std::abs(X - q)) > dQ)
                 sigma = time_domain::zero;
@@ -3681,7 +3689,7 @@ struct abstract_integrator<3> {
         pq = mu / two;
 
         sigma = is_zero(pu) ? time_domain::infinity
-                            : time_domain::from_real(
+                            : time_domain::from_real_upward(
                                 std::cbrt(std::abs(three * dQ / pu)));
 
         return success();
@@ -5615,8 +5623,8 @@ struct abstract_min_max_hold {
                     }
                     if constexpr (QssLevel == 3) {
                         sigma = curvature_admits_extremum(value[2])
-                                  ? time_domain::from_real(-value[1] /
-                                                           (two * value[2]))
+                                  ? time_domain::from_real_upward(
+                                      -value[1] / (two * value[2]))
                                   : time_domain::infinity;
                     }
                 }
