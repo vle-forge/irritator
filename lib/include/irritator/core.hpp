@@ -6114,7 +6114,14 @@ struct abstract_quantizer {
             }
         }
 
-        const auto new_level = q * std::round(value[0] / q);
+        auto new_level = q * std::round(value[0] / q);
+
+        // Without message, the quantizer wakes up at the date where the value
+        // reaches a boundary. The rounding of this date can stop the value a
+        // hair before the boundary: the level changes anyway, else the crossing
+        // is lost until the next boundary.
+        if (not has and new_level == level)
+            new_level = value[0] > level ? level + q : level - q;
 
         if (not(new_level == level)) {
             level = new_level;
