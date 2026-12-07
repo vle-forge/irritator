@@ -38,3 +38,25 @@ jobs:
     - name: Test
       working-directory: ${{github.workspace}}/build
       run: ctest -VV -C ${{matrix.BUILD_TYPE}} --rerun-failed --output-on-failure
+
+  # irt::time becomes a class without implicit conversion: the build fails
+  # where a time and a value are mixed. The tests stay written with double.
+  strict-time:
+    runs-on: ubuntu-24.04
+
+    steps:
+    - name: Checkout repository and submodule
+      uses: actions/checkout@v7
+      with:
+        submodules: recursive
+
+    - name: Install dependencies
+      run: |
+        sudo apt-get -o Acquire::Retries=5 update
+        sudo apt-get -o Acquire::Retries=5 install -y build-essential gcc-11 g++-11 cmake libglew-dev libglfw3-dev libglx0 libopengl0 libgl1-mesa-dev
+
+    - name: Configure CMake
+      run: cmake -B ${{github.workspace}}/build -DCMAKE_BUILD_TYPE=Debug -DWITH_STRICT_TIME=ON -DWITH_TESTS=OFF
+
+    - name: Build
+      run: cmake --build ${{github.workspace}}/build --config Debug
