@@ -1998,7 +1998,7 @@ static irt::status save_screen_project(
         return mod.files.read([&](const auto& fs, auto) -> irt::status {
             irt::project pj;
             pj.project_file = file;
-            pj.sim.limits.set_bound(0, 1e6);
+            pj.sim.limits.set_bound(irt::time_domain::zero, irt::time{ 1e6 });
             irt_check(pj.set(ids, fs, bench_id));
 
             irt::unique_id_path path;

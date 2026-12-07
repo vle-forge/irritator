@@ -158,7 +158,8 @@ supervisor_model build_supervisor(irt::modeling&           mod,
         mod.files.write([&](auto& fs) {
             irt::project pj;
             pj.project_file = project_file;
-            pj.sim.limits.set_bound(0, cfg.horizon);
+            pj.sim.limits.set_bound(irt::time_domain::zero,
+                                    irt::time_domain::from_real(cfg.horizon));
             irt::fatal::ensure(pj.set(ids, fs, gen_compo).has_value());
             irt::fatal::ensure(pj.save(fs, ids).has_value());
         });
@@ -360,7 +361,7 @@ supervisor_result run_supervisor(const supervisor_config& cfg) noexcept
 
     const auto begin = std::chrono::steady_clock::now();
 
-    pj.sim.limits.set_bound(0, 2);
+    pj.sim.limits.set_bound(irt::time_domain::zero, irt::time{ 2 });
     if (auto ret = pj.simulation_init(mod); not ret) {
         result.error = ret.error();
         return result;
@@ -945,7 +946,8 @@ static policy_supervisor_model build_policy_supervisor(
         mod.files.write([&](auto& fs) {
             irt::project pj;
             pj.project_file = project_file;
-            pj.sim.limits.set_bound(0, horizon);
+            pj.sim.limits.set_bound(irt::time_domain::zero,
+                                    irt::time_domain::from_real(horizon));
             irt::fatal::ensure(pj.set(ids, fs, gen_compo).has_value());
             irt::fatal::ensure(pj.save(fs, ids).has_value());
         });
@@ -1800,7 +1802,8 @@ irt::component_id build_closed_loop(irt::modeling&            mod,
                 auto& c = gen.alloc(irt::dynamics_type::hsm_wrapper);
                 param(c).set_hsm_wrapper(ordinal(projected_gradient));
                 param(c).set_hsm_wrapper(0, marker_fusion,
-                                         1.0 / P::prior_period, 0.0, 1e6);
+                                         1.0 / P::prior_period, 0.0,
+                                         irt::time{ 1e6 });
                 name(c, "c");
                 period_out = { &c, 0 };
                 arrivals_to(c, 0);
@@ -1968,7 +1971,8 @@ closed_loop_result run_closed_loop(closed_loop_model&        m,
 
     // The replication: the seed of the environment and of the projections.
     pj.sim.srcs.seed = 0x9E3779B97F4A7C15ull * (seed + 1u);
-    pj.sim.limits.set_bound(0, horizon);
+    pj.sim.limits.set_bound(irt::time_domain::zero,
+                            irt::time_domain::from_real(horizon));
 
     const auto begin   = std::chrono::steady_clock::now();
     const auto elapsed = [&]() {
@@ -2100,12 +2104,13 @@ closed_loop_result run_closed_loop(closed_loop_model&        m,
     do {
         if (auto ret = pj.sim.run(); not ret) {
             r.error        = ret.error();
-            r.failure_time = pj.sim.current_time();
+            r.failure_time = irt::time_domain::to_real(pj.sim.current_time());
             break;
         }
 
         ++r.steps;
-        const auto t = std::min<double>(pj.sim.current_time(), horizon);
+        const auto t = std::min(
+          irt::time_domain::to_real(pj.sim.current_time()), horizon);
         integrate(t);
         t_prev = t;
         n_prev = queue->size;
@@ -2135,7 +2140,7 @@ closed_loop_result run_closed_loop(closed_loop_model&        m,
 
         if (r.steps >= guard.max_steps or elapsed() >= guard.max_ms) {
             r.zeno         = true;
-            r.failure_time = pj.sim.current_time();
+            r.failure_time = irt::time_domain::to_real(pj.sim.current_time());
             break;
         }
     } while (not pj.sim.current_time_expired());

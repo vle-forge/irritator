@@ -1408,7 +1408,7 @@ struct parameter {
                                i64  i2,
                                real r1,
                                real r2,
-                               real timer) noexcept;
+                               time timer) noexcept;
 
     parameter& set_queue(real sigma) noexcept;
 

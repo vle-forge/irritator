@@ -42,7 +42,7 @@ irt::status save_project(irt::modeling&          mod,
         return mod.files.read([&](const auto& fs, auto) -> irt::status {
             irt::project pj;
             pj.project_file = file;
-            pj.sim.limits.set_bound(0, 2000);
+            pj.sim.limits.set_bound(irt::time_domain::zero, irt::time{ 2000 });
             irt_check(pj.set(ids, fs, top));
 
             for (const auto child : observed_children) {
