@@ -39,9 +39,47 @@ struct chunk_header {
     model_id mdl_id;
 };
 
-// The raw samples are written as they are in memory: the dates must stay f64.
-static_assert(sizeof(time) == sizeof(f64) and
-              std::is_trivially_copyable_v<raw_sample>);
+/// A raw sample in the @c .irb file: the date is f64 whatever the type of time.
+struct irb_sample {
+    f64  t;
+    real value;
+    real slope;
+    real curvature;
+};
+
+static_assert(sizeof(irb_sample) == 4 * sizeof(f64));
+
+static irb_sample to_irb_sample(const raw_sample& s) noexcept
+{
+    return irb_sample{ .t         = time_domain::to_real(s.t),
+                       .value     = s.value,
+                       .slope     = s.slope,
+                       .curvature = s.curvature };
+}
+
+static raw_sample from_irb_sample(const irb_sample& s) noexcept
+{
+    return raw_sample(time_domain::from_real(s.t), s.value, s.slope,
+                      s.curvature);
+}
+
+static bool write_irb_samples(std::FILE*                        out,
+                              const std::span<const raw_sample> raws) noexcept
+{
+    constexpr std::size_t         block = 256;
+    std::array<irb_sample, block> buffer;
+
+    for (std::size_t i = 0; i < raws.size(); i += block) {
+        const auto n = std::min(block, raws.size() - i);
+        for (std::size_t j = 0; j != n; ++j)
+            buffer[j] = to_irb_sample(raws[i + j]);
+
+        if (std::fwrite(buffer.data(), sizeof(irb_sample), n, out) != n)
+            return false;
+    }
+
+    return true;
+}
 
 struct irtb_files {
     file json_file;
@@ -739,8 +777,7 @@ status project::observation_files::consume(
 
     auto* const out = bin_irtb.to_file();
     if (std::fwrite(&header, sizeof(header), 1, out) != 1 or
-        std::fwrite(raws.data(), sizeof(raw_sample), raws.size(), out) !=
-          raws.size()) {
+        not write_irb_samples(out, raws)) {
         log(log_level::error,
             std::string_view("project: fail to write binary data"));
         return make_error(simulation_errc::file_write_error);
@@ -926,6 +963,7 @@ status write_observations_csv(const path& irb,
     };
 
     constexpr std::size_t block = 4096;
+    vector<irb_sample>    records(block);
     vector<raw_sample>    samples(block);
     chunk_header          header;
 
@@ -944,8 +982,11 @@ status write_observations_csv(const path& irb,
         for (u64 left = header.n_rows; left > 0;) {
             const auto n = static_cast<std::size_t>(std::min<u64>(left, block));
 
-            if (std::fread(samples.data(), sizeof(raw_sample), n, fin) != n)
+            if (std::fread(records.data(), sizeof(irb_sample), n, fin) != n)
                 return make_error(simulation_errc::file_eof_error);
+
+            std::transform(records.begin(), records.begin() + n,
+                           samples.begin(), from_irb_sample);
 
             if (r) {
                 // A sample is final only when a later date is known: the last

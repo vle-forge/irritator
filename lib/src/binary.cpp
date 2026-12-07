@@ -44,31 +44,22 @@ namespace irt {
 // Trivial structures without padding and with floating point members: the
 // author guarantees the layout (see binary_raw_layout).
 template<>
-inline constexpr bool binary_raw_layout<raw_sample> = true;
-
-template<>
-inline constexpr bool binary_raw_layout<resampled_sample> = true;
-
-template<>
 inline constexpr bool binary_raw_layout<parameter> = true;
 
 template<>
 inline constexpr bool binary_raw_layout<message> = true;
 
-template<>
-inline constexpr bool binary_raw_layout<dated_message> = true;
-
 static_assert(sizeof(message) == 3 * sizeof(real));
-static_assert(sizeof(dated_message) == sizeof(time) + sizeof(message));
-static_assert(binary_raw<message> and binary_raw<dated_message>);
-// The dates are written as they are in memory: they must stay f64.
-static_assert(sizeof(time) == sizeof(f64));
-static_assert(sizeof(raw_sample) == sizeof(time) + 3 * sizeof(real));
-static_assert(sizeof(resampled_sample) == sizeof(time) + sizeof(real));
+static_assert(binary_raw<message>);
 static_assert(sizeof(parameter) ==
               4 * sizeof(real) + 4 * sizeof(i64));
-static_assert(binary_raw<raw_sample> and binary_raw<resampled_sample> and
-              binary_raw<parameter>);
+static_assert(binary_raw<parameter>);
+
+// The structures with a date are written field by field: the date is converted
+// to f64 whatever the type of time. They are always serialized one element at
+// a time, so the bytes are those of a block of f64.
+static_assert(not binary_raw<dated_message> and not binary_raw<raw_sample> and
+              not binary_raw<resampled_sample>);
 
 // input_port is three integers without padding: a block of bytes.
 static_assert(binary_raw<input_port>);
@@ -340,6 +331,24 @@ void binary_serialize(Ar& ar, time& t) noexcept
 
     if constexpr (Ar::is_reader)
         t = time_domain::from_real(value);
+}
+
+template<typename Ar>
+void binary_serialize(Ar& ar, dated_message& m) noexcept
+{
+    ar(m.date, m.msg);
+}
+
+template<typename Ar>
+void binary_serialize(Ar& ar, raw_sample& s) noexcept
+{
+    ar(s.t, s.value, s.slope, s.curvature);
+}
+
+template<typename Ar>
+void binary_serialize(Ar& ar, resampled_sample& s) noexcept
+{
+    ar(s.t, s.value);
 }
 
 template<typename Ar>
