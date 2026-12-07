@@ -90,6 +90,20 @@ bool InputReal(const char*         label,
     }
 }
 
+/// Edits a date or a duration as a double.
+inline bool InputTime(const char*         label,
+                      irt::time*          v,
+                      const char*         format = "%.6f",
+                      ImGuiInputTextFlags flags  = 0)
+{
+    auto value = irt::time_domain::to_real(*v);
+    if (not InputDouble(label, &value, 0.0, 0.0, format, flags))
+        return false;
+
+    *v = irt::time_domain::from_real(value);
+    return true;
+}
+
 template<std::size_t Length>
 bool InputSmallString(const char*                label,
                       irt::small_string<Length>& string,

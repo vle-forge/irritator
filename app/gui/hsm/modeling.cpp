@@ -1494,7 +1494,7 @@ void hsm_component_editor_data::restart_test() noexcept
     auto& exec = m_test.exec;
 
     m_test.log.clear();
-    m_test.t       = 0;
+    m_test.t       = time_domain::zero;
     m_test.running = false;
 
     if (m_hsm.machine.find_error() != simulation_errc::none or

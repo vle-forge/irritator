@@ -264,8 +264,10 @@ private:
     {
         if (begin.has_value() or duration.has_value())
             pj.sim.limits.set_duration(
-              begin.value_or(pj.sim.limits.begin()),
-              duration.value_or(pj.sim.limits.duration()));
+              begin ? irt::time_domain::from_real(*begin)
+                    : pj.sim.limits.begin(),
+              duration ? irt::time_domain::from_real(*duration)
+                       : pj.sim.limits.duration());
 
         if (irt::is_defined(output_dir))
             pj.observation_dir = output_dir;

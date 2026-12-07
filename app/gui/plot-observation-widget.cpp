@@ -18,17 +18,18 @@ static void show_discrete_plot_line(
     ImPlotSpec spec;
     spec.LineWeight = 1.f;
     spec.MarkerSize = 6.f;
-    spec.Stride     = sizeof(resampled_sample);
 
     switch (options) {
     case plot_type_options::line:
-        ImPlot::PlotStairs(name, &lbuf[0].t, &lbuf[0].value,
-                           static_cast<int>(lbuf.size()), spec);
+        ImPlot::PlotStairsG(name, resampled_sample_point,
+                            resampled_sample_data(lbuf),
+                            static_cast<int>(lbuf.size()), spec);
         break;
 
     case plot_type_options::dash:
-        ImPlot::PlotBars(name, &lbuf[0].t, &lbuf[0].value,
-                         static_cast<int>(lbuf.size()), 1.5, spec);
+        ImPlot::PlotBarsG(name, resampled_sample_point,
+                          resampled_sample_data(lbuf),
+                          static_cast<int>(lbuf.size()), 1.5, spec);
         break;
 
     default:
@@ -44,17 +45,18 @@ static void show_continuous_plot_line(
     ImPlotSpec spec;
     spec.LineWeight = 1.f;
     spec.MarkerSize = 6.f;
-    spec.Stride     = sizeof(resampled_sample);
 
     switch (options) {
     case plot_type_options::line:
-        ImPlot::PlotLine(name, &lbuf[0].t, &lbuf[0].value,
-                         static_cast<int>(lbuf.size()), spec);
+        ImPlot::PlotLineG(name, resampled_sample_point,
+                          resampled_sample_data(lbuf),
+                          static_cast<int>(lbuf.size()), spec);
         break;
 
     case plot_type_options::dash:
-        ImPlot::PlotScatter(name, &lbuf[0].t, &lbuf[0].value,
-                            static_cast<int>(lbuf.size()), spec);
+        ImPlot::PlotScatterG(name, resampled_sample_point,
+                             resampled_sample_data(lbuf),
+                             static_cast<int>(lbuf.size()), spec);
         break;
 
     default:

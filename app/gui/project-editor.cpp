@@ -937,8 +937,9 @@ static void show_subplots(application&       app,
 {
     if (ImPlot::BeginPlot(vobs.name.c_str(), sub_obs_size)) {
         ImPlot::SetupLegend(ImPlotLocation_NorthWest);
-        ImPlot::SetupAxisLimits(ImAxis_X1, ed.pj.sim.limits.begin(),
-                                ed.pj.sim.limits.end());
+        ImPlot::SetupAxisLimits(ImAxis_X1,
+                                time_domain::to_real(ed.pj.sim.limits.begin()),
+                                time_domain::to_real(ed.pj.sim.limits.end()));
         ImPlot::SetupFinish();
 
         for (const auto id : vobs.subs) {
@@ -1103,9 +1104,10 @@ static void show_component_observations(application&    app,
                   get_index(sim_ed.pj.variable_observers.get_id(vobs)));
                 if (ImPlot::BeginPlot(vobs.name.c_str(), sub_obs_size)) {
                     ImPlot::SetupLegend(ImPlotLocation_NorthWest);
-                    ImPlot::SetupAxisLimits(ImAxis_X1,
-                                            sim_ed.pj.sim.limits.begin(),
-                                            sim_ed.pj.sim.limits.end());
+                    ImPlot::SetupAxisLimits(
+                      ImAxis_X1,
+                      time_domain::to_real(sim_ed.pj.sim.limits.begin()),
+                      time_domain::to_real(sim_ed.pj.sim.limits.end()));
                     ImPlot::SetupAxis(ImAxis_Y1, vobs.name.c_str(),
                                       ImPlotAxisFlags_AutoFit |
                                         ImPlotAxisFlags_RangeFit);
@@ -1171,12 +1173,12 @@ static void show_component_observations(application&    app,
                                 ImPlotSpec spec;
                                 spec.LineWeight = 1.f;
                                 spec.MarkerSize = 6.f;
-                                spec.Stride     = sizeof(resampled_sample);
                                 spec.Flags      = ImPlotLineFlags_SkipNaN;
 
-                                ImPlot::PlotLine(
+                                ImPlot::PlotLineG(
                                   format_n<64>("{}", idx).c_str(),
-                                  &data->values[0].t, &data->values[0].value,
+                                  resampled_sample_point,
+                                  resampled_sample_data(data->values),
                                   length(data->values), spec);
                             }
                         }

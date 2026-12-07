@@ -719,7 +719,7 @@ static void show_complete_player(application& app, project_editor& ed) noexcept
     }
     ImGui::EndDisabled();
 
-    if (std::isfinite(c.shown.end) and c.shown.end > c.shown.begin) {
+    if (time_domain::is_finite(c.shown.end) and c.shown.end > c.shown.begin) {
         const auto ratio = (c.shown.t - c.shown.begin) /
                            (c.shown.end - c.shown.begin);
 
@@ -790,7 +790,7 @@ static bool show_project_simulation_settings(application&    app,
     auto up     = 0;
     auto begin  = ed.pj.sim.limits.begin();
     auto end    = ed.pj.sim.limits.end();
-    auto is_inf = std::isinf(end);
+    auto is_inf = time_domain::is_infinity(end);
 
     name_str name = ed.pj.name;
     if (ImGui::InputFilteredString("Name", name,
@@ -853,15 +853,15 @@ static bool show_project_simulation_settings(application&    app,
         }
     });
 
-    if (ImGui::InputReal("Begin", &begin))
+    if (ImGui::InputTime("Begin", &begin))
         ed.pj.sim.limits.set_bound(begin, end);
 
     if (ImGui::Checkbox("No time limit", &is_inf))
-        ed.pj.sim.limits.set_bound(begin,
-                                   is_inf ? time_domain::infinity : 100.);
+        ed.pj.sim.limits.set_bound(
+          begin, is_inf ? time_domain::infinity : time_domain::from_real(100.));
 
     ImGui::BeginDisabled(is_inf);
-    if (ImGui::InputReal("End", &end))
+    if (ImGui::InputTime("End", &end))
         ed.pj.sim.limits.set_bound(begin, end);
     ImGui::EndDisabled();
 

@@ -171,6 +171,22 @@ private:
     bool scroll_to_bottom = false;
 };
 
+/// The ImPlot getter (@c PlotLineG for instance) of a span of
+/// @c resampled_sample: the dates are not always stored as double.
+inline ImPlotPoint resampled_sample_point(int idx, void* data) noexcept
+{
+    const auto& s = static_cast<const resampled_sample*>(data)[idx];
+
+    return ImPlotPoint(time_domain::to_real(s.t), s.value);
+}
+
+/// The @c user_data of @c resampled_sample_point().
+inline void* resampled_sample_data(
+  const std::span<const resampled_sample> samples) noexcept
+{
+    return const_cast<resampled_sample*>(samples.data());
+}
+
 class plot_observation_widget
 {
 public:
@@ -615,7 +631,7 @@ private:
         hierarchical_state_machine::execution     exec;
         small_ring_buffer<small_string<127>, 128> log;
         std::array<real, 4>                       inputs  = { 1, 1, 1, 1 };
-        time                                      t       = 0;
+        time                                      t       = time_domain::zero;
         bool                                      running = false;
     };
 

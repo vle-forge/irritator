@@ -18,11 +18,10 @@ static void plot(const plot_copy& p) noexcept
         ImPlotSpec spec;
         spec.LineWeight = 1.f;
         spec.MarkerSize = 6.f;
-        spec.Stride     = sizeof(resampled_sample);
 
-        ImPlot::PlotLine(p.name.c_str(), &p.linear_outputs[0].t,
-                         &p.linear_outputs[0].value,
-                         static_cast<int>(p.linear_outputs.size()), spec);
+        ImPlot::PlotLineG(p.name.c_str(), resampled_sample_point,
+                          resampled_sample_data(p.linear_outputs),
+                          static_cast<int>(p.linear_outputs.size()), spec);
 
     } break;
 
@@ -30,11 +29,10 @@ static void plot(const plot_copy& p) noexcept
         ImPlotSpec spec;
         spec.LineWeight = 1.f;
         spec.MarkerSize = 6.f;
-        spec.Stride     = sizeof(resampled_sample);
 
-        ImPlot::PlotScatter(p.name.c_str(), &p.linear_outputs[0].t,
-                            &p.linear_outputs[0].value,
-                            static_cast<int>(p.linear_outputs.size()), spec);
+        ImPlot::PlotScatterG(p.name.c_str(), resampled_sample_point,
+                             resampled_sample_data(p.linear_outputs),
+                             static_cast<int>(p.linear_outputs.size()), spec);
     } break;
 
     default:

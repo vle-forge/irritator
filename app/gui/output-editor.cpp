@@ -142,7 +142,7 @@ static void write(const project_editor&           ed,
     ofs << "t," << vobs.subs.template get<name_str>(id).sv() << '\n';
 
     for (const auto& v : ed.sim_player.curves.get(obs_id))
-        ofs << v.t << ',' << v.value << '\n';
+        ofs << time_domain::to_real(v.t) << ',' << v.value << '\n';
 }
 
 static void write(const project_editor&           ed,
@@ -184,7 +184,7 @@ static void write(std::ofstream& ofs, const plot_copy& p) noexcept
     ofs << "t," << p.name.sv() << '\n';
 
     for (auto& v : p.linear_outputs)
-        ofs << v.t << ',' << v.value << '\n';
+        ofs << time_domain::to_real(v.t) << ',' << v.value << '\n';
 }
 
 static void write(application&       app,
