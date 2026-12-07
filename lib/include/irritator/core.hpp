@@ -524,6 +524,9 @@ public:
         return a.m_value / b.m_value;
     }
 
+    /// Formats a time with fmt as its value.
+    friend constexpr real format_as(const time t) noexcept { return t.m_value; }
+
     friend constexpr bool operator==(time, time) noexcept  = default;
     friend constexpr auto operator<=>(time, time) noexcept = default;
 
@@ -1467,12 +1470,12 @@ enum class buffer_status : u8 {
 struct raw_sample {
     constexpr raw_sample() noexcept = default;
 
-    constexpr raw_sample(const real t_, const real value_) noexcept
+    constexpr raw_sample(const time t_, const real value_) noexcept
       : t(t_)
       , value(value_)
     {}
 
-    constexpr raw_sample(const real t_,
+    constexpr raw_sample(const time t_,
                          const real value_,
                          const real slope_) noexcept
       : t(t_)
@@ -1480,7 +1483,7 @@ struct raw_sample {
       , slope(slope_)
     {}
 
-    constexpr raw_sample(const real t_,
+    constexpr raw_sample(const time t_,
                          const real value_,
                          const real slope_,
                          const real curvature_) noexcept
@@ -1490,7 +1493,7 @@ struct raw_sample {
       , curvature(curvature_)
     {}
 
-    real t         = zero;
+    time t         = time_domain::zero;
     real value     = zero;
     real slope     = zero; // 1st derivative (QSS2+)
     real curvature = zero; // 2nd derivative (QSS3)
@@ -1499,12 +1502,12 @@ struct raw_sample {
 struct resampled_sample {
     resampled_sample() noexcept = default;
 
-    resampled_sample(const real t_, const real value_) noexcept
+    resampled_sample(const time t_, const real value_) noexcept
       : t(t_)
       , value(value_)
     {}
 
-    real t     = zero;
+    time t     = time_domain::zero;
     real value = zero;
 };
 
@@ -1517,7 +1520,7 @@ public:
 
     real evaluate(const raw_sample& a,
                   const raw_sample& b,
-                  real              t) const noexcept
+                  const time        t) const noexcept
     {
         switch (m_order) {
         case interpolate_type::none:
@@ -1536,7 +1539,7 @@ public:
         return b.value;
     }
 
-    real extrapolate(const raw_sample& a, const real t) const noexcept
+    real extrapolate(const raw_sample& a, const time t) const noexcept
     {
         switch (m_order) {
         case interpolate_type::none:
@@ -1546,7 +1549,7 @@ public:
             return a.value;
 
         case interpolate_type::qss2: {
-            const auto dt = t - a.t;
+            const auto dt = time_domain::to_real(t - a.t);
 
             return a.value + a.slope * dt;
         }
@@ -1564,10 +1567,10 @@ private:
 
     static real linear(const raw_sample& a,
                        const raw_sample& b,
-                       real              t) noexcept
+                       const time        t) noexcept
     {
         const auto h = b.t - a.t;
-        if (h <= 0.0)
+        if (h <= time_domain::zero)
             return a.value;
 
         if (t <= a.t)
@@ -1582,14 +1585,13 @@ private:
 
     static real hermite_cubic(const raw_sample& a,
                               const raw_sample& b,
-                              real              t) noexcept
+                              const time        t) noexcept
     {
-        const auto h = b.t - a.t;
-
-        if (h <= 0.0)
+        if (b.t <= a.t)
             return a.value;
 
-        const auto u  = (t - a.t) / h;
+        const auto h  = time_domain::to_real(b.t - a.t);
+        const auto u  = time_domain::to_real(t - a.t) / h;
         const auto u2 = u * u;
         const auto u3 = u2 * u;
 
@@ -1602,9 +1604,9 @@ private:
                h11 * h * b.slope;
     }
 
-    static double taylor_quadratic(const raw_sample& a, double t) noexcept
+    static real taylor_quadratic(const raw_sample& a, const time t) noexcept
     {
-        const auto dt = t - a.t;
+        const auto dt = time_domain::to_real(t - a.t);
 
         return a.value + a.slope * dt + 0.5 * a.curvature * dt * dt;
     }
@@ -1680,7 +1682,7 @@ private:
     }
 
     model_id          m_model  = undefined<model_id>();
-    real              m_last_t = -std::numeric_limits<real>::infinity();
+    time              m_last_t = time_domain::negative_infinity;
     std::atomic<real> m_last_value{ zero };
 
     circular_buffer<raw_sample, raw_buffer_size> m_raw;
@@ -1701,25 +1703,25 @@ public:
     friend struct binary_access;
 
     resampler() noexcept;
-    resampler(const real dt, const interpolate_type order) noexcept;
+    resampler(const time dt, const interpolate_type order) noexcept;
 
     /// Call periodically (e.g. once per UI refresh, or once per completed
     /// global simulation step) for this model. Drains everything currently
     /// available in raw_buffer, confirms the pending point once `now` has
     /// passed it, and -- if `now` is +infinity -- finalizes the series
     /// (equivalent of the former flush(+infinity)).
-    void tick(observer& obs, const real now) noexcept;
+    void tick(observer& obs, const time now) noexcept;
 
     /// Same as the other @c tick() with samples read elsewhere (an @c .irb
     /// file).
-    void tick(std::span<const raw_sample> samples, const real now) noexcept;
+    void tick(std::span<const raw_sample> samples, const time now) noexcept;
 
     /// Forgets the pending point, the anchor and the outputs (the series is
     /// restarted); keeps the parameters (dt, interpolation). Use it when the
     /// simulation is initialized again.
     void reset() noexcept;
 
-    real             time_step() const noexcept { return m_dt; }
+    time             time_step() const noexcept { return m_dt; }
     interpolate_type interpolation() const noexcept { return m_interp.order(); }
 
     /// The raw samples read since the last @c clear_outputs().
@@ -1758,17 +1760,17 @@ private:
     void ingest(const raw_sample& s) noexcept;
     void commit_pending() noexcept;
     void finalize() noexcept;
-    void advance(const real now) noexcept;
+    void advance(const time now) noexcept;
 
-    void push_resampled(double t, double value) noexcept;
+    void push_resampled(const time t, const real value) noexcept;
 
     vector<resampled_sample> m_batch;
     vector<raw_sample>       m_raw_batch;
     u64                      m_point_count = 0;
     u64                      m_raw_count   = 0;
-    real                     m_dt;
-    real                     m_next_sample_time  = 0.0;
-    real                     m_last_pushed_value = 0.0;
+    time                     m_dt;
+    time                     m_next_sample_time  = time_domain::zero;
+    real                     m_last_pushed_value = zero;
     raw_sample               m_pending{};
     raw_sample               m_prev{};
 

@@ -19,7 +19,8 @@ static auto init_or_reuse_observer(project&               pj,
     if (auto* obs = pj.sim.observers.try_to_get(mdl.obs_id)) {
         obs->reset();
     } else {
-        if (const auto ret = pj.sim.observe(mdl, timestep.to_double());
+        if (const auto ret = pj.sim.observe(
+              mdl, time_domain::from_real(timestep.to_double()));
             ret.has_error()) {
             log(log_level::error, [&](auto& m) {
                 format(m, "graph-observation: fail to observe a model {}\n",

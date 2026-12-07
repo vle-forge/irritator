@@ -34,21 +34,21 @@ buffer_status observer::observe(const raw_sample& s) noexcept
 void observer::reset() noexcept
 {
     m_raw.clear();
-    m_last_t = -std::numeric_limits<real>::infinity();
+    m_last_t = time_domain::negative_infinity;
     m_last_value.store(zero, std::memory_order_relaxed);
 }
 
 resampler::resampler() noexcept
-  : m_dt(1)
+  : m_dt{ 1 }
   , m_interp(interpolate_type::none)
 {}
 
-resampler::resampler(const real dt, const interpolate_type order) noexcept
+resampler::resampler(const time dt, const interpolate_type order) noexcept
   : m_dt(dt)
   , m_interp(order)
 {}
 
-void resampler::tick(observer& obs, const real now) noexcept
+void resampler::tick(observer& obs, const time now) noexcept
 {
     raw_sample s;
     while (obs.raw_buffer().pop(s))
@@ -58,7 +58,7 @@ void resampler::tick(observer& obs, const real now) noexcept
 }
 
 void resampler::tick(std::span<const raw_sample> samples,
-                     const real                  now) noexcept
+                     const time                  now) noexcept
 {
     for (const auto& s : samples)
         ingest(s);
@@ -66,14 +66,14 @@ void resampler::tick(std::span<const raw_sample> samples,
     advance(now);
 }
 
-void resampler::advance(const real now) noexcept
+void resampler::advance(const time now) noexcept
 {
     if (m_has_pending && now > m_pending.t) {
         commit_pending();
         m_has_pending = false;
     }
 
-    if (std::isinf(now))
+    if (time_domain::is_infinity(now))
         finalize();
 }
 
@@ -83,8 +83,8 @@ void resampler::reset() noexcept
     m_raw_batch.clear();
     m_point_count       = 0;
     m_raw_count         = 0;
-    m_next_sample_time  = 0.0;
-    m_last_pushed_value = 0.0;
+    m_next_sample_time  = time_domain::zero;
+    m_last_pushed_value = zero;
     m_pending           = raw_sample{};
     m_prev              = raw_sample{};
     m_has_pending       = false;
@@ -127,7 +127,7 @@ void resampler::commit_pending() noexcept
     }
 
     while (m_next_sample_time <= m_pending.t) {
-        double v = m_interp.evaluate(m_prev, m_pending, m_next_sample_time);
+        const auto v = m_interp.evaluate(m_prev, m_pending, m_next_sample_time);
         push_resampled(m_next_sample_time, v);
         m_next_sample_time += m_dt;
     }
@@ -142,22 +142,22 @@ void resampler::finalize() noexcept
         m_has_pending = false;
     }
 
-    if (!m_has_prev || std::isinf(m_next_sample_time))
+    if (!m_has_prev || time_domain::is_infinity(m_next_sample_time))
         return;
 
     while (m_next_sample_time <= m_prev.t) {
-        double v = m_interp.extrapolate(m_prev, m_next_sample_time);
+        const auto v = m_interp.extrapolate(m_prev, m_next_sample_time);
         push_resampled(m_next_sample_time, v);
         m_next_sample_time += m_dt;
     }
 
     push_resampled(m_prev.t, m_prev.value);
-    m_next_sample_time = std::numeric_limits<double>::infinity();
+    m_next_sample_time = time_domain::infinity;
 }
 
 // Dedup: identical value since last publish -> skip (reader fills the
 // gap).
-void resampler::push_resampled(double t, double value) noexcept
+void resampler::push_resampled(const time t, const real value) noexcept
 {
     if (m_has_last_pushed && value == m_last_pushed_value)
         return;

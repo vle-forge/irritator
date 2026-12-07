@@ -34,10 +34,14 @@ struct irb_header {
 /// A chunk of the @c .irb file: @c n_rows raw samples of the model.
 struct chunk_header {
     u64      n_rows;
-    real     t_min;
-    real     t_max;
+    f64      t_min;
+    f64      t_max;
     model_id mdl_id;
 };
+
+// The raw samples are written as they are in memory: the dates must stay f64.
+static_assert(sizeof(time) == sizeof(f64) and
+              std::is_trivially_copyable_v<raw_sample>);
 
 struct irtb_files {
     file json_file;
@@ -726,10 +730,12 @@ status project::observation_files::consume(
     if (raws.empty())
         return success();
 
-    const auto header = chunk_header{ .n_rows = raws.size(),
-                                      .t_min  = raws.front().t,
-                                      .t_max  = raws.back().t,
-                                      .mdl_id = batch.obs.model() };
+    const auto header = chunk_header{
+        .n_rows = raws.size(),
+        .t_min  = time_domain::to_real(raws.front().t),
+        .t_max  = time_domain::to_real(raws.back().t),
+        .mdl_id = batch.obs.model()
+    };
 
     auto* const out = bin_irtb.to_file();
     if (std::fwrite(&header, sizeof(header), 1, out) != 1 or
@@ -776,7 +782,7 @@ status project::close_observations() noexcept
 /// A model of the manifest. Without time step, the raw samples are written.
 struct manifest_model {
     name_str         name;
-    real             dt            = zero;
+    time             dt            = time_domain::zero;
     interpolate_type interpolation = interpolate_type::none;
 };
 
@@ -834,7 +840,7 @@ static manifest_models read_manifest(const path& manifest) noexcept
 
         if (dt != doc.MemberEnd() and dt->value.IsNumber() and
             dt->value.GetDouble() > 0.0)
-            m.dt = dt->value.GetDouble();
+            m.dt = time_domain::from_real(dt->value.GetDouble());
 
         if (interp != doc.MemberEnd() and interp->value.IsString())
             m.interpolation = to_interpolate_type(std::string_view(
@@ -875,7 +881,7 @@ status write_observations_csv(const path& irb,
     // keeps its series going from one chunk to the next.
     table<u64, resampler> samplers;
     for (const auto& m : models.data)
-        if (m.value.dt > zero)
+        if (m.value.dt > time_domain::zero)
             samplers.data.emplace_back(
               m.id, resampler(m.value.dt, m.value.interpolation));
     samplers.sort();

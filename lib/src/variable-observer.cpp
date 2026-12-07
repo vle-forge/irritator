@@ -28,7 +28,8 @@ status variable_observer::init(project& pj) noexcept
                     return make_error(
                       simulation_errc::observers_container_full);
 
-                irt_check(pj.sim.observe(*mdl, timestep.to_double()));
+                irt_check(pj.sim.observe(
+                  *mdl, time_domain::from_real(timestep.to_double())));
             }
 
             subs.get<observer_id>(id) = mdl->obs_id;

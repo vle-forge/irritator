@@ -61,8 +61,10 @@ inline constexpr bool binary_raw_layout<dated_message> = true;
 static_assert(sizeof(message) == 3 * sizeof(real));
 static_assert(sizeof(dated_message) == 4 * sizeof(real));
 static_assert(binary_raw<message> and binary_raw<dated_message>);
-static_assert(sizeof(raw_sample) == 4 * sizeof(real));
-static_assert(sizeof(resampled_sample) == 2 * sizeof(real));
+// The dates are written as they are in memory: they must stay f64.
+static_assert(sizeof(time) == sizeof(f64));
+static_assert(sizeof(raw_sample) == sizeof(time) + 3 * sizeof(real));
+static_assert(sizeof(resampled_sample) == sizeof(time) + sizeof(real));
 static_assert(sizeof(parameter) ==
               4 * sizeof(real) + 4 * sizeof(i64));
 static_assert(binary_raw<raw_sample> and binary_raw<resampled_sample> and
@@ -1754,8 +1756,8 @@ struct binary_access {
     template<typename Ar>
     static void io_snapshot(Ar& ar, simulation& sim) noexcept
     {
-        real t    = 0.0;
-        real last = 0.0;
+        time t    = time_domain::zero;
+        time last = time_domain::zero;
 
         if constexpr (Ar::is_writer) {
             t    = sim.t.load(std::memory_order_acquire);
