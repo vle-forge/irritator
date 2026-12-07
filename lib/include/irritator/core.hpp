@@ -1948,12 +1948,16 @@ private:
     time m_end   = 100;
 
 public:
-    constexpr void set_bound(const double begin_, const double end_) noexcept;
-    constexpr void set_duration(const double begin_,
-                                const double end_) noexcept;
+    /// Assigns the bounds if @c begin_ is finite and lower than @c end_,
+    /// otherwise nothing changes. @c end_ can be infinite.
+    bool set_bound(const time begin_, const time end_) noexcept;
 
-    /// @return true if @c value if the value exceeds the @c m_end value.
-    constexpr bool expired(const double value) const noexcept;
+    /// Assigns the bounds if @c begin_ is finite and @c duration_ positive,
+    /// otherwise nothing changes. @c duration_ can be infinite.
+    bool set_duration(const time begin_, const time duration_) noexcept;
+
+    /// @return true if @c value reaches the end.
+    constexpr bool expired(const time value) const noexcept;
 
     constexpr time duration() const noexcept;
     constexpr time begin() const noexcept;
@@ -10542,37 +10546,37 @@ inline bool scheduller<A>::empty() const noexcept
 // simulation
 //
 
-inline constexpr void time_limit::set_bound(const double begin_,
-                                            const double end_) noexcept
+inline bool time_limit::set_bound(const time begin_, const time end_) noexcept
 {
-    if (begin_ < end_) {
-        if (not std::isinf(begin_))
-            m_begin = begin_;
+    if (not std::isfinite(begin_) or not(begin_ < end_))
+        return false;
 
-        if (not std::isnan(end_))
-            m_end = end_;
-    }
+    m_begin = begin_;
+    m_end   = end_;
+
+    return true;
 }
 
-inline constexpr void time_limit::set_duration(const double begin_,
-                                               const double duration_) noexcept
+inline bool time_limit::set_duration(const time begin_,
+                                     const time duration_) noexcept
 {
-    if (duration_ > 0) {
-        if (not std::isinf(begin_)) {
-            m_begin = begin_;
-            m_end   = begin_ + duration_;
-        }
-    }
+    if (not std::isfinite(begin_) or not(duration_ > time_domain<time>::zero))
+        return false;
+
+    m_begin = begin_;
+    m_end   = begin_ + duration_;
+
+    return true;
 }
 
-inline constexpr bool time_limit::expired(const double value) const noexcept
+inline constexpr bool time_limit::expired(const time value) const noexcept
 {
     return not(value < m_end);
 }
 
 inline constexpr time time_limit::duration() const noexcept
 {
-    return std::isinf(m_end) ? time_domain<time>::infinity : m_end - m_begin;
+    return m_end - m_begin;
 }
 
 inline constexpr time time_limit::begin() const noexcept { return m_begin; }

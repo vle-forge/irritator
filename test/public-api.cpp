@@ -1087,6 +1087,46 @@ int main()
           not irt::is_zero(std::numeric_limits<double>::quiet_NaN()));
     };
 
+    "time-limit"_test = [] {
+        using td        = irt::time_domain<irt::time>;
+        const auto nan  = std::numeric_limits<irt::time>::quiet_NaN();
+        const auto same = [](const irt::time_limit& l, irt::time b,
+                             irt::time e) {
+            return l.begin() == b and l.end() == e;
+        };
+
+        irt::time_limit l;
+        expect(l.set_bound(1.0, 5.0));
+        expect(same(l, 1.0, 5.0));
+        expect(eq(l.duration(), 4.0));
+        expect(not l.expired(4.9));
+        expect(l.expired(5.0));
+
+        expect(not l.set_bound(td::negative_infinity, 10.0));
+        expect(not l.set_bound(td::infinity, td::infinity));
+        expect(not l.set_bound(nan, 10.0));
+        expect(not l.set_bound(0.0, nan));
+        expect(not l.set_bound(5.0, 5.0));
+        expect(not l.set_bound(6.0, 5.0));
+        expect(same(l, 1.0, 5.0));
+
+        expect(l.set_bound(2.0, td::infinity));
+        expect(same(l, 2.0, td::infinity));
+        expect(l.duration() == td::infinity);
+        expect(not l.expired(1e300));
+
+        expect(not l.set_duration(nan, 1.0));
+        expect(not l.set_duration(td::negative_infinity, 1.0));
+        expect(not l.set_duration(0.0, 0.0));
+        expect(not l.set_duration(0.0, nan));
+        expect(same(l, 2.0, td::infinity));
+
+        expect(l.set_duration(3.0, 2.0));
+        expect(same(l, 3.0, 5.0));
+        expect(l.set_duration(3.0, td::infinity));
+        expect(same(l, 3.0, td::infinity));
+    };
+
     "path: extensions of the observation files"_test = [] {
         using irt::file_type;
 

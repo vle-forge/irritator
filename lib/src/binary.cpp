@@ -1958,10 +1958,7 @@ struct binary_access {
         ar(begin, end);
 
         if constexpr (Ar::is_reader) {
-            sim.limits.set_bound(begin, end);
-
-            // NaN and an interval that set_bound changed are errors.
-            if (not(sim.limits.begin() == begin and sim.limits.end() == end))
+            if (not sim.limits.set_bound(begin, end))
                 ar.fail();
         }
     }
