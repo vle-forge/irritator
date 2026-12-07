@@ -2331,7 +2331,7 @@ static expected<std::pair<tree_node_id, component_id>> set_project_from_hsm(
     sc.pj.sim.parameters[mdl_idx]
       .set_hsm_wrapper(ordinal(*sim_hsm_id))
       .set_hsm_wrapper(com_hsm->i1, com_hsm->i2, com_hsm->r1, com_hsm->r2,
-                       com_hsm->timeout);
+                       time_domain::to_real(com_hsm->timeout));
 
     if (const auto* srcs_mod_to_sim = sc.srcs_mod_to_sim.get(compo_id)) {
         if (const auto opt = convert_mod_to_sim_source_id(

@@ -606,7 +606,7 @@ status simulation_wrapper::transition(simulation&           sim,
 
     // The results were just sent (r == 0): wait for the next run message.
     // Otherwise the pending results keep their date.
-    sigma = r == zero ? time_domain::infinity : r;
+    sigma = time_domain::is_zero(r) ? time_domain::infinity : r;
 
     const auto init_msg = get_message(sim, x[ordinal(input_init)]);
     const auto run_msg  = get_message(sim, x[ordinal(input_run)]);
@@ -648,12 +648,12 @@ status simulation_wrapper::transition(simulation&           sim,
         state = run_state::initialized;
     }
 
-    const auto time_param = get_min_message(run_msg);
+    const auto time_param = time_domain::from_real(get_min_message(run_msg));
 
     // The value of the message delays the results except for the until run
     // type where it is a date of the sub-simulations.
     sigma = time_domain::is_infinity(time_param) or run == run_type::until
-              ? zero
+              ? time_domain::zero
               : time_param;
 
     switch (run) {
@@ -695,7 +695,7 @@ status simulation_wrapper::transition(simulation&           sim,
  * * * * */
 
 void embedded_simulation::embedded_model_observation::reset(
-  const real t) noexcept
+  const time t) noexcept
 {
     values.clear();
     integral = zero;
@@ -707,7 +707,7 @@ void embedded_simulation::embedded_model_observation::integrate(
   std::span<const raw_sample> raws) noexcept
 {
     for (const auto& s : raws) {
-        integral += s.value * (s.t - last_t);
+        integral += s.value * time_domain::to_real(s.t - last_t);
         last_t = s.t;
     }
 }
@@ -716,7 +716,7 @@ real embedded_simulation::embedded_model_observation::compute_result(
   const criteria_type type) const noexcept
 {
     if (type == criteria_type::time_mean)
-        return last_t > start   ? integral / (last_t - start)
+        return last_t > start ? integral / time_domain::to_real(last_t - start)
                : values.empty() ? std::numeric_limits<real>::quiet_NaN()
                                 : values.back().value;
 

@@ -51,7 +51,7 @@ static constexpr i32 copy_to_i32(
         return static_cast<i32>(e.r2);
 
     case hsm_t::variable::var_timer:
-        return static_cast<i32>(e.timer);
+        return static_cast<i32>(time_domain::to_real(e.timer));
 
     case hsm_t::variable::constant_i:
         return act.constant.i;
@@ -104,7 +104,7 @@ static constexpr real copy_to_real(
     case hsm_t::variable::var_r2:
         return e.r2;
     case hsm_t::variable::var_timer:
-        return e.timer;
+        return time_domain::to_real(e.timer);
     case hsm_t::variable::constant_i:
         return static_cast<real>(act.constant.i);
     case hsm_t::variable::constant_r:
@@ -827,7 +827,7 @@ expected<bool> hierarchical_state_machine::dispatch(
     if (event == event_type::wake_up) {
         for (auto d = depth_of(sid); sid != invalid_state_id;
              sid    = states[sid].super_id, --d)
-            if (d < max_depth and exec.timers[d] <= 0.0)
+            if (d < max_depth and exec.timers[d] <= time_domain::zero)
                 break;
     }
 
@@ -898,7 +898,7 @@ status hierarchical_state_machine::run_to_completion(
         if (entered) {
             entered = false;
             irt_check(dispatch(event_type::internal, exec, srcs));
-        } else if (exec.next_timer() <= 0.0) {
+        } else if (exec.next_timer() <= time_domain::zero) {
             irt_check(dispatch(event_type::wake_up, exec, srcs));
             recheck = can_recheck(exec.current_state);
         } else if (input_received) {
@@ -1075,8 +1075,9 @@ expected<bool> hierarchical_state_machine::handle(
         affect_action(s.enter_action, exec);
         // A NaN delay arms nothing, like an infinite delay.
         if (s.condition.type == condition_type::sigma and depth < max_depth)
-            exec.timers[depth] = std::isnan(exec.timer) ? time_domain::infinity
-                                                        : exec.timer;
+            exec.timers[depth] = time_domain::is_nan(exec.timer)
+                                   ? time_domain::infinity
+                                   : exec.timer;
         return true;
 
     case event_type::exit:
@@ -1185,7 +1186,7 @@ void hierarchical_state_machine::affect_action(const state_action& action,
             e.push_message(e.r2, port);
             break;
         case variable::var_timer:
-            e.push_message(e.timer, port);
+            e.push_message(time_domain::to_real(e.timer), port);
             break;
         case variable::constant_i:
             e.push_message(static_cast<real>(action.constant.i), port);
@@ -1226,7 +1227,8 @@ void hierarchical_state_machine::affect_action(const state_action& action,
             e.r2 = copy_to_real(constants, action.var2, action, e);
             break;
         case variable::var_timer:
-            e.timer = copy_to_real(constants, action.var2, action, e);
+            e.timer = time_domain::from_real(
+              copy_to_real(constants, action.var2, action, e));
             break;
         default:
             irt::unreachable();
@@ -1248,7 +1250,8 @@ void hierarchical_state_machine::affect_action(const state_action& action,
             e.r2 += copy_to_real(constants, action.var2, action, e);
             break;
         case variable::var_timer:
-            e.timer += copy_to_real(constants, action.var2, action, e);
+            e.timer += time_domain::from_real(
+              copy_to_real(constants, action.var2, action, e));
             break;
         default:
             irt::unreachable();
@@ -1271,8 +1274,9 @@ void hierarchical_state_machine::affect_action(const state_action& action,
             e.r2 -= copy_to_real(constants, action.var2, action, e);
             break;
         case variable::var_timer:
-            e.timer -= copy_to_real(constants, action.var2, action, e);
-            e.timer = e.timer < 0.0 ? 0.0 : e.timer;
+            e.timer -= time_domain::from_real(
+              copy_to_real(constants, action.var2, action, e));
+            e.timer = e.timer < time_domain::zero ? time_domain::zero : e.timer;
             break;
         default:
             irt::unreachable();
@@ -1295,8 +1299,9 @@ void hierarchical_state_machine::affect_action(const state_action& action,
             e.r2 = -1.0 * copy_to_real(constants, action.var2, action, e);
             break;
         case variable::var_timer:
-            e.timer = -1.0 * copy_to_real(constants, action.var2, action, e);
-            e.timer = e.timer < 0.0 ? 0.0 : e.timer;
+            e.timer = time_domain::from_real(
+              -1.0 * copy_to_real(constants, action.var2, action, e));
+            e.timer = e.timer < time_domain::zero ? time_domain::zero : e.timer;
             break;
         default:
             irt::unreachable();
@@ -1319,8 +1324,8 @@ void hierarchical_state_machine::affect_action(const state_action& action,
             e.r2 *= copy_to_real(constants, action.var2, action, e);
             break;
         case variable::var_timer:
-            e.timer *= copy_to_real(constants, action.var2, action, e);
-            e.timer = e.timer < 0.0 ? 0.0 : e.timer;
+            e.timer = e.timer * copy_to_real(constants, action.var2, action, e);
+            e.timer = e.timer < time_domain::zero ? time_domain::zero : e.timer;
             break;
         default:
             irt::unreachable();
@@ -1356,11 +1361,11 @@ void hierarchical_state_machine::affect_action(const state_action& action,
         } break;
         case variable::var_timer: {
             if (auto val = copy_to_real(constants, action.var2, action, e); val)
-                e.timer /= val;
+                e.timer = e.timer / val;
             else
-                e.timer = std::numeric_limits<double>::infinity();
+                e.timer = time_domain::infinity;
 
-            e.timer = e.timer < 0.0 ? 0.0 : e.timer;
+            e.timer = e.timer < time_domain::zero ? time_domain::zero : e.timer;
         } break;
         default:
             irt::unreachable();
@@ -1469,7 +1474,7 @@ bool hierarchical_state_machine::condition_action::check(
     }
 
     case condition_type::sigma:
-        return e.timer <= 0.0;
+        return e.timer <= time_domain::zero;
 
     case condition_type::equal_to:
     case condition_type::not_equal_to:

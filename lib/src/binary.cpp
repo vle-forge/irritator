@@ -331,6 +331,17 @@ void io_source(Ar& ar, source& src, source_data& data) noexcept
     }
 }
 
+/// The dates are f64 in the files whatever the type of @c time.
+template<typename Ar>
+void binary_serialize(Ar& ar, time& t) noexcept
+{
+    f64 value = time_domain::to_real(t);
+    ar(value);
+
+    if constexpr (Ar::is_reader)
+        t = time_domain::from_real(value);
+}
+
 template<typename Ar>
 void binary_serialize(Ar& ar, source_data& d) noexcept
 {
@@ -1344,7 +1355,7 @@ struct binary_access {
                 return false;
 
             if (e.key != g_get_index(h.m_ids[e.handle]) or
-                (i > 0 and (std::isnan(e.tn) or
+                (i > 0 and (time_domain::is_nan(e.tn) or
                             heap_type::less(
                               e, h.m_entries[(i - 1u) / heap_type::arity]))))
                 return false;
@@ -1756,12 +1767,12 @@ struct binary_access {
     template<typename Ar>
     static void io_snapshot(Ar& ar, simulation& sim) noexcept
     {
-        time t    = time_domain::zero;
-        time last = time_domain::zero;
+        f64 t    = 0;
+        f64 last = 0;
 
         if constexpr (Ar::is_writer) {
-            t    = sim.t.load(std::memory_order_acquire);
-            last = sim.last_valid_t;
+            t    = time_domain::to_real(sim.t.load(std::memory_order_acquire));
+            last = time_domain::to_real(sim.last_valid_t);
         }
 
         ar(t, last);
@@ -1796,8 +1807,8 @@ struct binary_access {
                 return;
             }
 
-            sim.t.store(t, std::memory_order_release);
-            sim.last_valid_t = last;
+            sim.t.store(time_domain::from_real(t), std::memory_order_release);
+            sim.last_valid_t = time_domain::from_real(last);
         }
     }
 
@@ -1954,13 +1965,14 @@ struct binary_access {
     template<typename Ar>
     static void io_limits(Ar& ar, simulation& sim) noexcept
     {
-        time begin = sim.limits.begin();
-        time end   = sim.limits.end();
+        f64 begin = time_domain::to_real(sim.limits.begin());
+        f64 end   = time_domain::to_real(sim.limits.end());
 
         ar(begin, end);
 
         if constexpr (Ar::is_reader) {
-            if (not sim.limits.set_bound(begin, end))
+            if (not sim.limits.set_bound(time_domain::from_real(begin),
+                                         time_domain::from_real(end)))
                 ar.fail();
         }
     }

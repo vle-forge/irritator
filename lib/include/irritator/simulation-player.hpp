@@ -434,7 +434,7 @@ private:
         std::size_t              count       = 0;
         std::size_t              chunk       = 1;
         std::size_t              chunk_count = 0;
-        time                     now         = 0;
+        time                     now         = time_domain::zero;
         std::atomic<std::size_t> next{ 0 }; // next chunk to claim
 
         void work() noexcept;
@@ -536,15 +536,17 @@ public:
     {
         const auto elapsed = wall_now - m_wall_ref;
 
-        return m_sim_ref + static_cast<double>(elapsed.count()) /
-                             static_cast<double>(m_unit.count());
+        return m_sim_ref +
+               time_domain::from_real(static_cast<double>(elapsed.count()) /
+                                      static_cast<double>(m_unit.count()));
     }
 
     /// The wall clock date of the simulation time @c t (to sleep until the
     /// next event for instance).
     time_point wall_of(const time t) const noexcept
     {
-        const auto ns = (t - m_sim_ref) * static_cast<double>(m_unit.count());
+        const auto ns = time_domain::to_real(t - m_sim_ref) *
+                        static_cast<double>(m_unit.count());
 
         return m_wall_ref + std::chrono::duration_cast<duration>(
                               std::chrono::duration<double, std::nano>(ns));
@@ -558,12 +560,12 @@ public:
     {
         const auto late = target(wall_now) - next_event_time;
 
-        if (not(late > 0.0))
+        if (not(late > time_domain::zero))
             return duration::zero();
 
         return std::chrono::duration_cast<duration>(
           std::chrono::duration<double, std::nano>(
-            late * static_cast<double>(m_unit.count())));
+            time_domain::to_real(late) * static_cast<double>(m_unit.count())));
     }
 
     /// If the next event is more than @c max_lateness late (the simulation is
@@ -582,7 +584,7 @@ public:
     }
 
 private:
-    time       m_sim_ref  = 0.0;
+    time       m_sim_ref  = time_domain::zero;
     time_point m_wall_ref = clock::now();
     duration   m_unit;
 };

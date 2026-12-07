@@ -2157,7 +2157,7 @@ class command_journal final : public edition_replay
 public:
     struct entry {
         u64     step = 0;
-        time    t    = 0;
+        time    t    = time_domain::zero;
         command cmd;
     };
 

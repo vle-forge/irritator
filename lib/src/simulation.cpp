@@ -275,7 +275,7 @@ status simulation::make_lambda(model& mdl) noexcept
 
 status simulation::finalize() noexcept
 {
-    debug::ensure(std::isfinite(t.load()));
+    debug::ensure(time_domain::is_finite(t.load()));
 
     for (auto& mdl : models) {
         observer* obs = nullptr;
@@ -294,7 +294,7 @@ status simulation::finalize() noexcept
 
 status simulation::run() noexcept
 {
-    debug::ensure(std::isfinite(t.load()));
+    debug::ensure(time_domain::is_finite(t.load()));
 
     immediate_models.clear();
     transitions.clear();

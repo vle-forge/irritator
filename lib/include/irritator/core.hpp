@@ -2806,15 +2806,15 @@ struct embedded_simulation {
         /// since the previous one. The resampled @c values start at the first
         /// sample and lose the beginning.
         real integral = zero;
-        real start    = zero;
-        real last_t   = zero;
+        time start    = time_domain::zero;
+        time last_t   = time_domain::zero;
 
         /// False when all the criteria of the model are @c time_mean: the
         /// resampled @c values are not kept, the integral is enough.
         bool keep_values = true;
 
         /// Forgets the observations of a sub-simulation which starts at @a t.
-        void reset(const real t) noexcept;
+        void reset(const time t) noexcept;
 
         void integrate(std::span<const raw_sample> raws) noexcept;
 
@@ -6156,7 +6156,7 @@ struct abstract_pwm {
 
         if (do_emit) {
             do_emit = false;
-            sigma   = phase_dur;
+            sigma   = time_domain::from_real(phase_dur);
             return success();
         }
 
@@ -8083,10 +8083,10 @@ struct logical_clock {
 
     status initialize(simulation& /*sim*/) noexcept
     {
-        if (not std::isfinite(period) or period <= zero)
+        if (not time_domain::is_finite(period) or period <= time_domain::zero)
             return make_error(simulation_errc::clock_period_error);
 
-        if (not std::isfinite(offset) or offset < zero)
+        if (not time_domain::is_finite(offset) or offset < time_domain::zero)
             return make_error(simulation_errc::clock_offset_error);
 
         value = false;
@@ -9071,7 +9071,7 @@ struct abstract_flipflop {
           ? update<QssLevel>(value, get_qss_message<QssLevel>(lst_value))
           : update<QssLevel>(value, e);
 
-        sigma = have_event ? zero : time_domain::infinity;
+        sigma = have_event ? time_domain::zero : time_domain::infinity;
 
         return success();
     }
@@ -9156,16 +9156,18 @@ struct time_func {
 
     status initialize(simulation& sim) noexcept
     {
-        if (not std::isfinite(offset) or offset < zero)
+        if (not time_domain::is_finite(offset) or offset < time_domain::zero)
             return make_error(simulation_errc::time_func_offset_error);
 
-        if (not std::isfinite(timestep) or timestep <= zero)
+        if (not time_domain::is_finite(timestep) or
+            timestep <= time_domain::zero)
             return make_error(simulation_errc::time_func_timestep_error);
 
         // The value is computed for the date of the next output with the
         // expression of the kernel (t + sigma): the output at tn is f(tn).
         sigma = offset;
-        value = call_function(sim.current_time() + offset);
+        value = call_function(
+          time_domain::to_real(sim.current_time() + offset));
 
         return success();
     }
@@ -9176,7 +9178,7 @@ struct time_func {
                       time /*r*/) noexcept
     {
         sigma = timestep;
-        value = call_function(t + timestep);
+        value = call_function(time_domain::to_real(t + timestep));
         return success();
     }
 
@@ -9200,7 +9202,7 @@ struct queue {
 
     dated_message_id fifo = undefined<dated_message_id>();
 
-    real ta = one;
+    time ta{ one };
 
     fifo_overflow overflow = fifo_overflow::grow;
     i32           capacity = default_fifo_capacity;
@@ -9217,7 +9219,7 @@ struct queue {
 
     status initialize(simulation& /*sim*/) noexcept
     {
-        if (ta <= 0)
+        if (ta <= time_domain::zero)
             return make_error(simulation_errc::queue_ta_error);
 
         if (capacity < 1)

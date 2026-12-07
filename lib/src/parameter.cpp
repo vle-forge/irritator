@@ -105,7 +105,7 @@ static void parameter_init(parameter& param, const counter& dyn) noexcept
 static void model_init(const parameter& param, constant& dyn) noexcept
 {
     dyn.value  = param.reals[constant_tag::value];
-    dyn.offset = param.reals[constant_tag::offset];
+    dyn.offset = time_domain::from_real(param.reals[constant_tag::offset]);
 
     dyn.type = (0 <= param.integers[constant_tag::i_type] &&
                 param.integers[constant_tag::i_type] < 5)
@@ -119,7 +119,7 @@ static void model_init(const parameter& param, constant& dyn) noexcept
 static void parameter_init(parameter& param, const constant& dyn) noexcept
 {
     param.reals[constant_tag::value]     = dyn.value;
-    param.reals[constant_tag::offset]    = dyn.offset;
+    param.reals[constant_tag::offset]    = time_domain::to_real(dyn.offset);
     param.integers[constant_tag::i_type] = static_cast<i64>(ordinal(dyn.type));
     param.integers[constant_tag::i_port] = static_cast<i64>(dyn.port);
 }
@@ -182,14 +182,14 @@ static void fifo_parameter_init(parameter& param, const Queue& dyn) noexcept
 
 static void model_init(const parameter& param, queue& dyn) noexcept
 {
-    dyn.ta       = param.reals[queue_tag::sigma];
+    dyn.ta       = time_domain::from_real(param.reals[queue_tag::sigma]);
     dyn.overflow = get_fifo_overflow(param);
     dyn.capacity = get_fifo_capacity(param);
 }
 
 static void parameter_init(parameter& param, const queue& dyn) noexcept
 {
-    param.reals[queue_tag::sigma] = dyn.ta;
+    param.reals[queue_tag::sigma] = time_domain::to_real(dyn.ta);
     fifo_parameter_init(param, dyn);
 }
 
@@ -247,7 +247,7 @@ static void model_init(const parameter& param, generator& dyn) noexcept
 
     if (not dyn.flags[generator::option::ta_use_source] or
         dyn.flags[generator::option::ta_source_scaled])
-        dyn.ta = param.reals[generator_tag::sigma];
+        dyn.ta = time_domain::from_real(param.reals[generator_tag::sigma]);
 
     if (dyn.flags[generator::option::value_use_source]) {
         dyn.source_value.reset(param.integers[generator_tag::source_value]);
@@ -265,7 +265,7 @@ static void parameter_init(parameter& param, const generator& dyn) noexcept
 
     if (not dyn.flags[generator::option::ta_use_source] or
         dyn.flags[generator::option::ta_source_scaled])
-        param.reals[generator_tag::sigma] = dyn.ta;
+        param.reals[generator_tag::sigma] = time_domain::to_real(dyn.ta);
 
     if (dyn.flags[generator::option::value_use_source])
         param.integers[generator_tag::source_value] = from_source(
@@ -421,14 +421,14 @@ template<size_t QssLevel>
 static void model_init(const parameter&                param,
                        abstract_sample_hold<QssLevel>& dyn) noexcept
 {
-    dyn.ts = param.reals[sample_hold_tag::ts];
+    dyn.ts = time_domain::from_real(param.reals[sample_hold_tag::ts]);
 }
 
 template<size_t QssLevel>
 static void parameter_init(parameter&                            param,
                            const abstract_sample_hold<QssLevel>& dyn) noexcept
 {
-    param.reals[sample_hold_tag::ts] = dyn.ts;
+    param.reals[sample_hold_tag::ts] = time_domain::to_real(dyn.ts);
 }
 
 static void model_init(const parameter& /*param*/,
@@ -754,14 +754,14 @@ static void parameter_init(parameter& param, const logical_memory& dyn) noexcept
 
 static void model_init(const parameter& param, logical_clock& dyn) noexcept
 {
-    dyn.period = param.reals[logical_clock_tag::period];
-    dyn.offset = param.reals[logical_clock_tag::offset];
+    dyn.period = time_domain::from_real(param.reals[logical_clock_tag::period]);
+    dyn.offset = time_domain::from_real(param.reals[logical_clock_tag::offset]);
 }
 
 static void parameter_init(parameter& param, const logical_clock& dyn) noexcept
 {
-    param.reals[logical_clock_tag::period] = dyn.period;
-    param.reals[logical_clock_tag::offset] = dyn.offset;
+    param.reals[logical_clock_tag::period] = time_domain::to_real(dyn.period);
+    param.reals[logical_clock_tag::offset] = time_domain::to_real(dyn.offset);
 }
 
 static void parameter_init(parameter& /*param*/,
@@ -778,7 +778,8 @@ static void model_init(const parameter& param, hsm_wrapper& dyn) noexcept
 
     dyn.exec.r1    = param.reals[hsm_wrapper_tag::r1];
     dyn.exec.r2    = param.reals[hsm_wrapper_tag::r2];
-    dyn.exec.timer = param.reals[hsm_wrapper_tag::timer];
+    dyn.exec.timer = time_domain::from_real(
+      param.reals[hsm_wrapper_tag::timer]);
 }
 
 static void parameter_init(parameter& param, const hsm_wrapper& dyn) noexcept
@@ -792,7 +793,7 @@ static void parameter_init(parameter& param, const hsm_wrapper& dyn) noexcept
 
     param.reals[hsm_wrapper_tag::r1]    = dyn.exec.r1;
     param.reals[hsm_wrapper_tag::r2]    = dyn.exec.r2;
-    param.reals[hsm_wrapper_tag::timer] = dyn.exec.timer;
+    param.reals[hsm_wrapper_tag::timer] = time_domain::to_real(dyn.exec.timer);
 }
 
 static void model_init(const parameter& param, simulation_wrapper& dyn) noexcept
@@ -831,8 +832,8 @@ static void parameter_init(parameter&                param,
 
 static void model_init(const parameter& param, time_func& dyn) noexcept
 {
-    dyn.offset   = param.reals[time_func_tag::offset];
-    dyn.timestep = param.reals[time_func_tag::timestep];
+    dyn.offset   = time_domain::from_real(param.reals[time_func_tag::offset]);
+    dyn.timestep = time_domain::from_real(param.reals[time_func_tag::timestep]);
 
     const auto raw_type     = param.integers[time_func_tag::i_type];
     const auto clamped_type = raw_type < 0 ? 0
@@ -847,8 +848,8 @@ static void model_init(const parameter& param, time_func& dyn) noexcept
 
 static void parameter_init(parameter& param, const time_func& dyn) noexcept
 {
-    param.reals[time_func_tag::offset]    = dyn.offset;
-    param.reals[time_func_tag::timestep]  = dyn.timestep;
+    param.reals[time_func_tag::offset]    = time_domain::to_real(dyn.offset);
+    param.reals[time_func_tag::timestep]  = time_domain::to_real(dyn.timestep);
     param.integers[time_func_tag::i_type] = ordinal(dyn.function);
 }
 
@@ -1128,8 +1129,9 @@ parameter& parameter::set_hsm_wrapper(i64  i1,
     integers[hsm_wrapper_tag::i2] = i2;
     reals[hsm_wrapper_tag::r1]    = r1;
     reals[hsm_wrapper_tag::r2]    = r2;
-    reals[hsm_wrapper_tag::timer] = std::isnan(timer) ? time_domain::infinity
-                                                      : timer;
+    reals[hsm_wrapper_tag::timer] = std::isnan(timer)
+                                      ? std::numeric_limits<real>::infinity()
+                                      : timer;
 
     return *this;
 }

@@ -469,6 +469,13 @@ struct json_reader {
         return true;
     }
 
+    bool copy_time_to(time& dst) const noexcept
+    {
+        dst = time_domain::from_real(temp_double);
+
+        return true;
+    }
+
     bool copy_i64_to(i64& dst) const noexcept
     {
         dst = temp_i64;
@@ -3638,7 +3645,7 @@ struct json_reader {
                   return read_temp_real(value) && copy_real_to(hsm.r2);
 
               if ("timeout"sv == name)
-                  return read_temp_real(value) && copy_real_to(hsm.timeout);
+                  return read_temp_real(value) && copy_time_to(hsm.timeout);
 
               if ("source-id"sv == name)
                   return read_temp_u64(value) &&
@@ -4983,7 +4990,8 @@ struct json_reader {
     bool project_time_limit_affect(const double b,
                                    const double e) const noexcept
     {
-        pj().sim.limits.set_bound(b, e);
+        pj().sim.limits.set_bound(time_domain::from_real(b),
+                                  time_domain::from_real(e));
 
         return true;
     }
@@ -7180,7 +7188,7 @@ struct json_writer {
         w.Key("r2");
         w.Double(hsm.r2);
         w.Key("timeout");
-        w.Double(hsm.timeout);
+        w.Double(time_domain::to_real(hsm.timeout));
         if (is_defined(hsm.src)) {
             w.Key("source-id");
             w.Uint64(get_index(hsm.src));
@@ -7875,9 +7883,9 @@ struct json_writer {
         w.StartObject();
 
         w.Key("begin");
-        w.Double(pj.sim.limits.begin());
+        w.Double(time_domain::to_real(pj.sim.limits.begin()));
         w.Key("end");
-        w.Double(pj.sim.limits.end());
+        w.Double(time_domain::to_real(pj.sim.limits.end()));
 
         do_project_save_component(w, ids, compo, *reg, *dir, *fil);
         do_project_save_parameters(w, pj);
@@ -8197,7 +8205,7 @@ static void journal_write_entry(Writer&                       w,
     w.Key("step");
     w.Uint64(e.step);
     w.Key("time");
-    w.Double(e.t);
+    w.Double(time_domain::to_real(e.t));
     w.Key("type");
     w.String(command_type_names[ordinal(e.cmd.type)].data());
 
@@ -8376,6 +8384,17 @@ private:
         return true;
     }
 
+    static bool get_time(const rapidjson::Value& v,
+                         const char*             key,
+                         time&                   out) noexcept
+    {
+        if (not v.HasMember(key) or not v[key].IsNumber())
+            return false;
+
+        out = time_domain::from_real(v[key].GetDouble());
+        return true;
+    }
+
     static bool get_port(const rapidjson::Value& v,
                          const char*             key,
                          i8&                     out) noexcept
@@ -8465,7 +8484,7 @@ private:
                       command_journal::entry& e) const noexcept
     {
         if (not v.IsObject() or not get_u64(v, "step", e.step) or
-            not get_real(v, "time", e.t) or not v.HasMember("type") or
+            not get_time(v, "time", e.t) or not v.HasMember("type") or
             not v["type"].IsString())
             return format_error();
 

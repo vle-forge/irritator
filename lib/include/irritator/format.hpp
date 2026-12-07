@@ -190,7 +190,7 @@ struct fmt::formatter<::irt::resampled_sample> {
                           format_context&                ctx) const noexcept
       -> format_context::iterator
     {
-        auto out = t_formatter.format(r.t, ctx);
+        auto out = t_formatter.format(::irt::time_domain::to_real(r.t), ctx);
         *out++   = ' ';
         ctx.advance_to(out);
         return value_formatter.format(r.value, ctx);
