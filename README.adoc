@@ -246,6 +246,19 @@ make
 make install
 ....
 
+* choose the type of the dates (optional): `cmake -B build -DWITH_TIME=fixed`
+** `double` (default).
+** `strict`: a `double` without implicit conversion, to find where a date and
+   a value are mixed.
+** `fixed`: an integer number of ticks of `1 / time_ticks_per_unit`, 10^-9^ by
+   default (`lib/include/irritator/core.hpp`). The sums of dates are exact:
+   commensurable periods give simultaneous events. The range is ±2^63^ ticks,
+   ±9.2·10^9^ units by default; a date out of the range, or NaN, saturates to
+   ±infinity. The durations computed by the models are rounded up to the next
+   tick, the other dates to the nearest one.
+
+The files store the dates as `f64` whatever the type.
+
 * start the GUI
 
 [source,bash]

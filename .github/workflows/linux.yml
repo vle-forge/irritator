@@ -39,10 +39,14 @@ jobs:
       working-directory: ${{github.workspace}}/build
       run: ctest -VV -C ${{matrix.BUILD_TYPE}} --rerun-failed --output-on-failure
 
-  # irt::time becomes a class without implicit conversion: the build fails
-  # where a time and a value are mixed.
-  strict-time:
+  # strict: irt::time becomes a class without implicit conversion, the build
+  # fails where a time and a value are mixed. fixed: a number of ticks.
+  time:
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        TIME: [strict, fixed]
 
     steps:
     - name: Checkout repository and submodule
@@ -56,7 +60,7 @@ jobs:
         sudo apt-get -o Acquire::Retries=5 install -y build-essential gcc-11 g++-11 cmake libglew-dev libglfw3-dev libglx0 libopengl0 libgl1-mesa-dev
 
     - name: Configure CMake
-      run: cmake -B ${{github.workspace}}/build -DCMAKE_BUILD_TYPE=Debug -DWITH_TIME=strict
+      run: cmake -B ${{github.workspace}}/build -DCMAKE_BUILD_TYPE=Debug -DWITH_TIME=${{matrix.TIME}}
 
     - name: Build
       run: cmake --build ${{github.workspace}}/build --config Debug
