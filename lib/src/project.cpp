@@ -2357,7 +2357,6 @@ status project::set(const component_access& ids,
     if (not tree_nodes.reserve(req.tree_node_nb))
         return make_error(project_errc::memory_error);
 
-    sim.clear();
     if (not sim.grow_models_to(req.model_nb) or
         not sim.grow_connections_to(req.model_nb * 8))
         return make_error(project_errc::memory_error);
@@ -2401,8 +2400,6 @@ void project::clear() noexcept
 {
     sim.clear();
 
-    tree_nodes.clear();
-
     m_head    = undefined<component_id>();
     m_tn_head = undefined<tree_node_id>();
 
@@ -2412,6 +2409,7 @@ void project::clear() noexcept
     graph_observers.clear();
     memory_observers.clear();
     parameters.clear();
+    observables.clear();
 }
 
 static void project_build_unique_id_path(const std::string_view uid,
@@ -2531,11 +2529,8 @@ void project::build_unique_id_path(const tree_node_id tn_id,
 {
     out.clear();
 
-    if (tn_id != m_tn_head) {
-        if_data_exists_do(tree_nodes, tn_id, [&](const auto& tn) noexcept {
-            project_build_unique_id_path(tn, out);
-        });
-    };
+    if (const auto* tn = tree_nodes.try_to_get(tn_id))
+        project_build_unique_id_path(*tn, out);
 }
 
 void project::build_unique_id_path(const tree_node& model_unique_id_parent,
@@ -2600,10 +2595,11 @@ auto project::get_tn_id(const unique_id_path& path) const noexcept
   -> tree_node_id
 {
     const auto* head = tree_nodes.try_to_get(m_tn_head);
-    if (not head or path.empty())
+    if (not head)
         return undefined<tree_node_id>();
 
-    if (path.size() == 1)
+    // The previous versions wrote an empty path for the head.
+    if (path.size() <= 1)
         return m_tn_head;
 
     for (const auto& uid : project_path_from_head(*head, path)) {

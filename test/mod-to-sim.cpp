@@ -1396,6 +1396,60 @@ int main()
             expect(pj.sim.observers.exists(obs_id));
     };
 
+    "project-unique-id-path"_test = [] {
+        irt::modeling     mod;
+        irt::project      pj;
+        irt::component_id grid_id{ 0 };
+
+        mod.ids.write([&](auto& ids) {
+            const auto c_id    = ids.alloc_generic_component();
+            auto&      c       = ids.components[c_id];
+            auto&      gen     = ids.generic_components.get(c.id.generic_id);
+            auto&      counter = gen.alloc(irt::dynamics_type::counter);
+            counter.flags      = irt::child_flags::observable;
+            gen.children_names[gen.children.get_id(counter)] = "counter";
+
+            grid_id = ids.alloc_grid_component();
+            ids.grid_components.get(ids.components[grid_id].id.grid_id)
+              .resize(2, 2, c_id);
+        });
+
+        const auto set = [&] {
+            mod.ids.read([&](const auto& ids, auto) {
+                mod.files.read([&](const auto& fs, auto) {
+                    expect(!!pj.set(ids, fs, grid_id));
+                });
+            });
+        };
+
+        set();
+        expect(eq(pj.observables.ssize(), 4));
+        set();
+        expect(eq(pj.observables.ssize(), 4));
+
+        irt::unique_id_path path;
+        pj.build_unique_id_path(pj.tn_head(), path);
+        expect(fatal(eq(path.size(), 1u)));
+        expect(pj.get_tn_id(path) == pj.tn_head());
+        expect(pj.get_tn_id(irt::unique_id_path{}) == pj.tn_head());
+
+        const auto* cell = pj.tree_nodes.try_to_get(pj.tn_head())
+                             ->tree.get_child()
+                             ->tree.get_sibling();
+        const auto cell_id = pj.tree_nodes.get_id(*cell);
+        pj.build_unique_id_path(cell_id, path);
+        expect(eq(path.size(), 2u));
+        expect(pj.get_tn_id(path) == cell_id);
+
+        const auto mdl_id = cell->get_model_id("counter");
+        expect(fatal(mdl_id.has_value()));
+        const auto model_path = pj.build_unique_id_path(cell_id, *mdl_id);
+        const auto found      = pj.get_model_path(model_path);
+        expect(fatal(found.has_value()));
+        expect(found->first == cell_id);
+        expect(found->second == *mdl_id);
+    };
+
     "grid-3x3-empty-con-middle"_test = [] {
         irt::modeling     mod;
         irt::project      pj;
