@@ -1075,15 +1075,14 @@ expected<bool> hierarchical_state_machine::handle(
         affect_action(s.enter_action, exec);
         // A NaN delay arms nothing, like an infinite delay.
         if (s.condition.type == condition_type::sigma and depth < max_depth)
-            exec.timers[depth] = std::isnan(exec.timer)
-                                   ? time_domain<time>::infinity
-                                   : exec.timer;
+            exec.timers[depth] = std::isnan(exec.timer) ? time_domain::infinity
+                                                        : exec.timer;
         return true;
 
     case event_type::exit:
         affect_action(s.exit_action, exec);
         if (depth < max_depth)
-            exec.timers[depth] = time_domain<time>::infinity;
+            exec.timers[depth] = time_domain::infinity;
         return true;
 
     case event_type::internal:
@@ -1119,9 +1118,9 @@ expected<bool> hierarchical_state_machine::handle(
         if (s.condition.type != condition_type::sigma)
             return false;
 
-        exec.timer = time_domain<time>::zero;
+        exec.timer = time_domain::zero;
         if (depth < max_depth)
-            exec.timers[depth] = time_domain<time>::infinity;
+            exec.timers[depth] = time_domain::infinity;
         return fire(s.if_transition, s.if_action, false);
     }
 

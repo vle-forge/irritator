@@ -242,7 +242,7 @@ public:
     i32                            i2      = 0;
     real                           r1      = 0.0;
     real                           r2      = 0.0;
-    time                           timeout = time_domain<time>::infinity;
+    time                           timeout = time_domain::infinity;
     external_source_definition::id
       src = undefined<external_source_definition::id>();
 };
@@ -262,7 +262,7 @@ inline void hsm_component::clear() noexcept
     i2      = 0;
     r1      = 0.0;
     r2      = 0.0;
-    timeout = time_domain<time>::infinity;
+    timeout = time_domain::infinity;
     src     = undefined<external_source_definition::id>();
 }
 

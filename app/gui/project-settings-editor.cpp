@@ -858,7 +858,7 @@ static bool show_project_simulation_settings(application&    app,
 
     if (ImGui::Checkbox("No time limit", &is_inf))
         ed.pj.sim.limits.set_bound(begin,
-                                   is_inf ? time_domain<time>::infinity : 100.);
+                                   is_inf ? time_domain::infinity : 100.);
 
     ImGui::BeginDisabled(is_inf);
     if (ImGui::InputReal("End", &end))

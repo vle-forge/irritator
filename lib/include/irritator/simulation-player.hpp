@@ -374,7 +374,7 @@ public:
     /// True if the simulation has no end date: it never finishes by itself.
     bool is_live() const noexcept
     {
-        return time_domain<time>::is_infinity(m_sim.limits.end());
+        return time_domain::is_infinity(m_sim.limits.end());
     }
 
     /// True if step_forward() can do a step: started, not finished and, for a

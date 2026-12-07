@@ -1592,7 +1592,7 @@ int main(int argc, const char* argv[])
             get_p(sim, clock)
               .set_hsm_wrapper(ordinal(sim.hsms.get_id(clock_machine)))
               .set_hsm_wrapper(0, marker_clock, 4.0, 0.0,
-                               irt::time_domain<irt::time>::infinity);
+                               irt::time_domain::infinity);
             get_p(sim, pi).set_hsm_wrapper(
               ordinal(sim.hsms.get_id(pi_machine)));
 

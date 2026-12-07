@@ -54,7 +54,7 @@ bool plain_finish(simulation& sim) noexcept
         return false;
 
     tick_resamplers_after_run(sim);
-    sim.tick_resamplers(irt::time_domain<irt::time>::infinity);
+    sim.tick_resamplers(irt::time_domain::infinity);
     return true;
 }
 
@@ -1145,7 +1145,7 @@ int main()
     "live: an empty simulation without end waits, the clock goes on"_test = [] {
         auto& tm = test_tm();
         simulation          sim;
-        sim.limits.set_bound(0.0, irt::time_domain<irt::time>::infinity);
+        sim.limits.set_bound(0.0, irt::time_domain::infinity);
 
         simulation_player player(sim, tm, 0, { 8, 16 });
         expect(player.start().has_value());
@@ -1179,7 +1179,7 @@ int main()
       [] {
           auto& tm = test_tm();
           simulation          sim;
-          sim.limits.set_bound(0.0, irt::time_domain<irt::time>::infinity);
+          sim.limits.set_bound(0.0, irt::time_domain::infinity);
 
           simulation_player player(sim, tm, 0, { 8, 16 });
           expect(player.start().has_value());
@@ -1274,7 +1274,7 @@ int main()
     "real time: a live simulation follows the clock and waits"_test = [] {
         auto& tm = test_tm();
         simulation          sim;
-        sim.limits.set_bound(0.0, irt::time_domain<irt::time>::infinity);
+        sim.limits.set_bound(0.0, irt::time_domain::infinity);
         simulation_player player(sim, tm, 0, { 8, 16 });
         expect(player.start().has_value());
 

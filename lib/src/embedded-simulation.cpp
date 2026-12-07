@@ -82,10 +82,10 @@ static status finish(
   simulation&                                  sim,
   embedded_simulation::simulation_observation& sim_obs) noexcept
 {
-    if (time_domain<time>::is_infinity(sim.current_time()))
+    if (time_domain::is_infinity(sim.current_time()))
         sim.current_time(sim.last_time());
 
-    if (not time_domain<time>::is_infinity(sim.current_time()))
+    if (not time_domain::is_infinity(sim.current_time()))
         irt_check(sim.finalize());
 
     return copy_history(sim, sim_obs);
@@ -606,7 +606,7 @@ status simulation_wrapper::transition(simulation&           sim,
 
     // The results were just sent (r == 0): wait for the next run message.
     // Otherwise the pending results keep their date.
-    sigma = r == zero ? time_domain<time>::infinity : r;
+    sigma = r == zero ? time_domain::infinity : r;
 
     const auto init_msg = get_message(sim, x[ordinal(input_init)]);
     const auto run_msg  = get_message(sim, x[ordinal(input_run)]);
@@ -629,7 +629,7 @@ status simulation_wrapper::transition(simulation&           sim,
             return ret.error();
 
         state = run_state::initialized;
-        sigma = time_domain<time>::infinity;
+        sigma = time_domain::infinity;
     }
 
     if (run_msg.empty())
@@ -652,7 +652,7 @@ status simulation_wrapper::transition(simulation&           sim,
 
     // The value of the message delays the results except for the until run
     // type where it is a date of the sub-simulations.
-    sigma = time_domain<time>::is_infinity(time_param) or run == run_type::until
+    sigma = time_domain::is_infinity(time_param) or run == run_type::until
               ? zero
               : time_param;
 

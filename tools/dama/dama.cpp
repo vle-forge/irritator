@@ -902,10 +902,10 @@ static policy_supervisor_model build_policy_supervisor(
           irt::counter::observation_type::last_value);
         param(count).set_hsm_wrapper(ordinal(count_hsm));
         param(count).set_hsm_wrapper(0, 0, 0.0, 0.0,
-                                     irt::time_domain<irt::time>::infinity);
+                                     irt::time_domain::infinity);
         param(policy).set_hsm_wrapper(ordinal(policy_hsm));
         param(policy).set_hsm_wrapper(0, -1, 0.0, 0.0,
-                                      irt::time_domain<irt::time>::infinity);
+                                      irt::time_domain::infinity);
 
         const auto connect = [&](auto& from, int out, auto& to, int in) {
             irt::fatal::ensure(
@@ -1636,7 +1636,7 @@ irt::component_id build_closed_loop(irt::modeling&            mod,
             return gen.children_parameters[gen.children.get_id(child)];
         };
 
-        constexpr auto never = irt::time_domain<irt::time>::infinity;
+        constexpr auto never = irt::time_domain::infinity;
 
         using child_t = std::remove_reference_t<decltype(gen.alloc(
           irt::dynamics_type::constant))>;

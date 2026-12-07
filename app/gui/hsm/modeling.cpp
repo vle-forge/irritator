@@ -1545,7 +1545,7 @@ void hsm_component_editor_data::step_test(
                       m_hsm.machine.run_to_completion(exec, true, srcs));
     } else {
         const auto dt = exec.next_timer();
-        if (time_domain<time>::is_infinity(dt))
+        if (time_domain::is_infinity(dt))
             return;
 
         m_test.t += dt;
@@ -1596,7 +1596,7 @@ void hsm_component_editor_data::show_test() noexcept
     }
 
     const auto next = exec.next_timer();
-    ImGui::BeginDisabled(time_domain<time>::is_infinity(next));
+    ImGui::BeginDisabled(time_domain::is_infinity(next));
     if (ImGui::Button(format_n<32>("Next timer (+{:.3g})", next).c_str()))
         step_test(std::nullopt);
     ImGui::EndDisabled();
@@ -1612,7 +1612,7 @@ void hsm_component_editor_data::show_test() noexcept
              s      = m_hsm.machine.states[s].super_id) {
             const auto d = m_hsm.machine.depth_of(s);
             if (d < hsm_t::max_depth and
-                not time_domain<time>::is_infinity(exec.timers[d])) {
+                not time_domain::is_infinity(exec.timers[d])) {
                 append_label(m_hsm, s, timers);
                 timers.append(format_n<32>(" {:.3g}  ", exec.timers[d]).sv());
             }

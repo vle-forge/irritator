@@ -54,8 +54,7 @@ status simulation_player::start() noexcept
 
     // The editions done at the step 0, before the first keyframe: a rewind to
     // the step 0 restores them.
-    if (m_replay and
-        not time_domain<time>::is_infinity(m_replay->edition_time(0u))) {
+    if (m_replay and not time_domain::is_infinity(m_replay->edition_time(0u))) {
         std::unique_lock lock(m_restore_mutex);
         m_edit_count.fetch_add(1, std::memory_order_release);
         irt_check(m_replay->replay(0u));
@@ -211,7 +210,7 @@ status simulation_player::forget_future() noexcept
 time simulation_player::next_time() const noexcept
 {
     if (not m_started)
-        return time_domain<time>::infinity;
+        return time_domain::infinity;
 
     return std::min(m_sim.next_time(), m_sim.limits.end());
 }
@@ -240,7 +239,7 @@ status simulation_player::advance_until(const time                     target,
 
         const auto next = next_time();
 
-        if (time_domain<time>::is_infinity(next)) {
+        if (time_domain::is_infinity(next)) {
             if (is_live())
                 idle = true; // wait for an edition
             else
@@ -304,7 +303,7 @@ status simulation_player::keep_history(const bool value) noexcept
 bool simulation_player::finished() const noexcept
 {
     return not m_started or m_finalized or
-           time_domain<time>::is_infinity(m_sim.current_time()) or
+           time_domain::is_infinity(m_sim.current_time()) or
            m_sim.current_time_expired();
 }
 
@@ -455,7 +454,7 @@ status simulation_player::do_step() noexcept
     ++m_step;
     m_furthest = std::max(m_furthest, m_step);
 
-    m_edition_pending = m_replay and not time_domain<time>::is_infinity(
+    m_edition_pending = m_replay and not time_domain::is_infinity(
                                        m_replay->edition_time(m_step));
 
     return success();
@@ -472,10 +471,10 @@ status simulation_player::finalize_if_finished() noexcept
 
     // Without any more event the date is infinite, and simulation::finalize()
     // needs a date: the date of the last event.
-    if (time_domain<time>::is_infinity(m_sim.current_time())) {
+    if (time_domain::is_infinity(m_sim.current_time())) {
         m_sim.current_time(m_sim.last_time()); // no effect outside of the limits
 
-        if (time_domain<time>::is_infinity(m_sim.current_time()))
+        if (time_domain::is_infinity(m_sim.current_time()))
             return success();
     }
 
@@ -485,7 +484,7 @@ status simulation_player::finalize_if_finished() noexcept
     irt_check(tick_observers());
 
     // Without this tick the last resampled point of each series stays pending.
-    return tick_all_observers(time_domain<time>::infinity);
+    return tick_all_observers(time_domain::infinity);
 }
 
 status simulation_player::snapshot_to(vector<u8>& out) noexcept

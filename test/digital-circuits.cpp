@@ -1551,7 +1551,7 @@ int main(int argc, const char* argv[])
                   << "run " << run << " byte " << i;
 
             expect(eq(static_cast<int>(mem.out), 0xa9));
-            expect(eq(mem.sigma, irt::time_domain<irt::time>::zero));
+            expect(eq(mem.sigma, irt::time_domain::zero));
             expect(sim.finalize().has_value());
         }
     };

@@ -653,8 +653,7 @@ time command_journal::edition_time(const u64 step) const noexcept
     const auto e  = entries();
     const auto it = journal_lower_bound(e, step);
 
-    return it != e.end() and it->step == step ? it->t
-                                              : time_domain<time>::infinity;
+    return it != e.end() and it->step == step ? it->t : time_domain::infinity;
 }
 
 status command_journal::replay(const u64 step) noexcept
@@ -961,8 +960,7 @@ status write_observations_csv(const path& irb,
     for (auto& s : samplers.data) {
         const auto* m = models.get(s.id);
 
-        s.value.tick(std::span<const raw_sample>{},
-                     time_domain<time>::infinity);
+        s.value.tick(std::span<const raw_sample>{}, time_domain::infinity);
         if (not write_points(s.value, s.id, m ? m->name.sv() : ""))
             return make_error(simulation_errc::file_write_error);
     }

@@ -478,15 +478,15 @@ int main()
     "compute-wake-up"_test = [] {
         expect(eq(irt::compute_wake_up(1.0, 0.0, 2.0), 0.5));
         expect(eq(irt::compute_wake_up(-1.0, 0.0, -4.0), 0.25));
-        expect(irt::time_domain<irt::time>::is_infinity(
-          irt::compute_wake_up(1.0, 0.0, -2.0)));
-        expect(irt::time_domain<irt::time>::is_infinity(
-          irt::compute_wake_up(1.0, 0.0, 0.0)));
+        expect(
+          irt::time_domain::is_infinity(irt::compute_wake_up(1.0, 0.0, -2.0)));
+        expect(
+          irt::time_domain::is_infinity(irt::compute_wake_up(1.0, 0.0, 0.0)));
 
         expect(eq(irt::compute_wake_up(1.0, 0.0, 2.0, 0.0), 0.5));
         expect(eq(irt::compute_wake_up(4.0, 0.0, 0.0, 1.0), 2.0));
         expect(eq(irt::compute_wake_up(3.0, 0.0, 2.0, 1.0), 1.0));
-        expect(irt::time_domain<irt::time>::is_infinity(
+        expect(irt::time_domain::is_infinity(
           irt::compute_wake_up(1.0, 0.0, 0.0, -1.0)));
     };
 

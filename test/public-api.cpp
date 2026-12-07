@@ -1068,12 +1068,10 @@ int main()
     };
 
     "time"_test = [] {
-        expect(irt::time_domain<irt::time>::infinity >
-               irt::time_domain<irt::time>::zero);
-        expect(irt::time_domain<irt::time>::zero >
-               irt::time_domain<irt::time>::negative_infinity);
+        expect(irt::time_domain::infinity > irt::time_domain::zero);
+        expect(irt::time_domain::zero > irt::time_domain::negative_infinity);
 
-        using td = irt::time_domain<irt::time>;
+        using td = irt::time_domain;
         static_assert(td::is_infinity(td::infinity));
         static_assert(td::is_infinity(td::negative_infinity));
         static_assert(not td::is_infinity(td::zero));
@@ -1105,7 +1103,7 @@ int main()
     };
 
     "time-limit"_test = [] {
-        using td        = irt::time_domain<irt::time>;
+        using td        = irt::time_domain;
         const auto nan  = std::numeric_limits<irt::time>::quiet_NaN();
         const auto same = [](const irt::time_limit& l, irt::time b,
                              irt::time e) {
@@ -1829,7 +1827,7 @@ int main()
         expect(eq(r.raw_output_index(), 2u));
 
         const irt::raw_sample second[] = { { 1.0, 4.0 } };
-        r.tick(second, irt::time_domain<irt::time>::infinity);
+        r.tick(second, irt::time_domain::infinity);
 
         expect(fatal(eq(r.output().size(), 2u)));
         expect(eq(r.output()[0].value, 2.0));
@@ -2201,7 +2199,7 @@ int main()
         expect(eq(exec.message_values[1], 2.0));
         expect(eq(exec.message_values[2], 3.0));
         expect(eq(exec.message_values[3], 4.0));
-        expect(eq(exec.next_timer(), irt::time_domain<irt::time>::infinity));
+        expect(eq(exec.next_timer(), irt::time_domain::infinity));
     };
 
     "hsm_hierarchy_completion_of_composite"_test = [] {
@@ -2366,7 +2364,7 @@ int main()
         expect(eq(c.ticks.event_number, 4));
         expect(eq(c.stops.event_number, 1));
         expect(eq((int)c.hsmw.exec.current_state, 3));
-        expect(eq(c.hsmw.sigma, irt::time_domain<irt::time>::infinity));
+        expect(eq(c.hsmw.sigma, irt::time_domain::infinity));
     };
 
     "hsm_hierarchy_devs_interruption"_test = [] {
@@ -2379,8 +2377,7 @@ int main()
         expect(eq(b.ticks.event_number, 1));
         expect(eq(b.stops.event_number, 1));
         expect(eq((int)b.hsmw.exec.current_state, 3));
-        expect(
-          eq(b.hsmw.exec.next_timer(), irt::time_domain<irt::time>::infinity));
+        expect(eq(b.hsmw.exec.next_timer(), irt::time_domain::infinity));
     };
 
     "hsm_completion_goes_before_the_next_timer"_test = [] {
@@ -2957,7 +2954,7 @@ int main()
             irt::parameter p;
             p.set_hsm_wrapper(0, 0, 0.0, 0.0,
                               std::numeric_limits<irt::real>::quiet_NaN());
-            expect(irt::time_domain<irt::time>::is_infinity(
+            expect(irt::time_domain::is_infinity(
               p.reals[irt::hsm_wrapper_tag::timer]));
         }
 
@@ -2979,8 +2976,7 @@ int main()
 
         get_p(sim, hsmw)
           .set_hsm_wrapper(ordinal(sim.hsms.get_id(h)))
-          .set_hsm_wrapper(0, 0, 0.0, 0.0,
-                           irt::time_domain<irt::time>::infinity);
+          .set_hsm_wrapper(0, 0, 0.0, 0.0, irt::time_domain::infinity);
         expect(!!sim.connect_dynamics(hsmw, 0, out, 0));
 
         expect(run_until(sim, 10.0) >> fatal);
@@ -3201,7 +3197,7 @@ int main()
         using hsm_t = irt::hierarchical_state_machine;
         using var   = hsm_t::variable;
 
-        const auto inf = irt::time_domain<irt::time>::infinity;
+        const auto inf = irt::time_domain::infinity;
 
         std::array<irt::real, hsm_t::max_constants> constants{};
         constants[0] = 2.0;
@@ -3306,7 +3302,7 @@ int main()
 
         hsm_t::execution e;
         expect(!!h.start(e, sim.srcs) >> fatal);
-        expect(irt::time_domain<irt::time>::is_infinity(e.timers[1]));
+        expect(irt::time_domain::is_infinity(e.timers[1]));
     };
 
     "hsm_output_overflow_in_a_confluent_transition"_test = [] {
