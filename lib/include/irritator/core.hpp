@@ -460,12 +460,11 @@ public:
  *
  * Definition of Time
  *
- * TODO:
- * - enable template definition of float or [float|double,bool absolute]
- *   representation of time?
- *
  ****************************************************************************/
 
+/// The dates and the durations of the simulation. A time meets the values of
+/// the models only through @c time_domain::to_real() and
+/// @c time_domain::from_real().
 using time = real;
 
 template<typename T>
@@ -475,16 +474,31 @@ template<>
 struct time_domain<time> {
     using time_type = time;
 
-    static constexpr const real
-      infinity = std::numeric_limits<real>::infinity();
-    static constexpr const real
-      negative_infinity              = -std::numeric_limits<real>::infinity();
-    static constexpr const real zero = 0;
+    static constexpr time infinity = std::numeric_limits<time>::infinity();
+    static constexpr time negative_infinity = -infinity;
+    static constexpr time zero              = 0;
 
-    // std::isinf is not constexpr before C++23.
+    // std::isinf, std::isnan and std::isfinite are not constexpr before C++23.
     static constexpr bool is_infinity(const time t) noexcept
     {
         return t == infinity or t == negative_infinity;
+    }
+
+    static constexpr bool is_nan(const time t) noexcept { return t != t; }
+
+    static constexpr bool is_finite(const time t) noexcept
+    {
+        return not is_nan(t) and not is_infinity(t);
+    }
+
+    static constexpr real to_real(const time t) noexcept
+    {
+        return static_cast<real>(t);
+    }
+
+    static constexpr time from_real(const real r) noexcept
+    {
+        return static_cast<time>(r);
     }
 };
 
@@ -1950,11 +1964,12 @@ private:
 public:
     /// Assigns the bounds if @c begin_ is finite and lower than @c end_,
     /// otherwise nothing changes. @c end_ can be infinite.
-    bool set_bound(const time begin_, const time end_) noexcept;
+    constexpr bool set_bound(const time begin_, const time end_) noexcept;
 
     /// Assigns the bounds if @c begin_ is finite and @c duration_ positive,
     /// otherwise nothing changes. @c duration_ can be infinite.
-    bool set_duration(const time begin_, const time duration_) noexcept;
+    constexpr bool set_duration(const time begin_,
+                                const time duration_) noexcept;
 
     /// @return true if @c value reaches the end.
     constexpr bool expired(const time value) const noexcept;
@@ -10546,9 +10561,10 @@ inline bool scheduller<A>::empty() const noexcept
 // simulation
 //
 
-inline bool time_limit::set_bound(const time begin_, const time end_) noexcept
+inline constexpr bool time_limit::set_bound(const time begin_,
+                                            const time end_) noexcept
 {
-    if (not std::isfinite(begin_) or not(begin_ < end_))
+    if (not time_domain<time>::is_finite(begin_) or not(begin_ < end_))
         return false;
 
     m_begin = begin_;
@@ -10557,10 +10573,11 @@ inline bool time_limit::set_bound(const time begin_, const time end_) noexcept
     return true;
 }
 
-inline bool time_limit::set_duration(const time begin_,
-                                     const time duration_) noexcept
+inline constexpr bool time_limit::set_duration(const time begin_,
+                                               const time duration_) noexcept
 {
-    if (not std::isfinite(begin_) or not(duration_ > time_domain<time>::zero))
+    if (not time_domain<time>::is_finite(begin_) or
+        not(duration_ > time_domain<time>::zero))
         return false;
 
     m_begin = begin_;

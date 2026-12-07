@@ -1081,6 +1081,23 @@ int main()
         static_assert(
           not td::is_infinity(std::numeric_limits<irt::time>::quiet_NaN()));
 
+        constexpr auto nan = std::numeric_limits<irt::time>::quiet_NaN();
+        static_assert(td::is_nan(nan));
+        static_assert(not td::is_nan(td::infinity) and
+                      not td::is_nan(td::zero));
+        static_assert(td::is_finite(td::zero) and td::is_finite(-1e308));
+        static_assert(not td::is_finite(td::infinity));
+        static_assert(not td::is_finite(td::negative_infinity));
+        static_assert(not td::is_finite(nan));
+        static_assert(td::to_real(td::from_real(2.5)) == 2.5);
+        static_assert(td::from_real(irt::real{ -1 }) < td::zero);
+
+        static_assert([] {
+            irt::time_limit l;
+            return l.set_bound(1.0, td::infinity) and
+                   not l.set_bound(nan, 2.0) and l.begin() == 1.0;
+        }());
+
         static_assert(irt::is_zero(0.0) and irt::is_zero(-0.0));
         static_assert(not irt::is_zero(1.0) and not irt::is_zero(-1e-310));
         static_assert(
