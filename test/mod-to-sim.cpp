@@ -617,7 +617,9 @@ static irtb_content read_irtb(const irt::path& p) noexcept
 
         ++ret.chunks;
         ret.rows += h.n_rows;
-        offset += sizeof(h) + h.n_rows * sizeof(irt::raw_sample);
+        // A sample in the file is four f64: the date, the value and its
+        // derivatives.
+        offset += sizeof(h) + h.n_rows * 4 * sizeof(irt::f64);
     }
 
     ret.ok = offset == size;
@@ -3556,12 +3558,20 @@ int main()
         const auto csv      = path_in(dir, "run.csv");
 
         {
-            const irtb_header     h1{ 2, 0.0, 0.5, 7 };
-            const irt::raw_sample s1[] = { { 0.0_t, 1.0 }, { 0.5_t, 2.0 } };
-            const irtb_header     h2{ 1, 1.0, 1.0, 9 };
-            const irt::raw_sample s2[] = { { 1.0_t, 3.0 } };
-            const irtb_header     h3{ 1, 1.0, 1.0, 7 };
-            const irt::raw_sample s3[] = { { 1.0_t, 4.0 } };
+            // A sample in the file: the date is f64 whatever the type of time.
+            struct irb_sample {
+                irt::f64  t;
+                irt::real value;
+                irt::real slope     = 0;
+                irt::real curvature = 0;
+            };
+
+            const irtb_header h1{ 2, 0.0, 0.5, 7 };
+            const irb_sample  s1[] = { { 0.0, 1.0 }, { 0.5, 2.0 } };
+            const irtb_header h2{ 1, 1.0, 1.0, 9 };
+            const irb_sample  s2[] = { { 1.0, 3.0 } };
+            const irtb_header h3{ 1, 1.0, 1.0, 7 };
+            const irb_sample  s3[] = { { 1.0, 4.0 } };
 
             const auto as_bytes = [](const auto& v) noexcept {
                 return std::span<const char>(reinterpret_cast<const char*>(&v),

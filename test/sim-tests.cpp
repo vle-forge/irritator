@@ -1114,14 +1114,15 @@ ut::suite<"irt::simulation live values"> live_values_suite = [] {
           while (sim.current_time() < 7.0_t)
               expect(run_steps(sim, 1) >> ut::fatal);
 
-          // Down at 0, up at 5, down at 6.5 (with the delay of the quantum).
+          // Down at 0, up at 5, down at 6.5: exactly with a fixed-point time,
+          // a little later with a real after the sums of the quanta.
           const auto ev = sim.watched_events();
           expect(ev.size() == 3u >> ut::fatal) << "events" << ev.size();
           expect(ev[0].port == 1 and
                  irt::time_domain::to_real(ev[0].t) == 0.0_d);
           expect(ev[1].port == 0 and
                  irt::time_domain::to_real(ev[1].t) == 5.0_d);
-          expect(ev[2].port == 1 and ev[2].t > 6.5_t and ev[2].t < 6.53_t);
+          expect(ev[2].port == 1 and ev[2].t >= 6.5_t and ev[2].t < 6.53_t);
       };
 
     "watch: the outputs and the changes of the watched models"_test = [] {
