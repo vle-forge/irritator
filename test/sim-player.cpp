@@ -344,7 +344,7 @@ int main()
         build_world(sim, w);
         // The time of this world reaches 1.0 after about 100 steps: the
         // simulation ends before the 300 steps of the reference.
-        sim.limits.set_bound(0.0, 0.5);
+        sim.limits.set_bound(0_t, 0.5_t);
         simulation_player player(sim, tm, 0, { 8, 16 });
         expect(player.start().has_value());
         expect(not player.finished());
@@ -428,7 +428,7 @@ int main()
         simulation a;
         world      wa;
         build_world(a, wa);
-        a.limits.set_bound(0.0, 0.5);
+        a.limits.set_bound(0_t, 0.5_t);
         simulation_player pa(a, tm, 0, { 8, 16 });
         curves_sink       ca;
         pa.set_observation_sink(&ca);
@@ -441,7 +441,7 @@ int main()
         simulation b;
         world      wb;
         build_world(b, wb);
-        b.limits.set_bound(0.0, 0.5);
+        b.limits.set_bound(0_t, 0.5_t);
         simulation_player pb(b, tm, 0, { 8, 16 });
         curves_sink       cb;
         pb.set_observation_sink(&cb);
@@ -481,7 +481,7 @@ int main()
         simulation sim;
         world      w;
         build_world(sim, w);
-        sim.limits.set_bound(0.0, 0.5);
+        sim.limits.set_bound(0_t, 0.5_t);
         simulation_player player(sim, tm, 0, { 8, 16 });
         expect(player.start().has_value());
         expect(not player.finalized());
@@ -500,7 +500,7 @@ int main()
         simulation plain;
         world      pw;
         build_world(plain, pw);
-        plain.limits.set_bound(0.0, 0.5);
+        plain.limits.set_bound(0_t, 0.5_t);
         expect(start(plain));
         expect(plain_steps(plain, static_cast<int>(last)));
         expect(plain.current_time_expired());
@@ -546,7 +546,7 @@ int main()
         simulation sim;
         world      w;
         build_world(sim, w);
-        sim.limits.set_bound(0.0, 0.5);
+        sim.limits.set_bound(0_t, 0.5_t);
 
         simulation_player player(sim, tm, 0, { 8, 16 });
         expect(player.keep_history(false).has_value());
@@ -561,7 +561,7 @@ int main()
         simulation sim2;
         world      w2;
         build_world(sim2, w2);
-        sim2.limits.set_bound(0.0, 0.5);
+        sim2.limits.set_bound(0_t, 0.5_t);
         simulation_player p2(sim2, tm, 0, { 8, 16 });
         expect(p2.start().has_value());
         expect(p2.advance(std::chrono::seconds(60)).has_value());
@@ -578,7 +578,7 @@ int main()
         simulation sim;
         world      w;
         build_world(sim, w);
-        sim.limits.set_bound(0.0, 0.5);
+        sim.limits.set_bound(0_t, 0.5_t);
 
         simulation_player player(sim, tm, 0, { 8, 16 });
         expect(player.keep_history(false).has_value());
@@ -596,7 +596,7 @@ int main()
 
         sim.clear();
         build_world(sim, w);
-        sim.limits.set_bound(0.0, 0.5);
+        sim.limits.set_bound(0_t, 0.5_t);
 
         expect(player.start().has_value());
         expect(player.step() == 0_u);
@@ -613,7 +613,7 @@ int main()
         simulation sim;
         world      w;
         build_world(sim, w);
-        sim.limits.set_bound(0.0, 0.5);
+        sim.limits.set_bound(0_t, 0.5_t);
 
         simulation_player player(sim, tm, 0, { 8, 16 });
         expect(player.start().has_value());
@@ -642,7 +642,7 @@ int main()
             simulation sim;
             world      w;
             build_world(sim, w);
-            sim.limits.set_bound(0.0, 0.5);
+            sim.limits.set_bound(0_t, 0.5_t);
 
             simulation_player player(sim, tm, 0, { 8, 16 });
             expect(player.keep_history(history).has_value());
@@ -670,7 +670,7 @@ int main()
     "finalize: no more event, the date is infinite"_test = [] {
         auto& tm = test_tm();
         simulation sim; // no model: nothing to run
-        sim.limits.set_bound(0.0, 10.0);
+        sim.limits.set_bound(0_t, 10.0_t);
 
         simulation_player player(sim, tm, 0, { 8, 16 });
         expect(player.start().has_value());
@@ -818,7 +818,7 @@ int main()
         auto build = [](simulation& sim) {
             world w;
             build_world(sim, w);
-            sim.limits.set_bound(0.0, 0.5);
+            sim.limits.set_bound(0_t, 0.5_t);
 
             for (int i = 0; i != 120; ++i) {
                 auto& c = sim.alloc<counter>();
@@ -828,7 +828,7 @@ int main()
                 sim.parameters[get_index(id)].copy_from(
                   *sim.models.try_to_get(id));
                 expect(
-                  sim.observe(*sim.models.try_to_get(id), 0.05).has_value());
+                  sim.observe(*sim.models.try_to_get(id), 0.05_t).has_value());
             }
         };
 
@@ -921,11 +921,11 @@ int main()
         simulation sim;
         world      w;
         build_world(sim, w);
-        sim.limits.set_bound(1.0, 3.0);
+        sim.limits.set_bound(1.0_t, 3.0_t);
         simulation_player player(sim, tm, 0);
 
-        expect(player.begin_time() == 1.0_d);
-        expect(player.end_time() == 3.0_d);
+        expect(irt::time_domain::to_real(player.begin_time()) == 1.0_d);
+        expect(irt::time_domain::to_real(player.end_time()) == 3.0_d);
         expect(not player.is_live());
     };
 
@@ -935,31 +935,36 @@ int main()
         const auto t0 = clock::now();
 
         realtime_pacer p(1s);
-        p.rebase(10.0, t0);
+        p.rebase(10.0_t, t0);
 
-        expect(p.target(t0) == 10.0);
-        expect(std::abs(p.target(t0 + 500ms) - 10.5) < 1e-12);
-        expect(std::abs(p.target(t0 + 3s) - 13.0) < 1e-12);
+        expect(p.target(t0) == 10.0_t);
+        expect(std::abs(irt::time_domain::to_real(p.target(t0 + 500ms) -
+                                                  10.5_t)) < 1e-12);
+        expect(std::abs(irt::time_domain::to_real(p.target(t0 + 3s) - 13.0_t)) <
+               1e-12);
 
         realtime_pacer fast(10ms);
-        fast.rebase(0.0, t0);
-        expect(std::abs(fast.target(t0 + 1s) - 100.0) < 1e-9);
+        fast.rebase(0.0_t, t0);
+        expect(std::abs(irt::time_domain::to_real(fast.target(t0 + 1s) -
+                                                  100.0_t)) < 1e-9);
 
         // wall_of is the inverse of target
-        expect(p.wall_of(12.0) == t0 + 2s);
-        expect(p.wall_of(10.0) == t0);
+        expect(p.wall_of(12.0_t) == t0 + 2s);
+        expect(p.wall_of(10.0_t) == t0);
     };
 
     "pacer: a new speed does not make the target jump"_test = [] {
         const auto t0 = clock::now();
 
         realtime_pacer p(1s);
-        p.rebase(0.0, t0);
+        p.rebase(0.0_t, t0);
 
         const auto now = t0 + 2s; // target = 2.0
         p.set_unit_duration(100ms, now);
-        expect(std::abs(p.target(now) - 2.0) < 1e-12);
-        expect(std::abs(p.target(now + 1s) - 12.0) < 1e-9);
+        expect(std::abs(irt::time_domain::to_real(p.target(now) - 2.0_t)) <
+               1e-12);
+        expect(std::abs(irt::time_domain::to_real(p.target(now + 1s) -
+                                                  12.0_t)) < 1e-9);
         expect(p.unit_duration() == 100ms);
     };
 
@@ -967,21 +972,26 @@ int main()
         const auto t0 = clock::now();
 
         realtime_pacer p(1s);
-        p.rebase(0.0, t0);
+        p.rebase(0.0_t, t0);
 
         const auto now = t0 + 5s; // target = 5.0
 
-        expect(p.lateness(7.0, now) == 0ns) << "not due: not late";
-        expect(p.lateness(5.0, now) == 0ns) << "due now: not late";
-        expect(p.lateness(3.0, now) == 2s);
+        expect(p.lateness(7.0_t, now) == 0ns) << "not due: not late";
+        expect(p.lateness(5.0_t, now) == 0ns) << "due now: not late";
+        expect(p.lateness(3.0_t, now) == 2s);
 
-        expect(not p.resync_if_late(3.0, 2s, now)) << "just on the limit";
-        expect(std::abs(p.target(now) - 5.0) < 1e-12) << "unchanged";
+        expect(not p.resync_if_late(3.0_t, 2s, now)) << "just on the limit";
+        expect(std::abs(irt::time_domain::to_real(p.target(now) - 5.0_t)) <
+               1e-12)
+          << "unchanged";
 
-        expect(p.resync_if_late(3.0, 1s, now));
-        expect(p.lateness(3.0, now) == 0ns);
-        expect(std::abs(p.target(now) - 3.0) < 1e-12) << "on time again";
-        expect(std::abs(p.target(now + 1s) - 4.0) < 1e-12);
+        expect(p.resync_if_late(3.0_t, 1s, now));
+        expect(p.lateness(3.0_t, now) == 0ns);
+        expect(std::abs(irt::time_domain::to_real(p.target(now) - 3.0_t)) <
+               1e-12)
+          << "on time again";
+        expect(std::abs(irt::time_domain::to_real(p.target(now + 1s) - 4.0_t)) <
+               1e-12);
     };
 
     "player: advance_until runs the due events, only"_test = [] {
@@ -996,22 +1006,26 @@ int main()
 
         // The target does not reach the first event: nothing happens.
         const auto first = player.next_time();
-        expect(player.advance_until(first - 1e-6, 1s).has_value());
+        expect(player.advance_until(first - 1e-6_t, 1s).has_value());
         expect(player.step() == 0_u);
 
-        double target = first;
+        double target = irt::time_domain::to_real(first);
         for (int i = 0; i != 20 and not player.finished(); ++i) {
             target += 0.03;
-            expect(player.advance_until(target, 1s).has_value());
+            expect(player.advance_until(irt::time_domain::from_real(target), 1s)
+                     .has_value());
 
             // all the due events are done, and no more than the due ones.
-            expect(player.current_time() <= target) << "never ahead";
-            expect(player.finished() or player.next_time() > target)
+            expect(player.current_time() <= irt::time_domain::from_real(target))
+              << "never ahead";
+            expect(player.finished() or
+                   player.next_time() > irt::time_domain::from_real(target))
               << "nothing due is left";
 
             // the same target: nothing to do
             const auto step = player.step();
-            expect(player.advance_until(target, 1s).has_value());
+            expect(player.advance_until(irt::time_domain::from_real(target), 1s)
+                     .has_value());
             expect(player.step() == step);
         }
 
@@ -1025,7 +1039,7 @@ int main()
         build_world(sim, w);
         simulation_player player(sim, tm, 0, { 8, 16 });
         expect(player.start().has_value());
-        expect(player.advance_until(0.4, 1s).has_value());
+        expect(player.advance_until(0.4_t, 1s).has_value());
 
         const auto n = player.step();
         expect(n > 0_u);
@@ -1038,9 +1052,9 @@ int main()
         expect(plain_steps(sim2, static_cast<int>(n)));
 
         // The only difference: advance_until moves the clock to its target.
-        expect(player.current_time() == 0.4);
-        expect(sim2.current_time() <= 0.4);
-        sim2.current_time(0.4);
+        expect(player.current_time() == 0.4_t);
+        expect(sim2.current_time() <= 0.4_t);
+        sim2.current_time(0.4_t);
         expect(same(dump(sim), dump(sim2), "advance_until"));
     };
 
@@ -1052,11 +1066,11 @@ int main()
         simulation_player player(sim, tm, 0, { 8, 16 });
         expect(player.start().has_value());
 
-        expect(player.advance_until(0.9, 1s, 3).has_value());
+        expect(player.advance_until(0.9_t, 1s, 3).has_value());
         expect(player.step() == 3_u);
 
         // a null budget: one step at least when something is due
-        expect(player.advance_until(0.9, 0ns).has_value());
+        expect(player.advance_until(0.9_t, 0ns).has_value());
         expect(player.step() == 4_u);
     };
 
@@ -1065,20 +1079,20 @@ int main()
         simulation          sim;
         world      w;
         build_world(sim, w);
-        sim.limits.set_bound(0.0, 0.5);
+        sim.limits.set_bound(0_t, 0.5_t);
         simulation_player player(sim, tm, 0, { 8, 16 });
         expect(player.start().has_value());
 
-        expect(player.advance_until(0.4, 1s).has_value());
+        expect(player.advance_until(0.4_t, 1s).has_value());
         expect(not player.finished());
 
         // The end is reached when the target reaches it, not before.
-        expect(player.advance_until(0.4999, 1s).has_value());
+        expect(player.advance_until(0.4999_t, 1s).has_value());
         expect(not player.finished());
 
-        expect(player.advance_until(0.5, 1s).has_value());
+        expect(player.advance_until(0.5_t, 1s).has_value());
         expect(player.finished());
-        expect(player.advance_until(100.0, 1s).has_value());
+        expect(player.advance_until(100.0_t, 1s).has_value());
         expect(player.finished());
     };
 
@@ -1087,7 +1101,7 @@ int main()
         simulation          sim;
         world      w;
         build_world(sim, w);
-        sim.limits.set_bound(0.0, 0.5);
+        sim.limits.set_bound(0_t, 0.5_t);
 
         simulation_player player(sim, tm, 0, { 8, 16 });
         expect(player.start().has_value());
@@ -1101,7 +1115,7 @@ int main()
         while (not player.finished() and tasks < 10000) {
             const auto now = clock::now();
             expect(player.advance_until(pacer.target(now), 16ms).has_value());
-            expect(player.current_time() <= pacer.target(clock::now()) + 1e-9)
+            expect(player.current_time() <= pacer.target(clock::now()) + 1e-9_t)
               << "the simulation is never ahead of the real time";
 
             std::this_thread::sleep_for(1ms); // one "frame"
@@ -1129,7 +1143,7 @@ int main()
         // 0.2 s later
         expect(player.advance_until(pacer.target(t0 + 200ms), 1s).has_value());
         const auto reached = player.current_time();
-        expect(reached <= 0.2 + 1e-9);
+        expect(reached <= irt::time_domain::from_real(0.2 + 1e-9));
 
         // The user pauses for ten seconds, then resumes: rebase.
         const auto resume = t0 + 10s;
@@ -1139,13 +1153,13 @@ int main()
 
         expect(
           player.advance_until(pacer.target(resume + 100ms), 1s).has_value());
-        expect(player.current_time() <= reached + 0.1 + 1e-9);
+        expect(player.current_time() <= reached + 0.1_t + 1e-9_t);
     };
 
     "live: an empty simulation without end waits, the clock goes on"_test = [] {
         auto& tm = test_tm();
         simulation          sim;
-        sim.limits.set_bound(0.0, irt::time_domain::infinity);
+        sim.limits.set_bound(0_t, irt::time_domain::infinity);
 
         simulation_player player(sim, tm, 0, { 8, 16 });
         expect(player.start().has_value());
@@ -1154,9 +1168,11 @@ int main()
         expect(not player.can_step_forward());
 
         for (const double target : { 1.0, 2.0, 5.5, 100.0 }) {
-            expect(player.advance_until(target, 1s).has_value());
+            expect(player.advance_until(irt::time_domain::from_real(target), 1s)
+                     .has_value());
             expect(not player.finished()) << "never finishes";
-            expect(player.current_time() == target) << "the clock goes on";
+            expect(player.current_time() == irt::time_domain::from_real(target))
+              << "the clock goes on";
             expect(player.step() == 0_u);
         }
 
@@ -1168,18 +1184,18 @@ int main()
         expect(clock::now() - t0 < 500ms) << "advance does not spin";
         expect(player.step() == 0_u);
         expect(not player.finished());
-        expect(player.current_time() == 100.0);
+        expect(player.current_time() == 100.0_t);
 
         // the clock never goes back
-        expect(player.advance_until(50.0, 1s).has_value());
-        expect(player.current_time() == 100.0);
+        expect(player.advance_until(50.0_t, 1s).has_value());
+        expect(player.current_time() == 100.0_t);
     };
 
     "live: models added while the simulation waits are taken in charge"_test =
       [] {
           auto& tm = test_tm();
           simulation          sim;
-          sim.limits.set_bound(0.0, irt::time_domain::infinity);
+          sim.limits.set_bound(0_t, irt::time_domain::infinity);
 
           simulation_player player(sim, tm, 0, { 8, 16 });
           expect(player.start().has_value());
@@ -1194,26 +1210,26 @@ int main()
                        .has_value());
           };
 
-          expect(player.advance_until(2.0, 1s).has_value());
-          expect(player.current_time() == 2.0);
+          expect(player.advance_until(2.0_t, 1s).has_value());
+          expect(player.current_time() == 2.0_t);
 
           add_constant(0.5); // at 2.0: the event is at 2.5
           expect(player.forget_history().has_value());
           expect(player.earliest_step() == 0_u);
-          expect(player.next_time() == 2.5);
+          expect(player.next_time() == 2.5_t);
 
-          expect(player.advance_until(2.4, 1s).has_value());
+          expect(player.advance_until(2.4_t, 1s).has_value());
           expect(player.step() == 0_u) << "not due";
-          expect(player.current_time() == 2.4);
+          expect(player.current_time() == 2.4_t);
 
-          expect(player.advance_until(2.5, 1s).has_value());
+          expect(player.advance_until(2.5_t, 1s).has_value());
           expect(player.step() == 1_u) << "the event of the new model";
-          expect(player.current_time() == 2.5);
+          expect(player.current_time() == 2.5_t);
 
           // nothing more to do: it waits again.
-          expect(player.advance_until(10.0, 1s).has_value());
+          expect(player.advance_until(10.0_t, 1s).has_value());
           expect(not player.finished());
-          expect(player.current_time() == 10.0);
+          expect(player.current_time() == 10.0_t);
           expect(player.step() == 1_u);
 
           add_constant(0.25); // at 10.0
@@ -1221,9 +1237,9 @@ int main()
           expect(player.earliest_step() == 1_u) << "the new beginning";
           expect(not player.can_step_back());
 
-          expect(player.advance_until(11.0, 1s).has_value());
+          expect(player.advance_until(11.0_t, 1s).has_value());
           expect(player.step() == 2_u);
-          expect(player.current_time() == 11.0);
+          expect(player.current_time() == 11.0_t);
           expect(player.can_step_back());
       };
 
@@ -1274,7 +1290,7 @@ int main()
     "real time: a live simulation follows the clock and waits"_test = [] {
         auto& tm = test_tm();
         simulation          sim;
-        sim.limits.set_bound(0.0, irt::time_domain::infinity);
+        sim.limits.set_bound(0_t, irt::time_domain::infinity);
         simulation_player player(sim, tm, 0, { 8, 16 });
         expect(player.start().has_value());
 
@@ -1289,7 +1305,7 @@ int main()
             std::this_thread::sleep_for(1ms);
         }
 
-        expect(player.current_time() >= 2.0) << "30 ms at 10 ms per unit";
+        expect(player.current_time() >= 2.0_t) << "30 ms at 10 ms per unit";
     };
 
     /*
@@ -1303,7 +1319,7 @@ int main()
         for (const double end : { 1.5 }) {
             auto build = [end](simulation& sim, world& w) {
                 build_world(sim, w);
-                sim.limits.set_bound(0.0, end);
+                sim.limits.set_bound(0_t, irt::time_domain::from_real(end));
             };
 
             std::vector<bytes> plain;
@@ -1361,7 +1377,7 @@ int main()
         constexpr int fan = 200;
 
         auto build = [](simulation& sim) {
-            sim.limits.set_bound(0.0, 1000.0);
+            sim.limits.set_bound(0_t, 1000.0_t);
 
             auto&      tf    = sim.alloc<time_func>();
             const auto tf_id = sim.get_id(tf);
@@ -1378,7 +1394,7 @@ int main()
 
                 expect(sim.connect_dynamics(tf, 0, c, 0).has_value());
                 expect(
-                  sim.observe(*sim.models.try_to_get(id), 0.05).has_value());
+                  sim.observe(*sim.models.try_to_get(id), 0.05_t).has_value());
             }
         };
 
@@ -1429,7 +1445,7 @@ int main()
 
         auto build = [](simulation& sim, world& w) {
             build_world(sim, w);
-            sim.limits.set_bound(0.0, 0.3);
+            sim.limits.set_bound(0_t, 0.3_t);
 
             for (int i = 0; i != extra; ++i) {
                 auto& c = sim.alloc<counter>();
@@ -1439,7 +1455,7 @@ int main()
                 sim.parameters[get_index(id)].copy_from(
                   *sim.models.try_to_get(id));
                 expect(
-                  sim.observe(*sim.models.try_to_get(id), 0.05).has_value());
+                  sim.observe(*sim.models.try_to_get(id), 0.05_t).has_value());
             }
         };
 
@@ -1499,7 +1515,7 @@ int main()
                                            sim.current_time())
                          .has_value());
                 expect(
-                  sim.observe(*sim.models.try_to_get(id), 0.05).has_value());
+                  sim.observe(*sim.models.try_to_get(id), 0.05_t).has_value());
             }
         };
 
@@ -1507,7 +1523,7 @@ int main()
             simulation sim;
             world      w;
             build_world(sim, w);
-            sim.limits.set_bound(0.0, 0.5);
+            sim.limits.set_bound(0_t, 0.5_t);
 
             simulation_player_options opt{ 8, 16 };
             opt.observers_per_chunk = 16;
@@ -1540,7 +1556,7 @@ int main()
         auto build = [](simulation& sim) {
             world w;
             build_world(sim, w);
-            sim.limits.set_bound(0.0, 0.3);
+            sim.limits.set_bound(0_t, 0.3_t);
 
             for (int i = 0; i != 120; ++i) {
                 auto& c = sim.alloc<counter>();
@@ -1550,7 +1566,7 @@ int main()
                 sim.parameters[get_index(id)].copy_from(
                   *sim.models.try_to_get(id));
                 expect(
-                  sim.observe(*sim.models.try_to_get(id), 0.05).has_value());
+                  sim.observe(*sim.models.try_to_get(id), 0.05_t).has_value());
             }
         };
 

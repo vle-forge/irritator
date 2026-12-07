@@ -4,6 +4,8 @@
 
 #include <irritator/core.hpp>
 
+#include "utils.hpp"
+
 #include <fmt/format.h>
 
 #include <cstdio>
@@ -73,7 +75,7 @@ int main()
             }
         }
 
-        sim.limits.set_bound(0, 30);
+        sim.limits.set_bound(0_t, 30_t);
         expect(!!sim.initialize());
 
         do {
@@ -290,7 +292,7 @@ int main()
         expect(sim.connect_dynamics(mdl_23, 0, mdl_25, 0).has_value());
         expect(sim.connect_dynamics(mdl_24, 0, mdl_23, 1).has_value());
         expect(sim.connect_dynamics(mdl_25, 0, mdl_8, 2).has_value());
-        sim.limits.set_bound(0, 10);
+        sim.limits.set_bound(0_t, 10_t);
         expect(fatal(sim.srcs.prepare().has_value()));
         expect(fatal(sim.initialize().has_value()));
 

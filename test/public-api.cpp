@@ -5,6 +5,8 @@
 #include <irritator/core.hpp>
 #include <irritator/ext.hpp>
 #include <irritator/file.hpp>
+
+#include "utils.hpp"
 #include <irritator/global.hpp>
 #include <irritator/io.hpp>
 #include <irritator/modeling-helpers.hpp>
@@ -184,7 +186,7 @@ inline auto get_p(irt::simulation& sim, const Dynamics& d) noexcept
 /// Runs @c sim from 0 to @c end.
 static bool run_until(irt::simulation& sim, const irt::real end) noexcept
 {
-    sim.limits.set_bound(0, end);
+    sim.limits.set_bound(0_t, irt::time_domain::from_real(end));
     if (not sim.srcs.prepare() or not sim.initialize())
         return false;
 
@@ -1075,15 +1077,16 @@ int main()
         static_assert(td::is_infinity(td::infinity));
         static_assert(td::is_infinity(td::negative_infinity));
         static_assert(not td::is_infinity(td::zero));
-        static_assert(not td::is_infinity(1e308));
-        static_assert(
-          not td::is_infinity(std::numeric_limits<irt::time>::quiet_NaN()));
+        static_assert(not td::is_infinity(1e308_t));
+        static_assert(not td::is_infinity(
+          td::from_real(std::numeric_limits<irt::real>::quiet_NaN())));
 
-        constexpr auto nan = std::numeric_limits<irt::time>::quiet_NaN();
+        constexpr auto nan = td::from_real(
+          std::numeric_limits<irt::real>::quiet_NaN());
         static_assert(td::is_nan(nan));
         static_assert(not td::is_nan(td::infinity) and
                       not td::is_nan(td::zero));
-        static_assert(td::is_finite(td::zero) and td::is_finite(-1e308));
+        static_assert(td::is_finite(td::zero) and td::is_finite(-1e308_t));
         static_assert(not td::is_finite(td::infinity));
         static_assert(not td::is_finite(td::negative_infinity));
         static_assert(not td::is_finite(nan));
@@ -1091,9 +1094,11 @@ int main()
         static_assert(td::from_real(irt::real{ -1 }) < td::zero);
 
         static_assert([] {
+            constexpr auto nan = td::from_real(
+              std::numeric_limits<irt::real>::quiet_NaN());
             irt::time_limit l;
-            return l.set_bound(1.0, td::infinity) and
-                   not l.set_bound(nan, 2.0) and l.begin() == 1.0;
+            return l.set_bound(1.0_t, td::infinity) and
+                   not l.set_bound(nan, 2.0_t) and l.begin() == 1.0_t;
         }());
 
         static_assert(irt::is_zero(0.0) and irt::is_zero(-0.0));
@@ -1104,42 +1109,43 @@ int main()
 
     "time-limit"_test = [] {
         using td        = irt::time_domain;
-        const auto nan  = std::numeric_limits<irt::time>::quiet_NaN();
+        const auto nan  = td::from_real(
+          std::numeric_limits<irt::real>::quiet_NaN());
         const auto same = [](const irt::time_limit& l, irt::time b,
                              irt::time e) {
             return l.begin() == b and l.end() == e;
         };
 
         irt::time_limit l;
-        expect(l.set_bound(1.0, 5.0));
-        expect(same(l, 1.0, 5.0));
-        expect(eq(l.duration(), 4.0));
-        expect(not l.expired(4.9));
-        expect(l.expired(5.0));
+        expect(l.set_bound(1.0_t, 5.0_t));
+        expect(same(l, 1.0_t, 5.0_t));
+        expect(eq(l.duration(), 4.0_t));
+        expect(not l.expired(4.9_t));
+        expect(l.expired(5.0_t));
 
-        expect(not l.set_bound(td::negative_infinity, 10.0));
+        expect(not l.set_bound(td::negative_infinity, 10.0_t));
         expect(not l.set_bound(td::infinity, td::infinity));
-        expect(not l.set_bound(nan, 10.0));
-        expect(not l.set_bound(0.0, nan));
-        expect(not l.set_bound(5.0, 5.0));
-        expect(not l.set_bound(6.0, 5.0));
-        expect(same(l, 1.0, 5.0));
+        expect(not l.set_bound(nan, 10.0_t));
+        expect(not l.set_bound(0_t, nan));
+        expect(not l.set_bound(5.0_t, 5.0_t));
+        expect(not l.set_bound(6.0_t, 5.0_t));
+        expect(same(l, 1.0_t, 5.0_t));
 
-        expect(l.set_bound(2.0, td::infinity));
-        expect(same(l, 2.0, td::infinity));
+        expect(l.set_bound(2.0_t, td::infinity));
+        expect(same(l, 2.0_t, td::infinity));
         expect(l.duration() == td::infinity);
-        expect(not l.expired(1e300));
+        expect(not l.expired(1e300_t));
 
-        expect(not l.set_duration(nan, 1.0));
-        expect(not l.set_duration(td::negative_infinity, 1.0));
-        expect(not l.set_duration(0.0, 0.0));
-        expect(not l.set_duration(0.0, nan));
-        expect(same(l, 2.0, td::infinity));
+        expect(not l.set_duration(nan, 1.0_t));
+        expect(not l.set_duration(td::negative_infinity, 1.0_t));
+        expect(not l.set_duration(0_t, 0.0_t));
+        expect(not l.set_duration(0.0_t, nan));
+        expect(same(l, 2.0_t, td::infinity));
 
-        expect(l.set_duration(3.0, 2.0));
-        expect(same(l, 3.0, 5.0));
-        expect(l.set_duration(3.0, td::infinity));
-        expect(same(l, 3.0, td::infinity));
+        expect(l.set_duration(3.0_t, 2.0_t));
+        expect(same(l, 3.0_t, 5.0_t));
+        expect(l.set_duration(3.0_t, td::infinity));
+        expect(same(l, 3.0_t, td::infinity));
     };
 
     "path: extensions of the observation files"_test = [] {
@@ -1199,15 +1205,15 @@ int main()
     "heap_order"_test = [] {
         irt::heap h(4u);
 
-        auto i1 = h.alloc(0.0, irt::model_id{ 0 });
-        auto i2 = h.alloc(1.0, irt::model_id{ 1 });
-        auto i3 = h.alloc(-1.0, irt::model_id{ 2 });
-        auto i4 = h.alloc(2.0, irt::model_id{ 3 });
+        auto i1 = h.alloc(0.0_t, irt::model_id{ 0 });
+        auto i2 = h.alloc(1.0_t, irt::model_id{ 1 });
+        auto i3 = h.alloc(-1.0_t, irt::model_id{ 2 });
+        auto i4 = h.alloc(2.0_t, irt::model_id{ 3 });
 
-        expect(h[i1].tn == 0);
-        expect(h[i2].tn == 1);
-        expect(h[i3].tn == -1);
-        expect(h[i4].tn == 2);
+        expect(h[i1].tn == 0_t);
+        expect(h[i2].tn == 1_t);
+        expect(h[i3].tn == -1_t);
+        expect(h[i4].tn == 2_t);
 
         expect(h.top() == i3);
         h.pop();
@@ -1225,10 +1231,10 @@ int main()
     "heap_insert_pop"_test = [] {
         irt::heap h(4u);
 
-        auto i1 = h.alloc(0, irt::model_id{ 0 });
-        auto i2 = h.alloc(1, irt::model_id{ 1 });
-        auto i3 = h.alloc(-1, irt::model_id{ 2 });
-        auto i4 = h.alloc(2, irt::model_id{ 3 });
+        auto i1 = h.alloc(0_t, irt::model_id{ 0 });
+        auto i2 = h.alloc(1_t, irt::model_id{ 1 });
+        auto i3 = h.alloc(-1_t, irt::model_id{ 2 });
+        auto i4 = h.alloc(2_t, irt::model_id{ 3 });
 
         expect(i1 != irt::invalid_heap_handle);
         expect(i2 != irt::invalid_heap_handle);
@@ -1243,8 +1249,8 @@ int main()
 
         expect(h.top() == i2);
 
-        h.reintegrate(-10, i3);
-        h.reintegrate(-1, i1);
+        h.reintegrate(-10_t, i3);
+        h.reintegrate(-1_t, i1);
 
         expect(h.top() == i3);
         h.pop();
@@ -1267,31 +1273,32 @@ int main()
         irt::heap h(256u);
 
         for (int t = 0; t < 100; ++t)
-            h.alloc(irt::to_real(t), static_cast<irt::model_id>(t));
+            h.alloc(irt::time_domain::from_real(irt::to_real(t)),
+                    static_cast<irt::model_id>(t));
 
         expect(h.size() == 100_ul);
 
-        h.alloc(50, irt::model_id{ 502 });
-        h.alloc(50, irt::model_id{ 503 });
-        h.alloc(50, irt::model_id{ 504 });
+        h.alloc(50_t, irt::model_id{ 502 });
+        h.alloc(50_t, irt::model_id{ 503 });
+        h.alloc(50_t, irt::model_id{ 504 });
 
         expect(h.size() == 103_ul);
 
-        for (irt::time t = 0, e = 50; t < e; ++t) {
+        for (irt::time t = 0_t, e = 50_t; t < e; t += 1_t) {
             expect(h[h.top()].tn == t);
             h.pop();
         }
 
-        expect(h[h.top()].tn == 50);
+        expect(h[h.top()].tn == 50_t);
         h.pop();
-        expect(h[h.top()].tn == 50);
+        expect(h[h.top()].tn == 50_t);
         h.pop();
-        expect(h[h.top()].tn == 50);
+        expect(h[h.top()].tn == 50_t);
         h.pop();
-        expect(h[h.top()].tn == 50);
+        expect(h[h.top()].tn == 50_t);
         h.pop();
 
-        for (irt::time t = 51, e = 100; t < e; ++t) {
+        for (irt::time t = 51_t, e = 100_t; t < e; t += 1_t) {
             expect(h[h.top()].tn == t);
             h.pop();
         }
@@ -1303,22 +1310,24 @@ int main()
         irt::heap h(256u);
 
         for (int t = 0; t < 100; ++t)
-            h.alloc(irt::to_real(t), static_cast<irt::model_id>(t));
+            h.alloc(irt::time_domain::from_real(irt::to_real(t)),
+                    static_cast<irt::model_id>(t));
 
         expect(h.size() == 100_ul);
 
         for (irt::u32 i = 0u; i < 100u; i += 2u)
             h.remove(i);
 
-        expect(h[h.top()].tn == 1.0);
+        expect(h[h.top()].tn == 1.0_t);
 
         for (irt::u32 i = 0u; i < 100u; i += 2u)
-            h.reintegrate(irt::to_real(i), i);
+            h.reintegrate(irt::time_domain::from_real(irt::to_real(i)), i);
 
         expect(h.size() == 100_u) << fatal;
 
         for (int t = 0; t < 100; ++t) {
-            expect(h[h.top()].tn == static_cast<irt::real>(t));
+            expect(h[h.top()].tn ==
+                   irt::time_domain::from_real(static_cast<irt::real>(t)));
             h.pop();
         }
     };
@@ -1339,13 +1348,13 @@ int main()
                 if (not std::isnan(tn)) {
                     ++in_tree;
                     min_tn = std::min(min_tn, tn);
-                    expect(eq(h[handle].tn, tn));
+                    expect(eq(h[handle].tn, irt::time_domain::from_real(tn)));
                 }
             }
 
             expect(eq(h.size(), in_tree));
             if (in_tree > 0)
-                expect(eq(h[h.top()].tn, min_tn));
+                expect(eq(h[h.top()].tn, irt::time_domain::from_real(min_tn)));
             else
                 expect(h.empty());
         };
@@ -1366,7 +1375,8 @@ int main()
             switch (rng() % 7) {
             case 0:
                 if (not h.full() and ref.size() < 200u)
-                    ref[h.alloc(tn, irt::model_id{ 1 })] = tn;
+                    ref[h.alloc(irt::time_domain::from_real(tn),
+                                irt::model_id{ 1 })] = tn;
                 break;
             case 1:
                 if (const auto e = pick(true); e != irt::invalid_heap_handle) {
@@ -1376,21 +1386,21 @@ int main()
                 break;
             case 2:
                 if (const auto e = pick(false); e != irt::invalid_heap_handle) {
-                    h.reintegrate(tn, e);
+                    h.reintegrate(irt::time_domain::from_real(tn), e);
                     ref[e] = tn;
                 }
                 break;
             case 3:
                 if (const auto e = pick(true);
                     e != irt::invalid_heap_handle and tn <= ref[e]) {
-                    h.decrease(tn, e);
+                    h.decrease(irt::time_domain::from_real(tn), e);
                     ref[e] = tn;
                 }
                 break;
             case 4:
                 if (const auto e = pick(true);
                     e != irt::invalid_heap_handle and tn >= ref[e]) {
-                    h.increase(tn, e);
+                    h.increase(irt::time_domain::from_real(tn), e);
                     ref[e] = tn;
                 }
                 break;
@@ -1398,7 +1408,7 @@ int main()
                 if (not h.empty()) {
                     const auto min_tn = h[h.top()].tn;
                     const auto e      = h.pop();
-                    expect(eq(ref[e], min_tn));
+                    expect(eq(ref[e], irt::time_domain::to_real(min_tn)));
                     ref[e] = detached;
                 }
                 break;
@@ -1417,20 +1427,20 @@ int main()
     "heap-equal-dates-leave-in-the-order-of-the-model-index"_test = [] {
         irt::heap h(16u);
 
-        const auto c = h.alloc(1.0, irt::model_id{ 3 });
-        const auto a = h.alloc(1.0, irt::model_id{ 1 });
-        const auto b = h.alloc(1.0, irt::model_id{ 2 });
-        h.alloc(0.5, irt::model_id{ 9 });
+        const auto c = h.alloc(1.0_t, irt::model_id{ 3 });
+        const auto a = h.alloc(1.0_t, irt::model_id{ 1 });
+        const auto b = h.alloc(1.0_t, irt::model_id{ 2 });
+        h.alloc(0.5_t, irt::model_id{ 9 });
         h.pop();
 
         expect(eq(h.pop(), a));
         expect(eq(h.pop(), b));
         expect(eq(h.pop(), c));
 
-        h.reintegrate(2.0, c);
-        h.reintegrate(2.0, a);
-        h.reintegrate(3.0, b);
-        h.decrease(2.0, b);
+        h.reintegrate(2.0_t, c);
+        h.reintegrate(2.0_t, a);
+        h.reintegrate(3.0_t, b);
+        h.decrease(2.0_t, b);
         expect(eq(h.pop(), a));
         expect(eq(h.pop(), b));
         expect(eq(h.pop(), c));
@@ -1442,21 +1452,22 @@ int main()
         irt::heap h(256u);
 
         for (int t = 0; t < 100; ++t)
-            h.alloc(irt::to_real(t), static_cast<irt::model_id>(t));
+            h.alloc(irt::time_domain::from_real(irt::to_real(t)),
+                    static_cast<irt::model_id>(t));
 
         expect(h.size() == 100_ul);
 
-        for (irt::time t = 0, e = 50; t < e; ++t) {
+        for (irt::time t = 0_t, e = 50_t; t < e; t += 1_t) {
             expect(h[h.top()].tn == t);
             h.pop();
         }
 
-        expect(h[h.top()].tn == 50.0);
+        expect(h[h.top()].tn == 50.0_t);
         constexpr irt::u32 move = 99u;
 
-        h.decrease(0.0, move);
+        h.decrease(0.0_t, move);
         expect(eq(h.top(), move));
-        expect(eq(h[h.top()].tn, 0.0));
+        expect(eq(h[h.top()].tn, 0.0_t));
     };
 
     "hierarchy-simple"_test = [] {
@@ -1774,9 +1785,9 @@ int main()
         expect(!!sim.connect_dynamics(c2, 0, cnt, 1));
         expect(!!sim.connect_dynamics(c3, 0, cnt, 2));
 
-        sim.limits.set_bound(0, 3);
+        sim.limits.set_bound(0_t, 3_t);
 
-        expect(sim.observe(get_model(cnt), 1.0).has_value());
+        expect(sim.observe(get_model(cnt), 1.0_t).has_value());
         expect(!!sim.initialize());
 
         do {
@@ -1801,22 +1812,22 @@ int main()
 
         expect(fatal(eq(h.ssize(), 3)));
         expect(eq(h[0].value, 10.0));
-        expect(eq(h[0].t, 0.0));
+        expect(eq(h[0].t, 0.0_t));
         expect(eq(h[1].value, 110.0));
-        expect(eq(h[1].t, 1.0));
+        expect(eq(h[1].t, 1.0_t));
         expect(eq(h[2].value, 1110.0));
-        expect(eq(h[2].t, 2.0));
+        expect(eq(h[2].t, 2.0_t));
     };
 
     "resampler_outputs"_test = [] {
-        irt::resampler r(0.5, irt::interpolate_type::none);
+        irt::resampler r(0.5_t, irt::interpolate_type::none);
 
-        const irt::raw_sample first[] = { { 0.0, 1.0 }, { 0.5, 2.0 } };
-        r.tick(first, 0.5);
+        const irt::raw_sample first[] = { { 0.0_t, 1.0 }, { 0.5_t, 2.0 } };
+        r.tick(first, 0.5_t);
 
         // The last sample waits for a later date.
         expect(fatal(eq(r.output().size(), 1u)));
-        expect(eq(r.output()[0].t, 0.0));
+        expect(eq(r.output()[0].t, 0.0_t));
         expect(eq(r.output_index(), 0u));
         expect(eq(r.raw_output().size(), 2u));
         expect(eq(r.raw_output_index(), 0u));
@@ -1826,7 +1837,7 @@ int main()
         expect(eq(r.output_index(), 1u));
         expect(eq(r.raw_output_index(), 2u));
 
-        const irt::raw_sample second[] = { { 1.0, 4.0 } };
+        const irt::raw_sample second[] = { { 1.0_t, 4.0 } };
         r.tick(second, irt::time_domain::infinity);
 
         expect(fatal(eq(r.output().size(), 2u)));
@@ -1845,7 +1856,7 @@ int main()
         irt::observer obs(irt::undefined<irt::model_id>());
         expect(eq(obs.last_value(), 0.0));
 
-        expect(obs.observe(irt::raw_sample(1.0, 3.0)) ==
+        expect(obs.observe(irt::raw_sample(1.0_t, 3.0)) ==
                irt::buffer_status::ok);
         expect(eq(obs.last_value(), 3.0));
 
@@ -1872,7 +1883,7 @@ int main()
         expect(sim.connect_dynamics(fn, 0, cross, 0).has_value());
         expect(sim.connect_dynamics(cross, 0, cnt, 0).has_value());
 
-        sim.limits.set_duration(0, 10);
+        sim.limits.set_duration(0_t, 10_t);
         expect(sim.initialize().has_value());
 
         do {
@@ -2124,7 +2135,7 @@ int main()
         expect(!!sim.connect_dynamics(gen, 0, hsmw, 1));
         expect(!!sim.connect_dynamics(hsmw, 0, cnt, 0));
 
-        sim.limits.set_bound(0, 4);
+        sim.limits.set_bound(0_t, 4_t);
 
         expect(!!sim.srcs.prepare());
         expect(!!sim.initialize());
@@ -2185,7 +2196,7 @@ int main()
 
         expect(!!h.start(exec, srcs));
         expect(eq((int)exec.current_state, 2));
-        expect(eq(exec.timers[2], 5.0));
+        expect(eq(exec.timers[2], 5.0_t));
 
         exec.values    = 0b1000;
         const auto ret = h.dispatch(hsm_t::event_type::input_changed, exec,
@@ -2452,7 +2463,7 @@ int main()
         h.states[5u].enter_action.set_plus(var::var_i1, 1);
 
         expect(!!h.start(exec, srcs));
-        exec.advance_timers(2.0);
+        exec.advance_timers(2.0_t);
         exec.values.set(3, true);
         expect(!!h.run_to_completion(exec, true, srcs));
 
@@ -2898,7 +2909,7 @@ int main()
         get_p(sim, hsmw).set_hsm_wrapper(ordinal(sim.hsms.get_id(h)));
         expect(!!sim.connect_dynamics(hsmw, 0, out, 0));
 
-        sim.limits.set_bound(0, 10.0);
+        sim.limits.set_bound(0_t, 10.0_t);
         expect(!!sim.srcs.prepare() >> fatal);
         expect(!!sim.initialize() >> fatal);
 
@@ -2934,10 +2945,10 @@ int main()
         get_p(sim, hsmw).set_hsm_wrapper(ordinal(sim.hsms.get_id(h)));
         expect(!!sim.connect_dynamics(hsmw, 0, out, 0));
 
-        sim.limits.set_bound(0, 10.0);
+        sim.limits.set_bound(0_t, 10.0_t);
         expect(!!sim.srcs.prepare() >> fatal);
         expect(!!sim.initialize() >> fatal);
-        expect(eq(hsmw.sigma, 0.0));
+        expect(eq(hsmw.sigma, 0.0_t));
 
         while (not sim.current_time_expired())
             expect(!!sim.run() >> fatal);
@@ -2953,9 +2964,10 @@ int main()
         {
             irt::parameter p;
             p.set_hsm_wrapper(0, 0, 0.0, 0.0,
-                              std::numeric_limits<irt::real>::quiet_NaN());
-            expect(irt::time_domain::is_infinity(
-              p.reals[irt::hsm_wrapper_tag::timer]));
+                              irt::time_domain::from_real(
+                                std::numeric_limits<irt::real>::quiet_NaN()));
+            expect(irt::time_domain::is_infinity(irt::time_domain::from_real(
+              p.reals[irt::hsm_wrapper_tag::timer])));
         }
 
         // root 0 > (A 1, B 2): A has a timer condition but no enter action,
@@ -3182,7 +3194,7 @@ int main()
         get_p(sim, hsmw).set_hsm_wrapper(ordinal(sim.hsms.get_id(h)));
         expect(!!sim.connect_dynamics(hsmw, 0, out, 0));
 
-        sim.limits.set_bound(0, 10.0);
+        sim.limits.set_bound(0_t, 10.0_t);
         expect(!!sim.srcs.prepare() >> fatal);
         expect(!!sim.initialize() >> fatal);
         expect(eq((int)hsmw.exec.current_state, 2));
@@ -3240,10 +3252,10 @@ int main()
         expect(c.check(constants, e));
 
         // The infinities.
-        e.r2 = -inf;
+        e.r2 = irt::time_domain::to_real(-inf);
         c.set_less_equal(var::var_r2, 3.f);
         expect(c.check(constants, e));
-        e.r2 = inf;
+        e.r2 = irt::time_domain::to_real(inf);
         c.set_greater(var::var_r2, 3.f);
         expect(c.check(constants, e));
     };
@@ -3340,7 +3352,7 @@ int main()
         expect(!!sim.connect_dynamics(cst, 0, hsmw, 0));
         expect(!!sim.connect_dynamics(hsmw, 0, out, 0));
 
-        sim.limits.set_bound(0, 10.0);
+        sim.limits.set_bound(0_t, 10.0_t);
         expect(!!sim.srcs.prepare() >> fatal);
         expect(!!sim.initialize() >> fatal);
 
@@ -3453,7 +3465,7 @@ int main()
               expect(!!sim.connect_dynamics(gen, 0, integ, 0));
               expect(!!sim.connect_dynamics(integ, 0, out, 0));
 
-              sim.limits.set_bound(0, 7.5);
+              sim.limits.set_bound(0_t, 7.5_t);
               expect(!!sim.srcs.prepare() >> fatal);
               expect(!!sim.initialize() >> fatal);
 
@@ -3467,12 +3479,14 @@ int main()
                   // QSS2 and QSS3 cross some levels at dates which are not
                   // dyadic (t = 13/3): their values are rounded.
                   if (get_model(integ).tl == t)
-                      expect(std::abs(integ.X - exact(t)) < 1e-12)
+                      expect(std::abs(integ.X - exact(irt::time_domain::to_real(
+                                                  t))) < 1e-12)
                         << "at t =" << t;
 
                   if (out.event_number != events) {
                       events = out.event_number;
-                      emissions.emplace_back(t, out.last_value);
+                      emissions.emplace_back(irt::time_domain::to_real(t),
+                                             out.last_value);
                   }
               } while (true);
           };
@@ -3611,7 +3625,7 @@ int main()
             expect(!!sim.connect_dynamics(swap ? a : b, 0, q, 0));
             expect(!!sim.connect_dynamics(q, 0, out, 0));
 
-            sim.limits.set_bound(0, 10.0);
+            sim.limits.set_bound(0_t, 10.0_t);
             expect(!!sim.srcs.prepare() >> fatal);
             expect(!!sim.initialize() >> fatal);
 
@@ -3662,7 +3676,7 @@ int main()
         expect(!!sim.connect_dynamics(q, 0, cnt, 0));
 
         // The messages of t = 1, 2, 3 leave at t = 3, 4, 5.
-        sim.limits.set_bound(0, 5.5);
+        sim.limits.set_bound(0_t, 5.5_t);
         expect(!!sim.srcs.prepare());
         expect(!!sim.initialize());
 
@@ -3728,7 +3742,7 @@ int main()
         expect(!!sim.connect_dynamics(gen, 0, hsmw, 1));
         expect(!!sim.connect_dynamics(hsmw, 0, cnt, 0));
 
-        sim.limits.set_bound(0, 10);
+        sim.limits.set_bound(0_t, 10_t);
 
         expect(!!sim.srcs.prepare());
         expect(!!sim.initialize());
@@ -3801,7 +3815,7 @@ int main()
         expect(!!sim.connect_dynamics(gen, 0, hsmw, 1));
         expect(!!sim.connect_dynamics(hsmw, 0, cnt, 0));
 
-        sim.limits.set_bound(0, 10);
+        sim.limits.set_bound(0_t, 10_t);
         expect(!!sim.srcs.prepare());
         expect(!!sim.initialize());
 
@@ -3860,7 +3874,7 @@ int main()
         expect(!!sim.connect_dynamics(gen, 0, hsmw, 1));
         expect(!!sim.connect_dynamics(hsmw, 0, cnt, 0));
 
-        sim.limits.set_bound(0, 20);
+        sim.limits.set_bound(0_t, 20_t);
         expect(!!sim.srcs.prepare());
         expect(!!sim.initialize());
 
@@ -3921,7 +3935,7 @@ int main()
         expect(!!sim.connect_dynamics(gen2, 0, hsmw, 1));
         expect(!!sim.connect_dynamics(hsmw, 0, cnt, 0));
 
-        sim.limits.set_bound(0, 20);
+        sim.limits.set_bound(0_t, 20_t);
         expect(!!sim.srcs.prepare());
         expect(!!sim.initialize());
 
@@ -3985,7 +3999,7 @@ int main()
         expect(!!sim.connect_dynamics(gen2, 0, hsmw, 1));
         expect(!!sim.connect_dynamics(hsmw, 0, cnt, 0));
 
-        sim.limits.set_bound(0, 20);
+        sim.limits.set_bound(0_t, 20_t);
         expect(!!sim.srcs.prepare());
         expect(!!sim.initialize());
 
@@ -4142,7 +4156,7 @@ int main()
 
         expect(!!sim.connect_dynamics(gen, 0, cnt, 0));
 
-        sim.limits.set_bound(0, 10);
+        sim.limits.set_bound(0_t, 10_t);
         expect(!!sim.srcs.prepare());
         expect(!!sim.initialize());
 
@@ -4197,7 +4211,7 @@ int main()
         file_output fo_a(sim, irt::get_model(l_and).obs_id,
                          "boolean_simulation.csv");
 
-        sim.limits.set_bound(0, 10);
+        sim.limits.set_bound(0_t, 10_t);
         expect(!!sim.srcs.prepare());
         expect(!!sim.initialize());
         do {
@@ -4225,19 +4239,21 @@ int main()
         expect(!!sim.connect_dynamics(time_fun, 0, cnt, 0));
 
         irt::real c = 0;
-        sim.limits.set_bound(0, 30);
+        sim.limits.set_bound(0_t, 30_t);
         expect(!!sim.initialize());
         do {
             expect(!!sim.run());
             if (not sim.current_time_expired())
-                expect(
-                  eq(cnt.last_value, sim.current_time() * sim.current_time()));
+                expect(eq(cnt.last_value,
+                          irt::time_domain::to_real(sim.current_time()) *
+                            irt::time_domain::to_real(sim.current_time())));
             c++;
         } while (not sim.current_time_expired());
 
         // One step per timestep: the counter receives the value in the step
         // of its emission.
-        expect(eq(c, sim.limits.duration() / timestep));
+        expect(
+          eq(c, irt::time_domain::to_real(sim.limits.duration()) / timestep));
     };
 
     "time_func_sin"_test = [] {
@@ -4258,19 +4274,21 @@ int main()
 
         expect(!!sim.connect_dynamics(time_fun, 0, cnt, 0));
 
-        sim.limits.set_bound(0, 30);
+        sim.limits.set_bound(0_t, 30_t);
         irt::real c = irt::zero;
 
         expect(!!sim.initialize());
         do {
             expect(!!sim.run() >> fatal);
             if (not sim.current_time_expired())
-                expect(eq(cnt.last_value,
-                          std::sin(irt::two * pi * f0 * sim.current_time())));
+                expect(eq(cnt.last_value, std::sin(irt::two * pi * f0 *
+                                                   irt::time_domain::to_real(
+                                                     sim.current_time()))));
             c++;
         } while (not sim.current_time_expired());
 
-        expect(eq(c, sim.limits.duration() / timestep));
+        expect(
+          eq(c, irt::time_domain::to_real(sim.limits.duration()) / timestep));
     };
 
     "abstract_sin"_test = [] {
@@ -4426,10 +4444,10 @@ int main()
         auto* os = std::tmpfile();
         expect(fatal(os != nullptr));
 
-        expect(eq(
-          irt::ordinal(irt::write_test_simulation(
-            os, "t", sim, 0.0, 1.0, irt::write_test_simulation_options::none)),
-          irt::ordinal(irt::write_test_simulation_result::success)));
+        expect(eq(irt::ordinal(irt::write_test_simulation(
+                    os, "t", sim, 0.0_t, 1.0_t,
+                    irt::write_test_simulation_options::none)),
+                  irt::ordinal(irt::write_test_simulation_result::success)));
 
         std::fclose(os);
     };

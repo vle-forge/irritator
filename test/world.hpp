@@ -7,6 +7,8 @@
 
 #include <irritator/binary-simulation.hpp>
 
+#include "utils.hpp"
+
 #include <algorithm>
 #include <cstdio>
 #include <vector>
@@ -27,7 +29,7 @@ inline void build_world(simulation& sim, world& w) noexcept
 {
     using H = hierarchical_state_machine;
 
-    sim.limits.set_bound(0.0, 1000.0);
+    sim.limits.set_bound(0_t, 1000.0_t);
 
     // external sources
 
@@ -129,7 +131,7 @@ inline void build_world(simulation& sim, world& w) noexcept
     for (const auto id :
          { w.integ, w.gain, w.cnt_queue, w.cnt_cst, w.cnt_hsm }) {
         auto* mdl = sim.models.try_to_get(id);
-        debug::ensure(sim.observe(*mdl, 0.05));
+        debug::ensure(sim.observe(*mdl, 0.05_t));
         sim.observers.get<observer_name>(mdl->obs_id) = "obs";
     }
 }

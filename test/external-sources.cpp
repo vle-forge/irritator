@@ -544,14 +544,14 @@ int main()
         expect(sim.connect_dynamics(gen, 0, cnt, 0).has_value() >>
                boost::ut::fatal);
 
-        sim.limits.set_bound(0, 100);
+        sim.limits.set_bound(0_t, 100_t);
         expect(sim.srcs.prepare().has_value() >> boost::ut::fatal);
         expect(sim.initialize().has_value() >> boost::ut::fatal);
 
         // the two sources use independent sequences.
-        expect(gen.sigma >= 0.5 and gen.sigma < 1.5);
+        expect(gen.sigma >= 0.5_t and gen.sigma < 1.5_t);
         expect(gen.value >= 0.5 and gen.value < 1.5);
-        expect(neq(gen.sigma, gen.value));
+        expect(neq(irt::time_domain::to_real(gen.sigma), gen.value));
 
         do {
             expect(sim.run().has_value() >> boost::ut::fatal);
@@ -587,7 +587,7 @@ int main()
         expect(sim.connect_dynamics(gen2, 0, cnt2, 0).has_value() >>
                boost::ut::fatal);
 
-        sim.limits.set_bound(0, 700);
+        sim.limits.set_bound(0_t, 700_t);
         expect(sim.srcs.prepare().has_value() >> boost::ut::fatal);
         expect(sim.initialize().has_value() >> boost::ut::fatal);
 
@@ -630,7 +630,7 @@ int main()
         expect(sim.connect_dynamics(gen, 0, cnt, 0).has_value() >>
                boost::ut::fatal);
 
-        sim.limits.set_bound(0, 700);
+        sim.limits.set_bound(0_t, 700_t);
         expect(sim.srcs.prepare().has_value() >> boost::ut::fatal);
         expect(sim.initialize().has_value() >> boost::ut::fatal);
 
@@ -677,7 +677,7 @@ int main()
         };
 
         const auto run_until = [](simulation& sim, real t) {
-            while (sim.current_time() < t)
+            while (sim.current_time() < irt::time_domain::from_real(t))
                 if (not sim.run().has_value())
                     return false;
             return true;
@@ -689,7 +689,7 @@ int main()
 
         simulation sim(simulation_reserve_definition(), reserve);
         const auto [id_txt, id_bin] = build(sim);
-        sim.limits.set_bound(0, 1500);
+        sim.limits.set_bound(0_t, 1500_t);
         expect(sim.srcs.prepare().has_value() >> boost::ut::fatal);
         expect(sim.initialize().has_value() >> boost::ut::fatal);
         expect(run_until(sim, 600.5) >> boost::ut::fatal);
@@ -746,7 +746,7 @@ int main()
 
             (void)sim.connect_dynamics(gen, 0, queue, 0);
 
-            sim.limits.set_bound(0, 10);
+            sim.limits.set_bound(0_t, 10_t);
             if (auto ret = sim.srcs.prepare(); not ret)
                 return ret.error();
             if (auto ret = sim.initialize(); not ret)
@@ -814,7 +814,7 @@ int main()
               (void)sim.connect_dynamics(queue, 0, cnt, 0);
 
               std::vector<output> outputs;
-              sim.limits.set_bound(0, 5.5);
+              sim.limits.set_bound(0_t, 5.5_t);
               if (not sim.srcs.prepare() or not sim.initialize())
                   return outputs;
 
@@ -826,9 +826,9 @@ int main()
                       return outputs;
 
                   if (cnt.event_number != events)
-                      outputs.push_back({ sim.current_time(),
-                                          cnt.event_number - events,
-                                          cnt.sum_values - sum });
+                      outputs.push_back(
+                        { irt::time_domain::to_real(sim.current_time()),
+                          cnt.event_number - events, cnt.sum_values - sum });
               } while (not sim.current_time_expired());
 
               return outputs;
@@ -916,7 +916,7 @@ int main()
             (void)sim.connect_dynamics(queue, 0, cnt, 0);
 
             result r;
-            sim.limits.set_bound(0, 20);
+            sim.limits.set_bound(0_t, 20_t);
             if (auto ret = sim.srcs.prepare(); not ret) {
                 r.error = ret.error();
                 return r;
@@ -934,7 +934,9 @@ int main()
                 }
 
                 if (cnt.event_number != events)
-                    r.outputs.push_back({ sim.current_time(), cnt.last_value });
+                    r.outputs.push_back(
+                      { irt::time_domain::to_real(sim.current_time()),
+                        cnt.last_value });
             } while (not sim.current_time_expired());
 
             return r;
@@ -1026,10 +1028,10 @@ int main()
         (void)sim.connect_dynamics(gen, 0, cnt, 0);
 
         constexpr real horizon = 1e5;
-        sim.limits.set_bound(0, horizon);
+        sim.limits.set_bound(0_t, irt::time_domain::from_real(horizon));
         expect(sim.srcs.prepare().has_value() >> boost::ut::fatal);
         expect(sim.initialize().has_value() >> boost::ut::fatal);
-        expect(eq(gen.ta, 2.5));
+        expect(eq(gen.ta, 2.5_t));
 
         do {
             expect(sim.run().has_value() >> boost::ut::fatal);
@@ -1105,7 +1107,7 @@ int main()
             }
 
             result r;
-            sim.limits.set_bound(0, 10);
+            sim.limits.set_bound(0_t, 10_t);
             if (auto ret = sim.srcs.prepare(); not ret) {
                 r.error = ret.error();
                 return r;
@@ -1123,7 +1125,9 @@ int main()
             simulation* current = &sim;
 
             do {
-                if (current == &sim and sim.current_time() >= snapshot_at) {
+                if (current == &sim and
+                    sim.current_time() >=
+                      irt::time_domain::from_real(snapshot_at)) {
                     binary_writer w;
                     expect(write_simulation(w, sim).has_value() >>
                            boost::ut::fatal);
@@ -1145,7 +1149,8 @@ int main()
 
                 if (c.event_number != n)
                     r.outputs.push_back(
-                      { current->current_time(), c.last_value });
+                      { irt::time_domain::to_real(current->current_time()),
+                        c.last_value });
             } while (not current->current_time_expired());
 
             r.rate = get_dyn<single_server_queue>(
@@ -1245,7 +1250,7 @@ int main()
                                        single_server_queue::x_in);
 
             result r;
-            sim.limits.set_bound(0, 10);
+            sim.limits.set_bound(0_t, 10_t);
             if (auto ret = sim.srcs.prepare(); not ret) {
                 r.error = ret.error();
                 return r;
@@ -1269,7 +1274,8 @@ int main()
                 }
 
                 if (cnt.event_number != n) {
-                    r.dates.push_back(sim.current_time());
+                    r.dates.push_back(
+                      irt::time_domain::to_real(sim.current_time()));
                     r.values.push_back(cnt.last_value);
                 }
             } while (not sim.current_time_expired());
@@ -1333,13 +1339,13 @@ int main()
             (void)sim.connect_dynamics(queue, 0, cnt, 0);
 
             measures m{};
-            sim.limits.set_bound(0, horizon);
+            sim.limits.set_bound(0_t, irt::time_domain::from_real(horizon));
             if (not sim.srcs.prepare() or not sim.initialize())
                 return m;
 
             // n(t) is constant between two steps.
             auto area   = 0.0;
-            auto t_prev = 0.0;
+            auto t_prev = irt::time_domain::zero;
             auto n_prev = 0;
 
             do {
@@ -1347,7 +1353,7 @@ int main()
                     return m;
 
                 const auto t = sim.current_time();
-                area += n_prev * (t - t_prev);
+                area += n_prev * irt::time_domain::to_real(t - t_prev);
                 t_prev = t;
                 n_prev = queue.size;
             } while (not sim.current_time_expired());
@@ -1455,7 +1461,7 @@ int main()
             (void)sim.connect_dynamics(queue, 0, cnt, 0);
 
             result r;
-            sim.limits.set_bound(0, 20);
+            sim.limits.set_bound(0_t, 20_t);
             if (auto ret = sim.srcs.prepare(); not ret) {
                 r.error = ret.error();
                 return r;
@@ -1473,7 +1479,9 @@ int main()
                 }
 
                 if (cnt.event_number != events)
-                    r.outputs.push_back({ sim.current_time(), cnt.last_value });
+                    r.outputs.push_back(
+                      { irt::time_domain::to_real(sim.current_time()),
+                        cnt.last_value });
             } while (not sim.current_time_expired());
 
             return r;

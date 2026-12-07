@@ -5,6 +5,8 @@
 #include <irritator/core.hpp>
 #include <irritator/helpers.hpp>
 
+#include "utils.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <functional>
@@ -111,7 +113,8 @@ static std::vector<dated_value> run_and_record(irt::simulation&     sim,
         const auto before = cnt.event_number;
         boost::ut::expect(boost::ut::fatal(sim.run().has_value()));
         if (cnt.event_number != before)
-            ret.push_back({ sim.current_time(), cnt.last_value });
+            ret.push_back({ irt::time_domain::to_real(sim.current_time()),
+                            cnt.last_value });
     } while (not sim.current_time_expired());
 
     return ret;
@@ -160,7 +163,7 @@ static void check_integrator_reset(const double late_slope)
     expect(fatal(sim.connect_dynamics(slope, 0, integ, 0).has_value()));
     expect(fatal(sim.connect_dynamics(force, 0, integ, 1).has_value()));
     expect(fatal(sim.connect_dynamics(integ, 0, cnt, 0).has_value()));
-    sim.limits.set_bound(0, 8);
+    sim.limits.set_bound(0_t, 8_t);
 
     const auto events = run_and_record(sim, cnt);
 
@@ -213,7 +216,7 @@ static double priority_select(const irt::priority_selection selection)
     send_at(sim, prio, 0, 2.0, 1.0);
     send_at(sim, prio, 0, 6.0, 1.0);
     expect(fatal(sim.connect_dynamics(prio, 0, cnt, 0).has_value()));
-    sim.limits.set_bound(0, 2);
+    sim.limits.set_bound(0_t, 2_t);
 
     const auto events = run_and_record(sim, cnt);
 
@@ -476,16 +479,16 @@ int main()
     };
 
     "compute-wake-up"_test = [] {
-        expect(eq(irt::compute_wake_up(1.0, 0.0, 2.0), 0.5));
-        expect(eq(irt::compute_wake_up(-1.0, 0.0, -4.0), 0.25));
+        expect(eq(irt::compute_wake_up(1.0, 0.0, 2.0), 0.5_t));
+        expect(eq(irt::compute_wake_up(-1.0, 0.0, -4.0), 0.25_t));
         expect(
           irt::time_domain::is_infinity(irt::compute_wake_up(1.0, 0.0, -2.0)));
         expect(
           irt::time_domain::is_infinity(irt::compute_wake_up(1.0, 0.0, 0.0)));
 
-        expect(eq(irt::compute_wake_up(1.0, 0.0, 2.0, 0.0), 0.5));
-        expect(eq(irt::compute_wake_up(4.0, 0.0, 0.0, 1.0), 2.0));
-        expect(eq(irt::compute_wake_up(3.0, 0.0, 2.0, 1.0), 1.0));
+        expect(eq(irt::compute_wake_up(1.0, 0.0, 2.0, 0.0), 0.5_t));
+        expect(eq(irt::compute_wake_up(4.0, 0.0, 0.0, 1.0), 2.0_t));
+        expect(eq(irt::compute_wake_up(3.0, 0.0, 2.0, 1.0), 1.0_t));
         expect(irt::time_domain::is_infinity(
           irt::compute_wake_up(1.0, 0.0, 0.0, -1.0)));
     };
@@ -498,7 +501,7 @@ int main()
         sim.parameters[irt::get_index(sim.get_id(qnt))].reals[0] = 1.0;
         expect(fatal(sim.connect_dynamics(line, 0, qnt, 0).has_value()));
         expect(fatal(sim.connect_dynamics(qnt, 0, cnt, 0).has_value()));
-        sim.limits.set_bound(0, 1.1);
+        sim.limits.set_bound(0_t, 1.1_t);
 
         const auto events = run_and_record(sim, cnt);
 
@@ -527,7 +530,7 @@ int main()
           sim.connect_dynamics(crs, cross::port_up, up, 0).has_value()));
         expect(fatal(
           sim.connect_dynamics(crs, cross::port_down, down, 0).has_value()));
-        sim.limits.set_bound(0, 3);
+        sim.limits.set_bound(0_t, 3_t);
 
         std::vector<dated_value> ups, downs;
         expect(fatal(sim.initialize().has_value()));
@@ -536,9 +539,11 @@ int main()
             const auto down_before = down.event_number;
             expect(fatal(sim.run().has_value()));
             if (up.event_number != up_before)
-                ups.push_back({ sim.current_time(), up.last_value });
+                ups.push_back({ irt::time_domain::to_real(sim.current_time()),
+                                up.last_value });
             if (down.event_number != down_before)
-                downs.push_back({ sim.current_time(), down.last_value });
+                downs.push_back({ irt::time_domain::to_real(sim.current_time()),
+                                  down.last_value });
         } while (not sim.current_time_expired());
 
         expect(fatal(eq(downs.size(), 1u)));
@@ -553,13 +558,13 @@ int main()
         irt::generator src;
         src.flags.reset();
         src.flags.set(irt::generator::option::value_use_source);
-        src.ta = 2.0;
+        src.ta = 2.0_t;
 
         const irt::generator copy(src);
 
         expect(not copy.flags[irt::generator::option::ta_use_source]);
         expect(copy.flags[irt::generator::option::value_use_source]);
-        expect(eq(copy.ta, 2.0));
+        expect(eq(copy.ta, 2.0_t));
     };
 
     "cross-copy-keeps-the-output-values"_test = [] {
@@ -585,7 +590,7 @@ int main()
               .set_compare(1.0, 0.0);
             expect(fatal(sim.connect_dynamics(line, 0, cmp, 0).has_value()));
             expect(fatal(sim.connect_dynamics(cmp, 0, cnt, 0).has_value()));
-            sim.limits.set_bound(0, 3);
+            sim.limits.set_bound(0_t, 3_t);
 
             const auto events = run_and_record(sim, cnt);
 
@@ -620,7 +625,7 @@ int main()
         expect(fatal(sim.connect_dynamics(start, 0, gen, irt::generator::x_t)
                        .has_value()));
         expect(fatal(sim.connect_dynamics(gen, 0, cnt, 0).has_value()));
-        sim.limits.set_bound(0, 6);
+        sim.limits.set_bound(0_t, 6_t);
 
         const auto events = run_and_record(sim, cnt);
 
@@ -641,7 +646,7 @@ int main()
         expect(fatal(
           sim.connect_dynamics(cst, 0, gen, irt::generator::x_t).has_value()));
         expect(fatal(sim.connect_dynamics(gen, 0, cnt, 0).has_value()));
-        sim.limits.set_bound(0, 2.5);
+        sim.limits.set_bound(0_t, 2.5_t);
 
         const auto events = run_and_record(sim, cnt);
 
@@ -659,7 +664,7 @@ int main()
               .clear()
               .set_integrator(0.25, 0.1);
             expect(fatal(sim.connect_dynamics(integ, 0, cnt, 0).has_value()));
-            sim.limits.set_bound(0, 1);
+            sim.limits.set_bound(0_t, 1_t);
 
             const auto events = run_and_record(sim, cnt);
 
@@ -693,7 +698,7 @@ int main()
         send_at(sim, prio, 1, 2.0, 2.0);
         send_at(sim, prio, 0, 3.0, 3.0);
         expect(fatal(sim.connect_dynamics(prio, 0, cnt, 0).has_value()));
-        sim.limits.set_bound(0, 4);
+        sim.limits.set_bound(0_t, 4_t);
 
         const auto events = run_and_record(sim, cnt);
 
@@ -713,7 +718,7 @@ int main()
         send_at(sim, prio, 1, 5.0, 1.0);
         send_at(sim, prio, 2, 7.0, 2.0);
         expect(fatal(sim.connect_dynamics(prio, 0, cnt, 0).has_value()));
-        sim.limits.set_bound(0, 3);
+        sim.limits.set_bound(0_t, 3_t);
 
         const auto events = run_and_record(sim, cnt);
 
@@ -734,7 +739,7 @@ int main()
         auto&           prio = sim.alloc<irt::qss2_priority_2>();
         sim.parameters[irt::get_index(sim.get_id(prio))].clear();
         expect(fatal(sim.connect_dynamics(line, 0, prio, 1).has_value()));
-        sim.limits.set_bound(0, 1);
+        sim.limits.set_bound(0_t, 1_t);
 
         expect(fatal(sim.initialize().has_value()));
         do {

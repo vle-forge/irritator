@@ -604,7 +604,8 @@ public:
               .set_constant(static_cast<irt::real>((inputs >> i) & 1u));
 
         m_cycle = 0;
-        m_pj.sim.limits.set_bound(0, (cycles + 1) * clock_period);
+        m_pj.sim.limits.set_bound(
+          0_t, irt::time_domain::from_real((cycles + 1) * clock_period));
         boost::ut::expect(
           boost::ut::fatal(m_pj.sim.srcs.prepare().has_value()));
         boost::ut::expect(boost::ut::fatal(m_pj.sim.initialize().has_value()));
@@ -629,7 +630,8 @@ public:
         const auto falling_edge = static_cast<irt::real>(++m_cycle) *
                                   clock_period;
 
-        while (m_pj.sim.current_time() < falling_edge)
+        while (m_pj.sim.current_time() <
+               irt::time_domain::from_real(falling_edge))
             boost::ut::expect(boost::ut::fatal(m_pj.sim.run().has_value()));
 
         return outputs();
@@ -1064,7 +1066,7 @@ int main(int argc, const char* argv[])
         auto&           cnt = sim.alloc<irt::counter>();
         expect(!!sim.connect_dynamics(inv, 0, cnt, 0));
 
-        sim.limits.set_bound(0, 10);
+        sim.limits.set_bound(0_t, 10_t);
         expect(fatal(sim.initialize().has_value()));
         do {
             expect(fatal(sim.run().has_value()));
@@ -1102,13 +1104,15 @@ int main(int argc, const char* argv[])
         int                                       count = 0;
         bool                                      q     = false;
 
-        sim.limits.set_bound(0, 10);
+        sim.limits.set_bound(0_t, 10_t);
         expect(fatal(sim.initialize().has_value()));
         do {
             expect(fatal(sim.run().has_value()));
             if (ff.q != q and count < 8) {
                 q                = ff.q;
-                changes[count++] = { sim.current_time(), q };
+                changes[count++] = {
+                    irt::time_domain::to_real(sim.current_time()), q
+                };
             }
         } while (not sim.current_time_expired());
 
@@ -1129,13 +1133,15 @@ int main(int argc, const char* argv[])
         int                                       count = 0;
         bool                                      value = false;
 
-        sim.limits.set_bound(0, 10);
+        sim.limits.set_bound(0_t, 10_t);
         expect(fatal(sim.initialize().has_value()));
         do {
             expect(fatal(sim.run().has_value()));
             if (clk.value != value and count < 6) {
                 value            = clk.value;
-                changes[count++] = { sim.current_time(), value };
+                changes[count++] = {
+                    irt::time_domain::to_real(sim.current_time()), value
+                };
             }
         } while (not sim.current_time_expired());
 
@@ -1177,14 +1183,16 @@ int main(int argc, const char* argv[])
         int  toggles = 0;
         bool q       = false;
 
-        sim.limits.set_bound(0, 10);
+        sim.limits.set_bound(0_t, 10_t);
         expect(fatal(sim.initialize().has_value()));
         do {
             expect(fatal(sim.run().has_value()));
             if (ff.q != q) {
                 q = ff.q;
                 ++toggles;
-                expect(eq(std::fmod(sim.current_time(), 2.0), 1.0));
+                expect(eq(
+                  std::fmod(irt::time_domain::to_real(sim.current_time()), 2.0),
+                  1.0));
             }
         } while (not sim.current_time_expired());
 
@@ -1205,7 +1213,7 @@ int main(int argc, const char* argv[])
                 expect(!!sim.connect_dynamics(kb, 0, x, 1));
                 expect(!!sim.connect_dynamics(x, 0, cnt, 0));
 
-                sim.limits.set_bound(0, 10);
+                sim.limits.set_bound(0_t, 10_t);
                 expect(fatal(sim.initialize().has_value()));
                 do {
                     expect(fatal(sim.run().has_value()));
@@ -1493,12 +1501,12 @@ int main(int argc, const char* argv[])
         drive(logical_memory::port_clk, 1, 3);
 
         irt::real changed_at = -1;
-        sim.limits.set_bound(0, 10);
+        sim.limits.set_bound(0_t, 10_t);
         expect(fatal(sim.initialize().has_value()));
         do {
             expect(fatal(sim.run().has_value()));
             if (mem.out != 0 and changed_at < 0)
-                changed_at = sim.current_time();
+                changed_at = irt::time_domain::to_real(sim.current_time());
         } while (not sim.current_time_expired());
 
         expect(eq(changed_at, 3.0));
@@ -1509,7 +1517,7 @@ int main(int argc, const char* argv[])
         irt::simulation sim;
         auto&           mem = sim.alloc<irt::logical_memory>();
 
-        sim.limits.set_bound(0, 1);
+        sim.limits.set_bound(0_t, 1_t);
         expect(fatal(sim.initialize().has_value()));
         expect(eq(sim.memories.ssize(), 1));
 
@@ -1540,7 +1548,7 @@ int main(int argc, const char* argv[])
         // The source restarts when it is empty.
         const irt::u8 expected[] = { 0xa9, 0x2a, 0x8d, 0xa9, 0x2a, 0 };
 
-        sim.limits.set_bound(0, 1);
+        sim.limits.set_bound(0_t, 1_t);
         for (int run = 0; run < 2; ++run) {
             expect(fatal(sim.initialize().has_value()));
 
@@ -1567,7 +1575,7 @@ int main(int argc, const char* argv[])
               irt::source_type::constant, sim.srcs.constant_sources.get_id(cst),
               size);
 
-            sim.limits.set_bound(0, 1);
+            sim.limits.set_bound(0_t, 1_t);
             return sim.initialize().has_value();
         };
 

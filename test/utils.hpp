@@ -7,7 +7,9 @@
 
 #include <irritator/core.hpp>
 
+#include <concepts>
 #include <filesystem>
+#include <ostream>
 #include <random>
 #include <string_view>
 
@@ -200,6 +202,25 @@ private:
     std::string           b;
 };
 
+/// Prints a date in the messages of boost::ut when time is not a real.
+template<typename T>
+    requires(std::same_as<T, time> and not std::floating_point<T>)
+std::ostream& operator<<(std::ostream& os, const T& t)
+{
+    return os << time_domain::to_real(t);
+}
+
 } // namespace irt
+
+/// A date or a duration of the tests: @c 10_t, @c 0.5_t.
+constexpr irt::time operator""_t(const unsigned long long value) noexcept
+{
+    return irt::time_domain::from_real(static_cast<irt::real>(value));
+}
+
+constexpr irt::time operator""_t(const long double value) noexcept
+{
+    return irt::time_domain::from_real(static_cast<irt::real>(value));
+}
 
 #endif

@@ -149,7 +149,7 @@ int main(int argc, const char* argv[])
             mod.files.write([&](auto& fs) {
                 irt::project pj;
                 pj.project_file = project_file_id;
-                pj.sim.limits.set_bound(0, 20);
+                pj.sim.limits.set_bound(0_t, 20_t);
                 expect(pj.set(ids, fs, gen_compo).has_value());
                 expect(pj.save(fs, ids).has_value());
             });
@@ -302,7 +302,7 @@ int main(int argc, const char* argv[])
             });
         });
 
-        pj.sim.limits.set_bound(0, 21);
+        pj.sim.limits.set_bound(0_t, 21_t);
         expect(pj.simulation_init(mod).has_value());
 
         do {
@@ -409,7 +409,7 @@ int main(int argc, const char* argv[])
             mod.files.write([&](auto& fs) {
                 irt::project pj;
                 pj.project_file = project_file_id;
-                pj.sim.limits.set_bound(0, 2000);
+                pj.sim.limits.set_bound(0_t, 2000_t);
                 expect(pj.set(ids, fs, gen_compo).has_value());
                 expect(pj.save(fs, ids).has_value());
             });
@@ -572,7 +572,7 @@ int main(int argc, const char* argv[])
             });
         });
 
-        pj.sim.limits.set_bound(0, 21);
+        pj.sim.limits.set_bound(0_t, 21_t);
         expect(fatal(pj.simulation_init(mod).has_value()));
 
         do {
@@ -682,7 +682,7 @@ int main(int argc, const char* argv[])
             mod.files.write([&](auto& fs) {
                 irt::project pj;
                 pj.project_file = project_file_id;
-                pj.sim.limits.set_bound(0, 20);
+                pj.sim.limits.set_bound(0_t, 20_t);
                 expect(pj.set(ids, fs, gen_compo).has_value());
                 expect(pj.save(fs, ids).has_value());
             });
@@ -939,7 +939,7 @@ int main(int argc, const char* argv[])
             });
         });
 
-        pj.sim.limits.set_bound(0, 22);
+        pj.sim.limits.set_bound(0_t, 22_t);
         expect(pj.simulation_init(mod).has_value());
 
         do {
@@ -1048,7 +1048,7 @@ int main(int argc, const char* argv[])
         expect(!!sim.connect_dynamics(gen, 0, hsmw, 1));
         expect(!!sim.connect_dynamics(hsmw, 0, cnt, 0));
 
-        sim.limits.set_bound(0, 4);
+        sim.limits.set_bound(0_t, 4_t);
 
         expect(!!sim.srcs.prepare());
         expect(!!sim.initialize());
@@ -1109,20 +1109,20 @@ int main(int argc, const char* argv[])
     };
     "embedded_model_observation: time mean of the raw samples"_test = [] {
         irt::embedded_simulation::embedded_model_observation o;
-        o.reset(0.0);
+        o.reset(0.0_t);
 
         // A sample is the value since the previous one: 2 on ]0, 1], 4 on
         // ]1, 3] and 1 on ]3, 4].
-        const irt::raw_sample raws[] = { { 1.0, 2.0 },
-                                         { 3.0, 4.0 },
-                                         { 4.0, 1.0 } };
+        const irt::raw_sample raws[] = { { 1.0_t, 2.0 },
+                                         { 3.0_t, 4.0 },
+                                         { 4.0_t, 1.0 } };
         o.integrate(std::span(raws, 2));
         o.integrate(std::span(raws + 2, 1));
 
         expect(eq(o.compute_result(irt::criteria_type::time_mean),
                   (2.0 * 1 + 4.0 * 2 + 1.0 * 1) / 4.0));
 
-        o.reset(10.0);
+        o.reset(10.0_t);
         expect(std::isnan(o.compute_result(irt::criteria_type::time_mean)));
     };
 
@@ -1445,7 +1445,7 @@ int main(int argc, const char* argv[])
               .set_generator_ta(irt::source_type::random,
                                 sim.srcs.random_sources.get_id(rnd))
               .set_generator_ta_scale(period);
-            sim.limits.set_bound(0, 50);
+            sim.limits.set_bound(0_t, 50_t);
             expect(fatal(sim.srcs.prepare().has_value()));
 
             const auto callback    = irt::on_error_callback;
@@ -1608,7 +1608,7 @@ int main(int argc, const char* argv[])
                 bool            stopped = false;
             } r;
 
-            sim.limits.set_bound(0, 100);
+            sim.limits.set_bound(0_t, 100_t);
             expect(fatal(sim.srcs.prepare().has_value()));
             expect(fatal(sim.initialize().has_value()));
 
@@ -1628,7 +1628,7 @@ int main(int argc, const char* argv[])
             } while (not sim.current_time_expired());
             irt::on_error_callback = callback;
 
-            r.t = sim.current_time();
+            r.t = irt::time_domain::to_real(sim.current_time());
             return r;
         };
 

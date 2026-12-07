@@ -234,7 +234,7 @@ static void simulation_component_tester(
         mod.files.write([&](auto& fs) {
             irt::project pj;
             pj.project_file = project_file_id;
-            pj.sim.limits.set_bound(0, 2);
+            pj.sim.limits.set_bound(0_t, 2_t);
 
             expect(pj.set(ids, fs, gen_compo).has_value());
             expect(pj.save(fs, ids).has_value());
@@ -520,7 +520,7 @@ static void simulation_component_tester(
         });
     });
 
-    pj.sim.limits.set_bound(0, 3);
+    pj.sim.limits.set_bound(0_t, 3_t);
 
     expect(pj.simulation_init(mod).has_value());
 
@@ -777,7 +777,7 @@ static wrapper_result run_wrapper(const wrapper_setup& s) noexcept
     if (not set)
         return ret;
 
-    pj.sim.limits.set_bound(0, 5);
+    pj.sim.limits.set_bound(0_t, 5_t);
     ret.initialized = pj.simulation_init(mod).has_value();
     if (not ret.initialized)
         return ret;
@@ -843,7 +843,7 @@ int main()
                         expect(pj.set(ids, fs, components[i]).has_value());
                     });
 
-                    pj.sim.limits.set_bound(0, 20);
+                    pj.sim.limits.set_bound(0_t, 20_t);
 
                     expect(pj.sim.initialize().has_value());
 
@@ -1657,7 +1657,7 @@ int main()
             });
         });
 
-        pj.sim.limits.set_bound(0, 10);
+        pj.sim.limits.set_bound(0_t, 10_t);
         expect(!!pj.sim.srcs.prepare());
         expect(!!pj.sim.initialize());
 
@@ -2499,7 +2499,7 @@ int main()
             const auto expected_sums = n <= 4 ? 1 : (n - 2) / 3 + 1;
             expect(eq(sums, expected_sums)) << "sources:" << n;
 
-            pj.sim.limits.set_bound(0, 1);
+            pj.sim.limits.set_bound(0_t, 1_t);
             expect(fatal(pj.simulation_init(mod).has_value()));
             do {
                 expect(fatal(pj.sim.run().has_value()));
@@ -2508,10 +2508,10 @@ int main()
             auto total = irt::real{ 0 };
             for (const auto& mdl : pj.sim.models)
                 if (mdl.type == irt::dynamics_type::qss3_sum_4)
-                    total = std::max(total,
-                                     irt::get_dyn<irt::qss3_sum_4>(mdl)
-                                       .observation(pj.sim.current_time(), 0.0)
-                                       .value);
+                    total = std::max(
+                      total, irt::get_dyn<irt::qss3_sum_4>(mdl)
+                               .observation(pj.sim.current_time(), 0.0_t)
+                               .value);
 
             expect(eq(total, static_cast<irt::real>(n * (n + 1)) / 2))
               << "sources:" << n;
@@ -3462,7 +3462,7 @@ int main()
         pj.name            = "obs";
         pj.observation_dir = reg_id;
         pj.flags.set(irt::project::simulation_flag::write_irtb);
-        pj.sim.limits.set_bound(0, 100);
+        pj.sim.limits.set_bound(0_t, 100_t);
 
         auto cnt_id = irt::undefined<irt::model_id>();
         for (const auto& mdl : pj.sim.models)
@@ -3557,11 +3557,11 @@ int main()
 
         {
             const irtb_header     h1{ 2, 0.0, 0.5, 7 };
-            const irt::raw_sample s1[] = { { 0.0, 1.0 }, { 0.5, 2.0 } };
+            const irt::raw_sample s1[] = { { 0.0_t, 1.0 }, { 0.5_t, 2.0 } };
             const irtb_header     h2{ 1, 1.0, 1.0, 9 };
-            const irt::raw_sample s2[] = { { 1.0, 3.0 } };
+            const irt::raw_sample s2[] = { { 1.0_t, 3.0 } };
             const irtb_header     h3{ 1, 1.0, 1.0, 7 };
-            const irt::raw_sample s3[] = { { 1.0, 4.0 } };
+            const irt::raw_sample s3[] = { { 1.0_t, 4.0 } };
 
             const auto as_bytes = [](const auto& v) noexcept {
                 return std::span<const char>(reinterpret_cast<const char*>(&v),
@@ -4209,7 +4209,7 @@ int main()
             });
         });
 
-        pj.sim.limits.set_bound(0, 5);
+        pj.sim.limits.set_bound(0_t, 5_t);
         expect(fatal(pj.simulation_init(mod).has_value()));
 
         do {
@@ -4650,7 +4650,7 @@ int main()
             });
         });
 
-        pj.sim.limits.set_bound(0, 100);
+        pj.sim.limits.set_bound(0_t, 100_t);
         expect(fatal(pj.simulation_init(mod).has_value()));
 
         auto cst_id = irt::undefined<irt::model_id>();
@@ -4688,10 +4688,10 @@ int main()
 
         expect(fatal(player.start().has_value()));
         expect(fatal(
-          player.advance_until(10.0, std::chrono::seconds(60)).has_value()));
+          player.advance_until(10.0_t, std::chrono::seconds(60)).has_value()));
         expect(eq(cnt.event_number, 1));
         expect(eq(cnt.last_value, 1.0));
-        expect(eq(player.current_time(), 10.0));
+        expect(eq(player.current_time(), 10.0_t));
 
         // The constant sends the new value at the current date, in the next
         // step: the clock does not move.
@@ -4702,10 +4702,10 @@ int main()
         expect(eq(player.earliest_step(), player.step()));
 
         expect(fatal(
-          player.advance_until(10.0, std::chrono::seconds(60)).has_value()));
+          player.advance_until(10.0_t, std::chrono::seconds(60)).has_value()));
         expect(eq(cnt.event_number, 2));
         expect(eq(cnt.last_value, 3.5));
-        expect(eq(player.current_time(), 10.0));
+        expect(eq(player.current_time(), 10.0_t));
 
         // A command that fails does not stop the next ones: the first error
         // is returned.
@@ -4723,14 +4723,14 @@ int main()
         // Without history an edition takes no snapshot.
         expect(fatal(player.keep_history(false).has_value()));
         expect(fatal(
-          player.advance_until(20.0, std::chrono::seconds(60)).has_value()));
+          player.advance_until(20.0_t, std::chrono::seconds(60)).has_value()));
         expect(eq(cnt.event_number, 3));
         expect(eq(cnt.last_value, 7.0));
 
         expect(queue.push(send(cst_id, -1.0)));
         expect(fatal(player.edit(apply(queue)).has_value()));
         expect(fatal(
-          player.advance_until(30.0, std::chrono::seconds(60)).has_value()));
+          player.advance_until(30.0_t, std::chrono::seconds(60)).has_value()));
         expect(eq(cnt.event_number, 4));
         expect(eq(cnt.last_value, -1.0));
 
@@ -4810,7 +4810,7 @@ int main()
             });
         });
 
-        pj.sim.limits.set_bound(0, 100);
+        pj.sim.limits.set_bound(0_t, 100_t);
         expect(fatal(pj.simulation_init(mod).has_value()));
 
         auto cst_id = irt::undefined<irt::model_id>();
@@ -4850,13 +4850,13 @@ int main()
         // Edition at 20, step 3: 7.0.
         expect(fatal(player.start().has_value()));
         expect(fatal(
-          player.advance_until(10.0, std::chrono::seconds(60)).has_value()));
+          player.advance_until(10.0_t, std::chrono::seconds(60)).has_value()));
         expect(fatal(edit(3.5).has_value()));
         expect(fatal(
-          player.advance_until(20.0, std::chrono::seconds(60)).has_value()));
+          player.advance_until(20.0_t, std::chrono::seconds(60)).has_value()));
         expect(fatal(edit(7.0).has_value()));
         expect(fatal(
-          player.advance_until(25.0, std::chrono::seconds(60)).has_value()));
+          player.advance_until(25.0_t, std::chrono::seconds(60)).has_value()));
 
         expect(eq(player.step(), 3u));
         expect(cnt_is(3, 7.0));
@@ -4867,18 +4867,18 @@ int main()
         expect(fatal(player.step_back().has_value()));
         expect(eq(player.step(), 2u));
         expect(cnt_is(2, 3.5));
-        expect(eq(player.current_time(), 20.0));
+        expect(eq(player.current_time(), 20.0_t));
 
         // From the step 0: the replay does the editions again.
         expect(fatal(player.go_to(0).has_value()));
         expect(cnt_is(0, 0.0));
         expect(fatal(player.go_to(3).has_value()));
         expect(cnt_is(3, 7.0));
-        expect(eq(player.current_time(), 20.0));
+        expect(eq(player.current_time(), 20.0_t));
 
         // A new edition at the step 1 replaces the future.
         expect(fatal(player.go_to(1).has_value()));
-        expect(eq(player.current_time(), 10.0));
+        expect(eq(player.current_time(), 10.0_t));
         expect(fatal(edit(9.0).has_value()));
         expect(eq(journal.entries().size(), 2u)); // 3.5 and 9.0 at the step 1
         expect(eq(player.furthest_step(), 1u));
@@ -4889,13 +4889,13 @@ int main()
         // date of an edition.
         expect(fatal(player.start().has_value()));
         expect(fatal(
-          player.advance_until(5.0, std::chrono::seconds(60)).has_value()));
+          player.advance_until(5.0_t, std::chrono::seconds(60)).has_value()));
         expect(eq(player.step(), 1u));
-        expect(eq(player.current_time(), 5.0));
+        expect(eq(player.current_time(), 5.0_t));
         expect(cnt_is(1, 1.0));
 
         expect(fatal(
-          player.advance_until(15.0, std::chrono::seconds(60)).has_value()));
+          player.advance_until(15.0_t, std::chrono::seconds(60)).has_value()));
         expect(eq(player.step(), 2u));
         expect(cnt_is(2, 9.0));
 
@@ -4917,10 +4917,10 @@ int main()
         journal.clear();
         expect(fatal(player.start().has_value()));
         expect(fatal(
-          player.advance_until(10.0, std::chrono::seconds(60)).has_value()));
+          player.advance_until(10.0_t, std::chrono::seconds(60)).has_value()));
         expect(fatal(edit(5.0).has_value()));
         expect(fatal(
-          player.advance_until(20.0, std::chrono::seconds(60)).has_value()));
+          player.advance_until(20.0_t, std::chrono::seconds(60)).has_value()));
         expect(cnt_is(2, 5.0));
 
         const auto json = irt::save_journal(pj, journal);
@@ -4940,7 +4940,7 @@ int main()
         expect(eq(read.entries().size(), 1u));
         expect(fatal(again.start().has_value()));
         expect(fatal(
-          again.advance_until(20.0, std::chrono::seconds(60)).has_value()));
+          again.advance_until(20.0_t, std::chrono::seconds(60)).has_value()));
         expect(eq(again.step(), 2u));
         expect(cnt_is(2, 5.0));
 
@@ -4966,11 +4966,11 @@ int main()
         expect(fatal(player.start().has_value()));
         expect(fatal(player.keep_history(false).has_value()));
         expect(fatal(
-          player.advance_until(10.0, std::chrono::seconds(60)).has_value()));
+          player.advance_until(10.0_t, std::chrono::seconds(60)).has_value()));
         expect(fatal(edit(4.0).has_value()));
         expect(eq(journal.entries().size(), 1u));
         expect(eq(journal.entries()[0].step, 1u));
-        expect(eq(journal.entries()[0].t, 10.0));
+        expect(eq(journal.entries()[0].t, 10.0_t));
     };
 
     "command_queue"_test = [] {

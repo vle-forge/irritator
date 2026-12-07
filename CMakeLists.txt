@@ -10,7 +10,6 @@ option(WITH_GUI "Build the graphical user interface [default: ON]" ON)
 option(WITH_NATIVE_ARCH "Enable the -march=native flags on GCC/Cang [default: ON]" ON)
 option(WITH_MEMORY_LOG
   "Log each allocation in irt-mem.txt with the debug code [default: OFF]" OFF)
-option(WITH_TESTS "Build the unit tests [default: ON]" ON)
 option(WITH_STRICT_TIME
   "Build irt::time as a class without implicit conversion to find where a time and a value are mixed [default: OFF]" OFF)
 
@@ -101,6 +100,4 @@ add_subdirectory(lib)
 add_subdirectory(app)
 add_subdirectory(tools/digital)
 add_subdirectory(tools/dama)
-if (WITH_TESTS)
-  add_subdirectory(test)
-endif ()
+add_subdirectory(test)

@@ -93,7 +93,7 @@ void build_wrapper_world(simulation&                        sim,
     w.embedded = sim.sims.get_id(e);
 
     auto& orig = e.sim;
-    orig.limits.set_bound(0, 10);
+    orig.limits.set_bound(0_t, 10_t);
     auto& o_gen  = orig.alloc<generator>();
     auto& o_cnt1 = orig.alloc<counter>();
     auto& o_cnt2 = orig.alloc<counter>();
@@ -129,7 +129,7 @@ void build_wrapper_world(simulation&                        sim,
 
     // the root simulation
 
-    sim.limits.set_bound(0, 20);
+    sim.limits.set_bound(0_t, 20_t);
 
     const real times[] = { 1, 2, 3, 4, 5, 6 };
     debug::ensure(sim.srcs.constant_sources.reserve(1));
@@ -251,7 +251,7 @@ ut::suite<"irt::binary simulation"> simulation_suite = [] {
         expect(same(dump(fresh), at_100, "dump fixed point"))
           << "the dump is a fixed point";
         expect(fresh.current_time() == sim.limits.begin() or
-               fresh.current_time() > 0.0);
+               fresh.current_time() > 0.0_t);
 
         expect(run_steps(fresh, 200));
         expect(same(dump(fresh), dump(sim), "fresh"));
@@ -695,8 +695,8 @@ ut::suite<"irt::binary simulation"> simulation_suite = [] {
                     m and sim.sched.is_in_tree(m->handle)) {
                     // the preconditions of the scheduler compare with
                     // model::tn, so keep it above any new date.
-                    const auto tn = dist(rng);
-                    m->tn         = 1e9;
+                    const auto tn = irt::time_domain::from_real(dist(rng));
+                    m->tn         = 1e9_t;
                     if (tn < sim.sched.tn(m->handle))
                         sim.sched.decrease(*m, tn);
                     else
@@ -715,7 +715,7 @@ ut::suite<"irt::binary simulation"> simulation_suite = [] {
                     const auto i = rng() % detached.size();
                     auto*      m = sim.models.try_to_get(detached[i]);
                     if (m) {
-                        m->tn = dist(rng);
+                        m->tn = irt::time_domain::from_real(dist(rng));
                         sim.sched.reintegrate(*m, m->tn);
                     }
                     detached[i] = detached.back();
@@ -860,7 +860,7 @@ ut::suite<"irt::binary simulation"> simulation_suite = [] {
             int misaligned = 0;
             for (int i = 0; i != 4; ++i) {
                 auto& mdl = sim.alloc<irt::constant>();
-                expect(sim.observe(sim.models.get(sim.get_id(mdl)), 1.0)
+                expect(sim.observe(sim.models.get(sim.get_id(mdl)), 1.0_t)
                          .has_value());
             }
 
@@ -932,7 +932,7 @@ ut::suite<"irt::binary embedded simulations"> embedded_suite = [] {
 
                 for (const auto id : e.embedded_sims) {
                     const auto t = sims[get_index(id)].current_time();
-                    running += (0.0 < t and t < 10.0) ? 1 : 0;
+                    running += (0.0_t < t and t < 10.0_t) ? 1 : 0;
                 }
 
                 expect(running > 0);
@@ -1085,7 +1085,7 @@ ut::suite<"irt::simulation live values"> live_values_suite = [] {
         expect(run_steps(sim, 1) >> ut::fatal);
         expect(cnt.event_number == 2_i);
         expect(cnt.last_value == 4.0_d);
-        expect(sim.current_time() == 0.0_d);
+        expect(irt::time_domain::to_real(sim.current_time()) == 0.0_d);
     };
 
     "cross: a value that reaches the threshold going down is sent once"_test =
@@ -1106,20 +1106,22 @@ ut::suite<"irt::simulation live values"> live_values_suite = [] {
           expect(sim.watch(sim.get_id(crs)).has_value() >> ut::fatal);
 
           expect(start(sim) >> ut::fatal);
-          while (sim.current_time() < 6.0)
+          while (sim.current_time() < 6.0_t)
               expect(run_steps(sim, 1) >> ut::fatal);
 
           expect(sim.send_value(sim.get_id(cst), -2.0).has_value() >>
                  ut::fatal);
-          while (sim.current_time() < 7.0)
+          while (sim.current_time() < 7.0_t)
               expect(run_steps(sim, 1) >> ut::fatal);
 
           // Down at 0, up at 5, down at 6.5 (with the delay of the quantum).
           const auto ev = sim.watched_events();
           expect(ev.size() == 3u >> ut::fatal) << "events" << ev.size();
-          expect(ev[0].port == 1 and ev[0].t == 0.0_d);
-          expect(ev[1].port == 0 and ev[1].t == 5.0_d);
-          expect(ev[2].port == 1 and ev[2].t > 6.5 and ev[2].t < 6.53);
+          expect(ev[0].port == 1 and
+                 irt::time_domain::to_real(ev[0].t) == 0.0_d);
+          expect(ev[1].port == 0 and
+                 irt::time_domain::to_real(ev[1].t) == 5.0_d);
+          expect(ev[2].port == 1 and ev[2].t > 6.5_t and ev[2].t < 6.53_t);
       };
 
     "watch: the outputs and the changes of the watched models"_test = [] {
@@ -1155,9 +1157,11 @@ ut::suite<"irt::simulation live values"> live_values_suite = [] {
         const auto check = [&](const std::span<const watched_event> ev) {
             expect(ev.size() == 2u >> ut::fatal);
             expect(ev[0].mdl == cnt_id and ev[0].port == -1);
-            expect(ev[0].t == 0.0_d and ev[0].value == 1.0_d);
+            expect(irt::time_domain::to_real(ev[0].t) == 0.0_d and
+                   ev[0].value == 1.0_d);
             expect(ev[1].mdl == alone_id and ev[1].port == 0);
-            expect(ev[1].t == 2.0_d and ev[1].value == 5.0_d);
+            expect(irt::time_domain::to_real(ev[1].t) == 2.0_d and
+                   ev[1].value == 5.0_d);
         };
 
         expect(run_steps(sim, 2) >> ut::fatal);
@@ -1213,7 +1217,7 @@ ut::suite<"irt::simulation scheduler"> scheduler_suite = [] {
         expect(sim.sched.is_in_tree(get_model(cst).handle));
 
         expect(run_steps(sim, 1) >> ut::fatal);
-        expect(sim.current_time() == 2.0_d);
+        expect(irt::time_domain::to_real(sim.current_time()) == 2.0_d);
         expect(cnt.event_number == 1_i);
         expect(not sim.sched.is_in_tree(get_model(cnt).handle));
         expect(sim.sched.empty());
@@ -1239,8 +1243,9 @@ ut::suite<"irt::simulation scheduler"> scheduler_suite = [] {
 
         const auto& mdl       = get_model(integ);
         const auto  scheduled = [&](const double tn) {
-            return sim.sched.is_in_tree(mdl.handle) and mdl.tn == tn and
-                   sim.sched.tn(mdl.handle) == tn;
+            return sim.sched.is_in_tree(mdl.handle) and
+                   mdl.tn == irt::time_domain::from_real(tn) and
+                   sim.sched.tn(mdl.handle) == irt::time_domain::from_real(tn);
         };
 
         expect(start(sim) >> ut::fatal);
@@ -1254,12 +1259,12 @@ ut::suite<"irt::simulation scheduler"> scheduler_suite = [] {
         expect(scheduled(1.125));
 
         expect(run_steps(sim, 1) >> ut::fatal); // t=1.05, x_dot = 0.25: later
-        expect(sim.current_time() == 1.05_d);
+        expect(irt::time_domain::to_real(sim.current_time()) == 1.05_d);
         expect(sim.sched.is_in_tree(mdl.handle));
-        expect(mdl.tn > 2.0 and sim.sched.tn(mdl.handle) == mdl.tn);
+        expect(mdl.tn > 2.0_t and sim.sched.tn(mdl.handle) == mdl.tn);
 
         expect(run_steps(sim, 1) >> ut::fatal); // t=1.5, reset: null ta
-        expect(sim.current_time() == 1.5_d);
+        expect(irt::time_domain::to_real(sim.current_time()) == 1.5_d);
         expect(not sim.sched.is_in_tree(mdl.handle));
         expect(sim.zero_ta_models.size() == 1u);
     };
@@ -1278,10 +1283,10 @@ ut::suite<"irt::simulation scheduler"> scheduler_suite = [] {
           expect(start(sim) >> ut::fatal);
           expect(not sim.sched.is_in_tree(get_model(cst).handle));
           expect(sim.zero_ta_models.size() == 1u);
-          expect(sim.next_time() == 0.0_d);
+          expect(irt::time_domain::to_real(sim.next_time()) == 0.0_d);
 
           expect(run_steps(sim, 1) >> ut::fatal);
-          expect(sim.current_time() == 0.0_d);
+          expect(irt::time_domain::to_real(sim.current_time()) == 0.0_d);
           expect(cnt.event_number == 1_i);
           expect(sim.zero_ta_models.empty());
           expect(sim.sched.empty());
