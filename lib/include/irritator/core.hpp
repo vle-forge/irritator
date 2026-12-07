@@ -550,6 +550,22 @@ struct time_domain {
 
     static constexpr bool is_nan(const time t) noexcept { return t != t; }
 
+    /// True for +0 and -0.
+    static constexpr bool is_zero(const time t) noexcept { return t == zero; }
+
+    /// The smallest date after the finite date @c t.
+    static time next_after(const time t) noexcept
+    {
+        return from_real(
+          std::nextafter(to_real(t), std::numeric_limits<real>::infinity()));
+    }
+
+    /// True for a duration not finite or negative, -0 included.
+    static bool is_abnormal_duration(const time t) noexcept
+    {
+        return not is_finite(t) or std::signbit(to_real(t));
+    }
+
     static constexpr bool is_finite(const time t) noexcept
     {
         return not is_nan(t) and not is_infinity(t);
@@ -2949,7 +2965,9 @@ concept has_output_port = requires(T t) {
 
 constexpr raw_sample qss_observation(real X, real u, time t, time e) noexcept
 {
-    return { t, X + u * e };
+    const auto er = time_domain::to_real(e);
+
+    return { t, X + u * er };
 }
 
 constexpr raw_sample qss_observation(real X,
@@ -2958,7 +2976,9 @@ constexpr raw_sample qss_observation(real X,
                                      time t,
                                      time e) noexcept
 {
-    return { t, X + u * e + mu * e * e / two, u + mu * e, mu };
+    const auto er = time_domain::to_real(e);
+
+    return { t, X + u * er + mu * er * er / two, u + mu * er, mu };
 }
 
 constexpr raw_sample qss_observation(real X,
@@ -2968,11 +2988,10 @@ constexpr raw_sample qss_observation(real X,
                                      time t,
                                      time e) noexcept
 {
-    return {
-        t, X + u * e + (mu * e * e) / two + (pu * e * e * e) / three,
-        u + mu * e + pu * e * e, mu + two * pu * e /*,
-                                 pu */
-    };
+    const auto er = time_domain::to_real(e);
+
+    return { t, X + u * er + (mu * er * er) / two + (pu * er * er * er) / three,
+             u + mu * er + pu * er * er, mu + two * pu * er };
 }
 
 template<std::size_t QssLevel>
@@ -2980,12 +2999,14 @@ constexpr void update([[maybe_unused]] std::span<real, QssLevel> values,
                       [[maybe_unused]] time                      e) noexcept
 {
     if constexpr (QssLevel == 2) {
-        values[0] += values[1] * e;
+        values[0] += values[1] * time_domain::to_real(e);
     }
 
     if constexpr (QssLevel == 3) {
-        values[0] += values[1] * e + values[2] * e * e;
-        values[1] += two * values[2] * e;
+        const auto er = time_domain::to_real(e);
+
+        values[0] += values[1] * er + values[2] * er * er;
+        values[1] += two * values[2] * er;
     }
 }
 
@@ -3013,7 +3034,7 @@ inline time compute_wake_up(real threshold, real value_0, real value_1) noexcept
 
     const auto d = (threshold - value_0) / value_1;
 
-    return d > zero ? d : time_domain::infinity;
+    return d > zero ? time_domain::from_real(d) : time_domain::infinity;
 }
 
 /// @return The first strictly positive date where @c value_0 + @c value_1 * t
@@ -3038,13 +3059,13 @@ inline time compute_wake_up(real threshold,
     const auto x1     = (-b + sqrt_d) / (two * a);
     const auto x2     = (-b - sqrt_d) / (two * a);
 
-    auto ret = time_domain::infinity;
+    auto ret = std::numeric_limits<real>::infinity();
     if (x1 > zero)
         ret = x1;
     if (x2 > zero and x2 < ret)
         ret = x2;
 
-    return ret;
+    return time_domain::from_real(ret);
 }
 
 /// The bag of the port in this step. The messages are sorted by their values
@@ -3136,16 +3157,16 @@ struct abstract_integrator<1> {
 
     status external(const time e, const message& msg) noexcept
     {
-        X += e * u;
+        X += time_domain::to_real(e) * u;
         u = msg[0];
 
-        if (not is_zero(sigma)) {
+        if (not time_domain::is_zero(sigma)) {
             if (is_zero(u))
                 sigma = time_domain::infinity;
             else if (u > zero)
-                sigma = (q + dQ - X) / u;
+                sigma = time_domain::from_real((q + dQ - X) / u);
             else
-                sigma = (q - dQ - X) / u;
+                sigma = time_domain::from_real((q - dQ - X) / u);
         }
 
         return success();
@@ -3162,9 +3183,10 @@ struct abstract_integrator<1> {
 
     status internal() noexcept
     {
-        X += sigma * u;
+        X += time_domain::to_real(sigma) * u;
         q     = X;
-        sigma = is_zero(u) ? time_domain::infinity : dQ / std::abs(u);
+        sigma = is_zero(u) ? time_domain::infinity
+                           : time_domain::from_real(dQ / std::abs(u));
 
         return success();
     }
@@ -3184,16 +3206,16 @@ struct abstract_integrator<1> {
         // sent again when the upstream models change.
         if (have_reset_msg) {
             irt_check(reset(get_qss_message<1>(lst_reset)));
-            return have_x_dot_msg
-                     ? external(zero, get_qss_message<1>(lst_x_dot))
-                     : success();
+            return have_x_dot_msg ? external(time_domain::zero,
+                                             get_qss_message<1>(lst_x_dot))
+                                  : success();
         }
 
         // A message at the date of the internal event: the internal transition
         // goes first, as the confluent transition of Parallel DEVS.
-        if (is_zero(r)) {
+        if (time_domain::is_zero(r)) {
             irt_check(internal());
-            e = zero;
+            e = time_domain::zero;
         }
 
         if (have_x_dot_msg)
@@ -3204,7 +3226,7 @@ struct abstract_integrator<1> {
 
     status lambda(simulation& sim) noexcept
     {
-        return send_message(sim, y[0], X + u * sigma);
+        return send_message(sim, y[0], X + u * time_domain::to_real(sigma));
     }
 
     raw_sample observation(time t, time e) const noexcept
@@ -3269,51 +3291,55 @@ struct abstract_integrator<2> {
 
     status external(const time e, const message& msg) noexcept
     {
-        X += (u * e) + (mu / two) * (e * e);
+        const auto er = time_domain::to_real(e);
+
+        X += (u * er) + (mu / two) * (er * er);
         u  = msg[0];
         mu = msg[1];
 
-        if (not is_zero(sigma)) {
-            q            = q + mq * e;
+        if (not time_domain::is_zero(sigma)) {
+            q            = q + mq * er;
             const real a = mu / two;
             const real b = u - mq;
             auto       c = X - q + dQ;
 
-            sigma = time_domain::infinity;
+            auto sig = std::numeric_limits<real>::infinity();
 
             if (is_zero(a)) {
                 if (not is_zero(b)) {
                     auto s = -c / b;
                     if (s > zero)
-                        sigma = s;
+                        sig = s;
 
                     c = X - q - dQ;
                     s = -c / b;
-                    if ((s > zero) && (s < sigma))
-                        sigma = s;
+                    if ((s > zero) && (s < sig))
+                        sig = s;
                 }
             } else {
                 auto sq = std::sqrt(b * b - four * a * c);
 
                 auto s = (-b + sq) / two / a;
                 if (s > zero)
-                    sigma = s;
+                    sig = s;
 
                 s = (-b - sq) / two / a;
-                if ((s > zero) && (s < sigma))
-                    sigma = s;
+                if ((s > zero) && (s < sig))
+                    sig = s;
 
                 c  = X - q - dQ;
                 sq = std::sqrt(b * b - four * a * c);
 
                 s = (-b + sq) / two / a;
-                if ((s > zero) && (s < sigma))
-                    sigma = s;
+                if ((s > zero) && (s < sig))
+                    sig = s;
 
                 s = (-b - sq) / two / a;
-                if ((s > zero) && (s < sigma))
-                    sigma = s;
+                if ((s > zero) && (s < sig))
+                    sig = s;
             }
+
+            sigma = time_domain::from_real(sig);
 
             if (((X - q) > dQ) || ((q - X) > dQ))
                 sigma = time_domain::zero;
@@ -3324,13 +3350,16 @@ struct abstract_integrator<2> {
 
     status internal() noexcept
     {
-        X += u * sigma + mu / two * sigma * sigma;
+        const auto sr = time_domain::to_real(sigma);
+
+        X += u * sr + mu / two * sr * sr;
         q = X;
-        u += mu * sigma;
+        u += mu * sr;
         mq = u;
 
-        sigma = is_zero(mu) ? time_domain::infinity
-                            : std::sqrt(two * dQ / std::abs(mu));
+        sigma = is_zero(mu)
+                  ? time_domain::infinity
+                  : time_domain::from_real(std::sqrt(two * dQ / std::abs(mu)));
 
         return success();
     }
@@ -3360,16 +3389,16 @@ struct abstract_integrator<2> {
         // sent again when the upstream models change.
         if (have_reset_msg) {
             irt_check(reset(get_qss_message<2>(lst_reset)));
-            return have_x_dot_msg
-                     ? external(zero, get_qss_message<2>(lst_x_dot))
-                     : success();
+            return have_x_dot_msg ? external(time_domain::zero,
+                                             get_qss_message<2>(lst_x_dot))
+                                  : success();
         }
 
         // A message at the date of the internal event: the internal transition
         // goes first, as the confluent transition of Parallel DEVS.
-        if (is_zero(r)) {
+        if (time_domain::is_zero(r)) {
             irt_check(internal());
-            e = zero;
+            e = time_domain::zero;
         }
 
         if (have_x_dot_msg)
@@ -3380,8 +3409,10 @@ struct abstract_integrator<2> {
 
     status lambda(simulation& sim) noexcept
     {
-        return send_message(sim, y[0], X + u * sigma + mu * sigma * sigma / two,
-                            u + mu * sigma);
+        const auto sr = time_domain::to_real(sigma);
+
+        return send_message(sim, y[0], X + u * sr + mu * sr * sr / two,
+                            u + mu * sr);
     }
 
     raw_sample observation(time t, time e) const noexcept
@@ -3446,21 +3477,23 @@ struct abstract_integrator<3> {
     status external(const time e, const message& msg) noexcept
     {
         constexpr real pi_div_3 = 1.0471975511965976;
-        const auto     e_2      = e * e;
-        const auto     e_3      = e_2 * e;
+        constexpr real inf      = std::numeric_limits<real>::infinity();
+        const auto     er       = time_domain::to_real(e);
+        const auto     e_2      = er * er;
+        const auto     e_3      = e_2 * er;
 
-        X += u * e + (mu * e_2) / two + (pu * e_3) / three;
+        X += u * er + (mu * e_2) / two + (pu * e_3) / three;
         u  = msg[0];
         mu = msg[1];
         pu = msg[2];
 
-        if (not is_zero(sigma)) {
-            q += mq * e + pq * e_2;
-            mq += two * pq * e;
+        if (not time_domain::is_zero(sigma)) {
+            q += mq * er + pq * e_2;
+            mq += two * pq * er;
             auto a = mu / two - pq;
             auto b = u - mq;
             auto c = X - q - dQ;
-            sigma  = time_domain::infinity;
+            auto sig = inf;
 
             if (not is_zero(pu)) {
                 a       = three * a / pu;
@@ -3480,14 +3513,14 @@ struct abstract_integrator<3> {
 
                     s = A + B - a / three;
                     if (s < zero)
-                        s = time_domain::infinity;
+                        s = inf;
                 } else if (is_zero(i2)) {
                     const auto A = std::cbrt(i1);
                     auto x1 = two * A - a / three;
                     auto x2 = -(A + a / three);
                     if (x1 < zero) {
                         if (x2 < zero) {
-                            s = time_domain::infinity;
+                            s = inf;
                         } else {
                             s = x2;
                         }
@@ -3505,7 +3538,7 @@ struct abstract_integrator<3> {
                     auto y3  = -y1 * std::cos(pi_div_3 + arg) - a / three;
                     y1       = y1 * std::cos(arg) - a / three;
                     if (y1 < zero)
-                        s = time_domain::infinity;
+                        s = inf;
                     else if (y3 < zero)
                         s = y1;
                     else if (y2 < zero)
@@ -3521,28 +3554,28 @@ struct abstract_integrator<3> {
                     i2     = std::sqrt(i2);
                     const auto A = std::cbrt(i1 + i2);
                     const auto B = std::cbrt(i1 - i2);
-                    sigma = A + B - a / three;
+                    sig          = A + B - a / three;
 
-                    if (s < sigma || sigma < zero)
-                        sigma = s;
+                    if (s < sig || sig < zero)
+                        sig = s;
                 } else if (is_zero(i2)) {
                     const auto A = std::cbrt(i1);
                     auto x1 = two * A - a / three;
                     auto x2 = -(A + a / three);
                     if (x1 < zero) {
                         if (x2 < zero)
-                            sigma = time_domain::infinity;
+                            sig = inf;
                         else
-                            sigma = x2;
+                            sig = x2;
                     } else if (x2 < zero)
-                        sigma = x1;
+                        sig = x1;
                     else if (x1 < x2)
-                        sigma = x1;
+                        sig = x1;
                     else
-                        sigma = x2;
+                        sig = x2;
 
-                    if (s < sigma)
-                        sigma = s;
+                    if (s < sig)
+                        sig = s;
                 } else {
                     auto arg = w * std::sqrt(real(27) / (-v)) / (two * v);
                     arg      = std::acos(arg) / three;
@@ -3551,16 +3584,16 @@ struct abstract_integrator<3> {
                     auto y3  = -y1 * std::cos(pi_div_3 + arg) - a / three;
                     y1       = y1 * std::cos(arg) - a / three;
                     if (y1 < zero)
-                        sigma = time_domain::infinity;
+                        sig = inf;
                     else if (y3 < zero)
-                        sigma = y1;
+                        sig = y1;
                     else if (y2 < zero)
-                        sigma = y3;
+                        sig = y3;
                     else
-                        sigma = y2;
+                        sig = y2;
 
-                    if (s < sigma)
-                        sigma = s;
+                    if (s < sig)
+                        sig = s;
                 }
             } else {
                 auto s = zero;
@@ -3568,14 +3601,14 @@ struct abstract_integrator<3> {
                 if (not is_zero(a)) {
                     auto x1 = b * b - four * a * c;
                     if (x1 < zero) {
-                        s = time_domain::infinity;
+                        s = inf;
                     } else {
                         x1      = std::sqrt(x1);
                         auto x2 = (-b - x1) / two / a;
                         x1      = (-b + x1) / two / a;
                         if (x1 < zero) {
                             if (x2 < zero)
-                                s = time_domain::infinity;
+                                s = inf;
                             else
                                 s = x2;
                         } else if (x2 < zero)
@@ -3589,41 +3622,43 @@ struct abstract_integrator<3> {
                     c  = c + two * dQ;
                     x1 = b * b - four * a * c;
                     if (x1 < zero) {
-                        sigma = time_domain::infinity;
+                        sig = inf;
                     } else {
                         x1      = std::sqrt(x1);
                         auto x2 = (-b - x1) / two / a;
                         x1      = (-b + x1) / two / a;
                         if (x1 < zero) {
                             if (x2 < zero)
-                                sigma = time_domain::infinity;
+                                sig = inf;
                             else
-                                sigma = x2;
+                                sig = x2;
                         } else if (x2 < zero)
-                            sigma = x1;
+                            sig = x1;
                         else if (x1 < x2)
-                            sigma = x1;
+                            sig = x1;
                         else
-                            sigma = x2;
+                            sig = x2;
                     }
 
-                    if (s < sigma)
-                        sigma = s;
+                    if (s < sig)
+                        sig = s;
                 } else {
                     if (not is_zero(b)) {
                         auto x1 = -c / b;
                         auto x2 = x1 - two * dQ / b;
                         if (x1 < zero)
-                            x1 = time_domain::infinity;
+                            x1 = inf;
                         if (x2 < zero)
-                            x2 = time_domain::infinity;
+                            x2 = inf;
                         if (x1 < x2)
-                            sigma = x1;
+                            sig = x1;
                         else
-                            sigma = x2;
+                            sig = x2;
                     }
                 }
             }
+
+            sigma = time_domain::from_real(sig);
 
             if ((std::abs(X - q)) > dQ)
                 sigma = time_domain::zero;
@@ -3634,18 +3669,20 @@ struct abstract_integrator<3> {
 
     status internal() noexcept
     {
-        const auto sigma_2 = sigma * sigma;
-        const auto sigma_3 = sigma_2 * sigma;
+        const auto sr      = time_domain::to_real(sigma);
+        const auto sigma_2 = sr * sr;
+        const auto sigma_3 = sigma_2 * sr;
 
-        X += u * sigma + (mu * sigma_2) / two + (pu * sigma_3) / three;
+        X += u * sr + (mu * sigma_2) / two + (pu * sigma_3) / three;
         q = X;
-        u += mu * sigma + pu * sigma_2;
+        u += mu * sr + pu * sigma_2;
         mq = u;
-        mu += two * pu * sigma;
+        mu += two * pu * sr;
         pq = mu / two;
 
         sigma = is_zero(pu) ? time_domain::infinity
-                            : std::cbrt(std::abs(three * dQ / pu));
+                            : time_domain::from_real(
+                                std::cbrt(std::abs(three * dQ / pu)));
 
         return success();
     }
@@ -3676,16 +3713,16 @@ struct abstract_integrator<3> {
         // sent again when the upstream models change.
         if (have_reset_msg) {
             irt_check(reset(get_qss_message<3>(lst_reset)));
-            return have_x_dot_msg
-                     ? external(zero, get_qss_message<3>(lst_x_dot))
-                     : success();
+            return have_x_dot_msg ? external(time_domain::zero,
+                                             get_qss_message<3>(lst_x_dot))
+                                  : success();
         }
 
         // A message at the date of the internal event: the internal transition
         // goes first, as the confluent transition of Parallel DEVS.
-        if (is_zero(r)) {
+        if (time_domain::is_zero(r)) {
             irt_check(internal());
-            e = zero;
+            e = time_domain::zero;
         }
 
         if (have_x_dot_msg)
@@ -3695,13 +3732,13 @@ struct abstract_integrator<3> {
 
     status lambda(simulation& sim) noexcept
     {
-        const auto sigma_2 = sigma * sigma;
-        const auto sigma_3 = sigma_2 * sigma;
+        const auto sr      = time_domain::to_real(sigma);
+        const auto sigma_2 = sr * sr;
+        const auto sigma_3 = sigma_2 * sr;
 
         return send_message(
-          sim, y[0],
-          X + u * sigma + (mu * sigma_2) / two + (pu * sigma_3) / three,
-          u + mu * sigma + pu * sigma_2, mu / two + pu * sigma);
+          sim, y[0], X + u * sr + (mu * sigma_2) / two + (pu * sigma_3) / three,
+          u + mu * sr + pu * sigma_2, mu / two + pu * sr);
     }
 
     raw_sample observation(time t, time e) const noexcept
@@ -3968,6 +4005,8 @@ struct abstract_sum {
                       [[maybe_unused]] time e,
                       time /*r*/) noexcept
     {
+        const auto er = time_domain::to_real(e);
+
         bool message = false;
 
         if constexpr (QssLevel == 1) {
@@ -3985,7 +4024,7 @@ struct abstract_sum {
                 const auto lst = get_message(sim, x[i]);
 
                 if (lst.empty()) {
-                    values[i] += values[i + PortNumber] * e;
+                    values[i] += values[i + PortNumber] * er;
                 } else {
                     const auto& msg        = get_qss_message<QssLevel>(lst);
                     values[i]              = msg[0];
@@ -4000,12 +4039,12 @@ struct abstract_sum {
                 const auto lst = get_message(sim, x[i]);
 
                 if (lst.empty()) {
-                    values[i] += values[i + PortNumber] * e +
-                                 values[i + PortNumber + PortNumber] * e * e;
+                    values[i] += values[i + PortNumber] * er +
+                                 values[i + PortNumber + PortNumber] * er * er;
                     values[i + PortNumber] += 2 *
                                               values[i + PortNumber +
                                                      PortNumber] *
-                                              e;
+                                              er;
                 } else {
                     const auto& msg        = get_qss_message<QssLevel>(lst);
                     values[i]              = msg[0];
@@ -4148,6 +4187,8 @@ struct abstract_wsum {
                       [[maybe_unused]] time e,
                       time /*r*/) noexcept
     {
+        const auto er = time_domain::to_real(e);
+
         bool message = false;
 
         if constexpr (QssLevel == 1) {
@@ -4165,7 +4206,7 @@ struct abstract_wsum {
             for (size_t i = 0; i != PortNumber; ++i) {
                 const auto lst = get_message(sim, x[i]);
                 if (lst.empty()) {
-                    values[i] += values[i + PortNumber] * e;
+                    values[i] += values[i + PortNumber] * er;
                 } else {
                     const auto& msg        = get_qss_message<QssLevel>(lst);
                     values[i]              = msg[0];
@@ -4179,12 +4220,12 @@ struct abstract_wsum {
             for (size_t i = 0; i != PortNumber; ++i) {
                 const auto lst = get_message(sim, x[i]);
                 if (lst.empty()) {
-                    values[i] += values[i + PortNumber] * e +
-                                 values[i + PortNumber + PortNumber] * e * e;
+                    values[i] += values[i + PortNumber] * er +
+                                 values[i + PortNumber + PortNumber] * er * er;
                     values[i + PortNumber] += 2 *
                                               values[i + PortNumber +
                                                      PortNumber] *
-                                              e;
+                                              er;
                 } else {
                     const auto& msg        = get_qss_message<QssLevel>(lst);
                     values[i]              = msg[0];
@@ -4409,6 +4450,8 @@ struct abstract_multiplier {
                       [[maybe_unused]] time e,
                       time /*r*/) noexcept
     {
+        const auto er = time_domain::to_real(e);
+
         const auto lst_0          = get_message(sim, x[0]);
         const auto lst_1          = get_message(sim, x[1]);
         const auto message_port_0 = not lst_0.empty();
@@ -4441,21 +4484,21 @@ struct abstract_multiplier {
 
         if constexpr (QssLevel == 2) {
             if (not message_port_0)
-                values[0] += e * values[2 + 0];
+                values[0] += er * values[2 + 0];
 
             if (not message_port_1)
-                values[1] += e * values[2 + 1];
+                values[1] += er * values[2 + 1];
         }
 
         if constexpr (QssLevel == 3) {
             if (not message_port_0) {
-                values[0] += e * values[2 + 0] + values[2 + 2 + 0] * e * e;
-                values[2 + 0] += 2 * values[2 + 2 + 0] * e;
+                values[0] += er * values[2 + 0] + values[2 + 2 + 0] * er * er;
+                values[2 + 0] += 2 * values[2 + 2 + 0] * er;
             }
 
             if (not message_port_1) {
-                values[1] += e * values[2 + 1] + values[2 + 2 + 1] * e * e;
-                values[2 + 1] += 2 * values[2 + 2 + 1] * e;
+                values[1] += er * values[2 + 1] + values[2 + 2 + 1] * er * er;
+                values[2 + 1] += 2 * values[2 + 2 + 1] * er;
             }
         }
 
@@ -4550,12 +4593,15 @@ struct abstract_compare {
     /// crossing of @c a and @c b: the output is the value after the crossing.
     bool is_crossing() const noexcept
     {
-        return sigma > zero and not time_domain::is_infinity(sigma);
+        return sigma > time_domain::zero and
+               not time_domain::is_infinity(sigma);
     }
 
     status transition(simulation& sim, time /*t*/, time e, time r) noexcept
     {
-        const auto crossing  = is_zero(r) and is_crossing();
+        const auto er = time_domain::to_real(e);
+
+        const auto crossing  = time_domain::is_zero(r) and is_crossing();
         const auto lst_a     = get_message(sim, x[0]);
         const auto lst_b     = get_message(sim, x[1]);
         const auto message_a = not lst_a.empty();
@@ -4563,13 +4609,13 @@ struct abstract_compare {
 
         if (not message_a and not message_b) {
             if constexpr (QssLevel == 2) {
-                a[0] += a[1] * e;
-                b[0] += b[1] * e;
+                a[0] += a[1] * er;
+                b[0] += b[1] * er;
             } else if constexpr (QssLevel == 3) {
-                a[0] += a[1] * e + a[2] * e * e;
-                a[1] += two * a[2] * e;
-                b[0] += b[1] * e + b[2] * e * e;
-                b[1] += two * b[2] * e;
+                a[0] += a[1] * er + a[2] * er * er;
+                a[1] += two * a[2] * er;
+                b[0] += b[1] * er + b[2] * er * er;
+                b[1] += two * b[2] * er;
             }
         } else {
             if (message_a) {
@@ -4582,10 +4628,10 @@ struct abstract_compare {
                     a[2] = msg[2];
             } else {
                 if constexpr (QssLevel == 2) {
-                    a[0] += a[1] * e;
+                    a[0] += a[1] * er;
                 } else if constexpr (QssLevel == 3) {
-                    a[0] += a[1] * e + a[2] * e * e;
-                    a[1] += two * a[2] * e;
+                    a[0] += a[1] * er + a[2] * er * er;
+                    a[1] += two * a[2] * er;
                 }
             }
 
@@ -4599,10 +4645,10 @@ struct abstract_compare {
                     b[2] = msg[2];
             } else {
                 if constexpr (QssLevel == 2) {
-                    b[0] += b[1] * e;
+                    b[0] += b[1] * er;
                 } else if constexpr (QssLevel == 3) {
-                    b[0] += b[1] * e + b[2] * e * e;
-                    b[1] += two * b[2] * e;
+                    b[0] += b[1] * er + b[2] * er * er;
+                    b[1] += two * b[2] * er;
                 }
             }
         }
@@ -4621,10 +4667,10 @@ struct abstract_compare {
         const auto cross = compute_next_cross(a[0] - b[0]);
         if (a[0] - b[0] > 0 and is_a_less_b) {
             is_a_less_b = false;
-            sigma       = zero;
+            sigma       = time_domain::zero;
         } else if (a[0] - b[0] < 0 and not is_a_less_b) {
             is_a_less_b = true;
-            sigma       = zero;
+            sigma       = time_domain::zero;
         } else {
             sigma = cross;
         }
@@ -5202,7 +5248,7 @@ struct generator {
     static constexpr port_type y_types[] = { port_type::scalar };
 
     time sigma = time_domain::infinity;
-    time ta    = one;
+    time ta{ one };
     real value = zero;
 
     source_data src_data_ta;    // state of the @c source_ta.
@@ -5239,10 +5285,10 @@ struct generator {
 
             sigma = next_source_ta();
 
-            if (not std::isfinite(sigma) or std::signbit(sigma))
+            if (time_domain::is_abnormal_duration(sigma))
                 return make_error(simulation_errc::ta_abnormal);
         } else {
-            if (not std::isfinite(ta) or std::signbit(ta))
+            if (time_domain::is_abnormal_duration(ta))
                 return make_error(simulation_errc::ta_abnormal);
 
             sigma = ta;
@@ -5280,7 +5326,7 @@ struct generator {
 
         // The kernel computes the next date from the date of this transition:
         // an external event keeps the remaining time.
-        if (not is_zero(r))
+        if (not time_domain::is_zero(r))
             sigma = r;
 
         if (const auto lst_value = get_message(sim, x[x_value]);
@@ -5291,7 +5337,7 @@ struct generator {
             update_source_by_input_port = true;
         }
 
-        if (is_zero(r)) {
+        if (time_domain::is_zero(r)) {
             if (flags[option::value_use_source] and
                 not update_source_by_input_port) {
                 if (source_value.is_empty()) {
@@ -5314,7 +5360,7 @@ struct generator {
 
                 sigma = next_source_ta();
 
-                if (not std::isfinite(sigma) or std::signbit(sigma))
+                if (time_domain::is_abnormal_duration(sigma))
                     return make_error(simulation_errc::ta_abnormal);
             } else {
                 sigma = ta;
@@ -5323,10 +5369,10 @@ struct generator {
 
         if (const auto lst_t = get_message(sim, x[x_t]); not lst_t.empty())
             if (const auto t = get_min_message(lst_t); t >= zero)
-                sigma = t;
+                sigma = time_domain::from_real(t);
 
-        if (sigma < 0.0)
-            sigma = 0.0;
+        if (sigma < time_domain::zero)
+            sigma = time_domain::zero;
 
         return success();
     }
@@ -5345,7 +5391,8 @@ private:
     time next_source_ta() noexcept
     {
         const auto next = source_ta.next();
-        return flags[option::ta_source_scaled] ? next * ta : next;
+        return flags[option::ta_source_scaled] ? next * ta
+                                               : time_domain::from_real(next);
     }
 };
 
@@ -5403,7 +5450,7 @@ struct constant {
 
     static inline constexpr int init_type_count = 5;
 
-    time      offset = 0.0;
+    time      offset = time_domain::zero;
     real      value  = 0.0;
     init_type type   = init_type::constant;
     u64       port   = 0;
@@ -5423,7 +5470,7 @@ struct constant {
         if (not std::isfinite(value))
             return make_error(simulation_errc::constant_value_error);
 
-        if (not std::isfinite(offset) or offset < zero)
+        if (not time_domain::is_finite(offset) or offset < time_domain::zero)
             return make_error(simulation_errc::constant_offset_error);
 
         sigma = offset;
@@ -5568,7 +5615,8 @@ struct abstract_min_max_hold {
                     }
                     if constexpr (QssLevel == 3) {
                         sigma = curvature_admits_extremum(value[2])
-                                  ? -value[1] / (two * value[2])
+                                  ? time_domain::from_real(-value[1] /
+                                                           (two * value[2]))
                                   : time_domain::infinity;
                     }
                 }
@@ -5641,7 +5689,7 @@ struct abstract_sample_hold {
 
     std::array<real, QssLevel> value;
     real                       sample;
-    real                       ts;
+    time                       ts;
     time                       sigma;
     bool                       emit;
 
@@ -5893,18 +5941,20 @@ struct abstract_integrate_and_fire {
 
     status transition(simulation& sim, time /*t*/, time e, time /*r*/) noexcept
     {
+        const auto er = time_domain::to_real(e);
+
         const auto p_value   = get_message(sim, x[port_value]);
         const auto p_reset   = get_message(sim, x[port_reset]);
         const auto has_value = not p_value.empty();
         const auto has_reset = not p_reset.empty();
 
         if constexpr (QssLevel == 1)
-            acc += value[0] * e;
+            acc += value[0] * er;
         if constexpr (QssLevel == 2)
-            acc += value[0] * e + value[1] * e * e / two;
+            acc += value[0] * er + value[1] * er * er / two;
         if constexpr (QssLevel == 3)
-            acc += value[0] * e + value[1] * e * e / two +
-                   value[2] * e * e * e / real(3);
+            acc += value[0] * er + value[1] * er * er / two +
+                   value[2] * er * er * er / real(3);
 
         has_value ? update<QssLevel>(value, get_qss_message<QssLevel>(p_value))
                   : update<QssLevel>(value, e);
@@ -6499,6 +6549,8 @@ struct abstract_division {
 
     status transition(simulation& sim, time, time e, time) noexcept
     {
+        const auto er = time_domain::to_real(e);
+
         const auto lst_a = get_message(sim, x[port_a]);
         const auto lst_b = get_message(sim, x[port_b]);
         const auto msg_a = not lst_a.empty();
@@ -6526,18 +6578,18 @@ struct abstract_division {
 
         if constexpr (QssLevel == 2) {
             if (not msg_a)
-                values[0] += e * values[2 + 0];
+                values[0] += er * values[2 + 0];
             if (not msg_b)
-                values[1] += e * values[2 + 1];
+                values[1] += er * values[2 + 1];
         }
         if constexpr (QssLevel == 3) {
             if (not msg_a) {
-                values[0] += e * values[2 + 0] + values[2 + 2 + 0] * e * e;
-                values[2 + 0] += two * values[2 + 2 + 0] * e;
+                values[0] += er * values[2 + 0] + values[2 + 2 + 0] * er * er;
+                values[2 + 0] += two * values[2 + 2 + 0] * er;
             }
             if (not msg_b) {
-                values[1] += e * values[2 + 1] + values[2 + 2 + 1] * e * e;
-                values[2 + 1] += two * values[2 + 2 + 1] * e;
+                values[1] += er * values[2 + 1] + values[2 + 2 + 1] * er * er;
+                values[2 + 1] += two * values[2 + 2 + 1] * er;
             }
         }
         return success();
@@ -6609,6 +6661,8 @@ struct abstract_atan2 {
 
     status transition(simulation& sim, time, time e, time) noexcept
     {
+        const auto er = time_domain::to_real(e);
+
         const auto lst_y = get_message(sim, x[port_y]);
         const auto lst_x = get_message(sim, x[port_x]);
         const auto msg_y = not lst_y.empty();
@@ -6636,18 +6690,18 @@ struct abstract_atan2 {
 
         if constexpr (QssLevel == 2) {
             if (not msg_y)
-                values[0] += e * values[2 + 0];
+                values[0] += er * values[2 + 0];
             if (not msg_x)
-                values[1] += e * values[2 + 1];
+                values[1] += er * values[2 + 1];
         }
         if constexpr (QssLevel == 3) {
             if (not msg_y) {
-                values[0] += e * values[2 + 0] + values[2 + 2 + 0] * e * e;
-                values[2 + 0] += two * values[2 + 2 + 0] * e;
+                values[0] += er * values[2 + 0] + values[2 + 2 + 0] * er * er;
+                values[2 + 0] += two * values[2 + 2 + 0] * er;
             }
             if (not msg_x) {
-                values[1] += e * values[2 + 1] + values[2 + 2 + 1] * e * e;
-                values[2 + 1] += two * values[2 + 2 + 1] * e;
+                values[1] += er * values[2 + 1] + values[2 + 2 + 1] * er * er;
+                values[2 + 1] += two * values[2 + 2 + 1] * er;
             }
         }
         return success();
@@ -7326,6 +7380,8 @@ struct abstract_min_max {
 
     status transition(simulation& sim, time, time e, time) noexcept
     {
+        const auto er = time_domain::to_real(e);
+
         const auto lst_a = get_message(sim, x[port_a]);
         const auto lst_b = get_message(sim, x[port_b]);
         const auto msg_a = not lst_a.empty();
@@ -7349,18 +7405,18 @@ struct abstract_min_max {
         }
         if constexpr (QssLevel == 2) {
             if (not msg_a)
-                values[0] += e * values[2 + 0];
+                values[0] += er * values[2 + 0];
             if (not msg_b)
-                values[1] += e * values[2 + 1];
+                values[1] += er * values[2 + 1];
         }
         if constexpr (QssLevel == 3) {
             if (not msg_a) {
-                values[0] += e * values[2 + 0] + values[2 + 2 + 0] * e * e;
-                values[2 + 0] += two * values[2 + 2 + 0] * e;
+                values[0] += er * values[2 + 0] + values[2 + 2 + 0] * er * er;
+                values[2 + 0] += two * values[2 + 2 + 0] * er;
             }
             if (not msg_b) {
-                values[1] += e * values[2 + 1] + values[2 + 2 + 1] * e * e;
-                values[2 + 1] += two * values[2 + 2 + 1] * e;
+                values[1] += er * values[2 + 1] + values[2 + 2 + 1] * er * er;
+                values[2 + 1] += two * values[2 + 2 + 1] * er;
             }
         }
 
@@ -7524,9 +7580,12 @@ struct abstract_priority {
         if constexpr (QssLevel == 1)
             return { t, value[0] };
         else if constexpr (QssLevel == 2)
-            return { t, value[0] + value[1] * e };
-        else
-            return { t, value[0] + value[1] * e + value[2] * e * e };
+            return { t, value[0] + value[1] * time_domain::to_real(e) };
+        else {
+            const auto er = time_domain::to_real(e);
+
+            return { t, value[0] + value[1] * er + value[2] * er * er };
+        }
     }
 };
 
@@ -8015,8 +8074,8 @@ struct logical_clock {
     output_port_id             y[1]      = {};
     static constexpr port_type y_types[] = { port_type::boolean };
 
-    time period = one;
-    time offset = zero;
+    time period{ one };
+    time offset = time_domain::zero;
     time sigma  = time_domain::infinity;
     bool value  = false;
 
@@ -8679,7 +8738,7 @@ struct hsm_wrapper {
 
     hsm::execution exec;
 
-    real   sigma;
+    time   sigma;
     hsm_id id = undefined<hsm_id>();
 
     hsm_wrapper() noexcept;
@@ -8757,7 +8816,7 @@ struct simulation_wrapper {
     };
 
     time      sigma                 = time_domain::infinity;
-    time      observation_time_step = 0.1;
+    time      observation_time_step{ 0.1 };
     run_type  run                   = run_type::complete;
     run_state state                 = run_state::uninitialized;
 
@@ -8979,7 +9038,7 @@ struct abstract_flipflop {
     static constexpr port_type x_types[] = { port_type::qss, port_type::ping };
 
     std::array<real, QssLevel> value;
-    time                       sigma = zero;
+    time                       sigma = time_domain::zero;
 
     enum o_port_name : u8 { port_in, port_event };
     enum i_port_name : u8 { port_out };
@@ -9063,8 +9122,8 @@ struct time_func {
     enum class function_type : u8 { sine, square, linear };
     constexpr static u8 function_type_count = ordinal(function_type::linear);
 
-    time offset   = 0;
-    time timestep = 0.01;
+    time offset = time_domain::zero;
+    time timestep{ 0.01 };
     real value    = 0;
     time sigma;
 
@@ -11011,7 +11070,8 @@ inline status simulation::observe(model& mdl) noexcept
         const auto obs_id = observers.get_id(obs);
 
         observers.get<resampler>(obs_id) = resampler{
-            default_observation_time_step, get_interpolate_type(mdl.type)
+            time_domain::from_real(default_observation_time_step),
+            get_interpolate_type(mdl.type)
         };
         observers.get<observer_name>(obs_id).clear();
 
@@ -11282,7 +11342,7 @@ status simulation::make_initialize(model& mdl, Dynamics& dyn, time t) noexcept
 
     // A NaN breaks the order of the scheduler and a negative time advance
     // moves the time backward.
-    if (not(dyn.sigma >= zero))
+    if (not(dyn.sigma >= time_domain::zero))
         return make_error(simulation_errc::ta_abnormal);
 
     mdl.tl     = t;
@@ -11295,7 +11355,7 @@ status simulation::make_initialize(model& mdl, Dynamics& dyn, time t) noexcept
     sched.alloc(mdl, models.get_id(mdl), mdl.tn);
     if (time_domain::is_infinity(mdl.tn)) {
         sched.remove(mdl);
-    } else if (dyn.sigma == zero) {
+    } else if (time_domain::is_zero(dyn.sigma)) {
         sched.remove(mdl);
         zero_ta_models.emplace_back(models.get_id(mdl));
     }
@@ -11356,18 +11416,18 @@ status simulation::make_transition(model& mdl, Dynamics& dyn, time t) noexcept
             elem.reset();
     }
 
-    if (not(dyn.sigma >= zero))
+    if (not(dyn.sigma >= time_domain::zero))
         return make_error(simulation_errc::ta_abnormal);
 
     mdl.tl = t;
     mdl.tn = t + dyn.sigma;
-    if (dyn.sigma != 0 && mdl.tn == t)
-        mdl.tn = std::nextafter(t, t + irt::one);
+    if (not time_domain::is_zero(dyn.sigma) && mdl.tn == t)
+        mdl.tn = time_domain::next_after(t);
 
     // The imminent models are out of the scheduler, the receivers are still
     // in it with their previous date.
     const bool in_tree = sched.is_in_tree(mdl.handle);
-    if (dyn.sigma == zero) {
+    if (time_domain::is_zero(dyn.sigma)) {
         if (in_tree)
             sched.remove(mdl);
         zero_ta_models.emplace_back(models.get_id(mdl));
@@ -11510,7 +11570,7 @@ inline status hsm_wrapper::transition(simulation& sim,
         // an expired timer runs the machine before the bag. The bag is written
         // after this run, as the confluent transition of Parallel DEVS: a wake
         // up does not read the new bag.
-        if (exec.next_timer() <= 0.0)
+        if (exec.next_timer() <= time_domain::zero)
             irt_check((*machine)->run_to_completion(exec, false, sim.srcs));
 
         auto input_received = false;
@@ -11783,8 +11843,8 @@ inline expected<time> queue_next_ta(simulation&  sim,
     if (src.is_empty())
         irt_check(sim.srcs.update_source(src, data));
 
-    const auto ta = src.next();
-    if (not std::isfinite(ta) or std::signbit(ta))
+    const auto ta = time_domain::from_real(src.next());
+    if (time_domain::is_abnormal_duration(ta))
         return make_error(simulation_errc::ta_abnormal);
 
     return ta;
