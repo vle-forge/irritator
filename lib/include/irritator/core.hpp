@@ -465,10 +465,193 @@ public:
 /// The dates and the durations of the simulation. A time meets the values of
 /// the models only through @c time_domain::to_real() and
 /// @c time_domain::from_real().
-#ifndef IRRITATOR_STRICT_TIME
-using time = real;
-#else
-/// Built with the CMake option @c WITH_STRICT_TIME: a time without implicit
+#if defined(IRRITATOR_FIXED_TIME)
+/// The number of ticks in a unit of time when @c time is fixed-point: the
+/// resolution is 1 / time_ticks_per_unit and the range is
+/// +/- 2^63 / time_ticks_per_unit units of time.
+inline constexpr i64 time_ticks_per_unit = 1'000'000'000;
+
+/// Built with the CMake option @c WITH_TIME=fixed: a time is a number of ticks.
+/// The sums of dates are exact, so the events that must be simultaneous stay
+/// simultaneous. The extreme values of i64 are the infinities: the operations
+/// and the conversions saturate to them, NaN included.
+class time
+{
+public:
+    static constexpr i64 max_ticks = std::numeric_limits<i64>::max();
+
+    constexpr time() noexcept = default;
+
+    /// The nearest tick.
+    explicit constexpr time(const real value) noexcept
+      : m_ticks(nearest_ticks(value))
+    {}
+
+    explicit constexpr operator real() const noexcept
+    {
+        if (m_ticks == max_ticks)
+            return std::numeric_limits<real>::infinity();
+        if (m_ticks == -max_ticks)
+            return -std::numeric_limits<real>::infinity();
+
+        return static_cast<real>(m_ticks) /
+               static_cast<real>(time_ticks_per_unit);
+    }
+
+    static constexpr time from_ticks(const i64 ticks) noexcept
+    {
+        time t;
+        t.m_ticks = ticks < -max_ticks ? -max_ticks : ticks;
+        return t;
+    }
+
+    /// The first tick greater than or equal to @c value.
+    static constexpr time upward(const real value) noexcept
+    {
+        return from_ticks(upward_ticks(value));
+    }
+
+    constexpr i64 ticks() const noexcept { return m_ticks; }
+
+    constexpr time operator-() const noexcept { return from_ticks(-m_ticks); }
+
+    constexpr time& operator+=(const time other) noexcept
+    {
+        *this = *this + other;
+        return *this;
+    }
+
+    constexpr time& operator-=(const time other) noexcept
+    {
+        *this = *this - other;
+        return *this;
+    }
+
+    friend constexpr time operator+(const time a, const time b) noexcept
+    {
+        return from_ticks(saturated_add(a.m_ticks, b.m_ticks));
+    }
+
+    friend constexpr time operator-(const time a, const time b) noexcept
+    {
+        return a + (-b);
+    }
+
+    friend constexpr time operator*(const time a, const real b) noexcept
+    {
+        return time(static_cast<real>(a) * b);
+    }
+
+    friend constexpr time operator*(const real a, const time b) noexcept
+    {
+        return time(a * static_cast<real>(b));
+    }
+
+    friend constexpr time operator/(const time a, const real b) noexcept
+    {
+        return time(static_cast<real>(a) / b);
+    }
+
+    friend constexpr real operator/(const time a, const time b) noexcept
+    {
+        if (is_infinite(a.m_ticks) or is_infinite(b.m_ticks))
+            return static_cast<real>(a) / static_cast<real>(b);
+
+        return static_cast<real>(a.m_ticks) / static_cast<real>(b.m_ticks);
+    }
+
+    /// Formats a time with fmt as its value.
+    friend constexpr real format_as(const time t) noexcept
+    {
+        return static_cast<real>(t);
+    }
+
+    friend constexpr bool operator==(time, time) noexcept  = default;
+    friend constexpr auto operator<=>(time, time) noexcept = default;
+
+private:
+    /// 2^63: the first real out of the range of i64.
+    static constexpr real ticks_limit = 9223372036854775808.0;
+
+    static constexpr bool is_infinite(const i64 ticks) noexcept
+    {
+        return ticks == max_ticks or ticks == -max_ticks;
+    }
+
+    /// An infinity absorbs the finite values: inf + (-inf) is the first one.
+    static constexpr i64 saturated_add(const i64 a, const i64 b) noexcept
+    {
+        if (is_infinite(a))
+            return a;
+        if (is_infinite(b))
+            return b;
+        if (b > 0 and a > max_ticks - b)
+            return max_ticks;
+        if (b < 0 and a < -max_ticks - b)
+            return -max_ticks;
+
+        return a + b;
+    }
+
+    static constexpr real scaled(const real value) noexcept
+    {
+        return value * static_cast<real>(time_ticks_per_unit);
+    }
+
+    /// NaN and the limits are tested before the scaling: an ordered comparison
+    /// with NaN, or an operation which gives NaN or overflows, is not a
+    /// constant expression. NaN saturates to +infinity.
+    static constexpr bool saturates(const real value, i64& ticks) noexcept
+    {
+        constexpr auto limit = ticks_limit /
+                               static_cast<real>(time_ticks_per_unit);
+
+        if (value != value or not(value < limit)) {
+            ticks = max_ticks;
+            return true;
+        }
+
+        if (not(value > -limit)) {
+            ticks = -max_ticks;
+            return true;
+        }
+
+        return false;
+    }
+
+    static constexpr i64 nearest_ticks(const real value) noexcept
+    {
+        if (i64 ticks = 0; saturates(value, ticks))
+            return ticks;
+
+        const auto s = scaled(value);
+        if (not(s < ticks_limit))
+            return max_ticks;
+        if (not(s > -ticks_limit))
+            return -max_ticks;
+
+        return static_cast<i64>(s < 0 ? s - 0.5 : s + 0.5);
+    }
+
+    static constexpr i64 upward_ticks(const real value) noexcept
+    {
+        if (i64 ticks = 0; saturates(value, ticks))
+            return ticks;
+
+        const auto s = scaled(value);
+        if (not(s < ticks_limit))
+            return max_ticks;
+        if (not(s > -ticks_limit))
+            return -max_ticks;
+
+        const auto ticks = static_cast<i64>(s);
+        return static_cast<real>(ticks) < s ? ticks + 1 : ticks;
+    }
+
+    i64 m_ticks = 0;
+};
+#elif defined(IRRITATOR_STRICT_TIME)
+/// Built with the CMake option @c WITH_TIME=strict: a time without implicit
 /// conversion, so the compiler finds where a time and a value are mixed.
 class time
 {
@@ -533,11 +716,61 @@ public:
 private:
     real m_value = 0;
 };
+#else
+using time = real;
 #endif
 
 struct time_domain {
     using time_type = time;
 
+#if defined(IRRITATOR_FIXED_TIME)
+    static constexpr time infinity          = time::from_ticks(time::max_ticks);
+    static constexpr time negative_infinity = -infinity;
+    static constexpr time zero{};
+
+    static constexpr bool is_infinity(const time t) noexcept
+    {
+        return t == infinity or t == negative_infinity;
+    }
+
+    static constexpr bool is_nan(const time) noexcept { return false; }
+
+    static constexpr bool is_zero(const time t) noexcept { return t == zero; }
+
+    /// The smallest date after the finite date @c t.
+    static constexpr time next_after(const time t) noexcept
+    {
+        return t + time::from_ticks(1);
+    }
+
+    /// True for a duration not finite or negative.
+    static constexpr bool is_abnormal_duration(const time t) noexcept
+    {
+        return not is_finite(t) or t < zero;
+    }
+
+    static constexpr bool is_finite(const time t) noexcept
+    {
+        return not is_infinity(t);
+    }
+
+    static constexpr real to_real(const time t) noexcept
+    {
+        return static_cast<real>(t);
+    }
+
+    /// The nearest date: a value out of the range or NaN saturates to an
+    /// infinity.
+    static constexpr time from_real(const real r) noexcept { return time(r); }
+
+    /// The duration @c r computed by a model, a root of a polynomial for
+    /// instance, rounded toward +infinity: the event can not occur before the
+    /// date it was computed for.
+    static constexpr time from_real_upward(const real r) noexcept
+    {
+        return time::upward(r);
+    }
+#else
     static constexpr time infinity{ std::numeric_limits<real>::infinity() };
     static constexpr time negative_infinity = -infinity;
     static constexpr time zero{};
@@ -588,6 +821,7 @@ struct time_domain {
     {
         return static_cast<time>(r);
     }
+#endif
 };
 
 /** True for +0 and -0, as std::fpclassify(x) == FP_ZERO but in one

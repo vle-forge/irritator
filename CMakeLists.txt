@@ -10,8 +10,9 @@ option(WITH_GUI "Build the graphical user interface [default: ON]" ON)
 option(WITH_NATIVE_ARCH "Enable the -march=native flags on GCC/Cang [default: ON]" ON)
 option(WITH_MEMORY_LOG
   "Log each allocation in irt-mem.txt with the debug code [default: OFF]" OFF)
-option(WITH_STRICT_TIME
-  "Build irt::time as a class without implicit conversion to find where a time and a value are mixed [default: OFF]" OFF)
+set(WITH_TIME "double" CACHE STRING
+  "The type of irt::time: double, strict (a double without implicit conversion to find where a time and a value are mixed) or fixed (an integer number of ticks)")
+set_property(CACHE WITH_TIME PROPERTY STRINGS double strict fixed)
 
 set(WITH_DEBUG "AUTO" CACHE STRING
     "Enable maximum debug code: ON, OFF or AUTO (ON only for the Debug configuration)")
@@ -29,8 +30,12 @@ if (WITH_MEMORY_LOG)
   add_compile_definitions(IRRITATOR_ENABLE_MEMORY_LOG)
 endif ()
 
-if (WITH_STRICT_TIME)
+if (WITH_TIME STREQUAL "strict")
   add_compile_definitions(IRRITATOR_STRICT_TIME)
+elseif (WITH_TIME STREQUAL "fixed")
+  add_compile_definitions(IRRITATOR_FIXED_TIME)
+elseif (NOT WITH_TIME STREQUAL "double")
+  message(FATAL_ERROR "WITH_TIME must be double, strict or fixed")
 endif ()
 
 find_package(Threads REQUIRED)

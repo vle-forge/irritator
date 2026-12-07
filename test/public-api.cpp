@@ -1077,21 +1077,26 @@ int main()
         static_assert(td::is_infinity(td::infinity));
         static_assert(td::is_infinity(td::negative_infinity));
         static_assert(not td::is_infinity(td::zero));
+        static_assert(not td::is_nan(td::infinity) and
+                      not td::is_nan(td::zero));
+        static_assert(td::is_finite(td::zero) and td::is_finite(-1e6_t));
+        static_assert(not td::is_finite(td::infinity));
+        static_assert(not td::is_finite(td::negative_infinity));
+        static_assert(td::to_real(td::from_real(2.5)) == 2.5);
+        static_assert(td::from_real(irt::real{ -1 }) < td::zero);
+        expect(td::is_abnormal_duration(-1_t));
+        expect(td::is_abnormal_duration(td::infinity));
+        expect(not td::is_abnormal_duration(td::zero));
+
+#ifndef IRRITATOR_FIXED_TIME
         static_assert(not td::is_infinity(1e308_t));
-        static_assert(not td::is_infinity(
-          td::from_real(std::numeric_limits<irt::real>::quiet_NaN())));
+        static_assert(td::is_finite(-1e308_t));
 
         constexpr auto nan = td::from_real(
           std::numeric_limits<irt::real>::quiet_NaN());
         static_assert(td::is_nan(nan));
-        static_assert(not td::is_nan(td::infinity) and
-                      not td::is_nan(td::zero));
-        static_assert(td::is_finite(td::zero) and td::is_finite(-1e308_t));
-        static_assert(not td::is_finite(td::infinity));
-        static_assert(not td::is_finite(td::negative_infinity));
+        static_assert(not td::is_infinity(nan));
         static_assert(not td::is_finite(nan));
-        static_assert(td::to_real(td::from_real(2.5)) == 2.5);
-        static_assert(td::from_real(irt::real{ -1 }) < td::zero);
 
         static_assert([] {
             constexpr auto nan = td::from_real(
@@ -1100,12 +1105,65 @@ int main()
             return l.set_bound(1.0_t, td::infinity) and
                    not l.set_bound(nan, 2.0_t) and l.begin() == 1.0_t;
         }());
+#endif
 
         static_assert(irt::is_zero(0.0) and irt::is_zero(-0.0));
         static_assert(not irt::is_zero(1.0) and not irt::is_zero(-1e-310));
         static_assert(
           not irt::is_zero(std::numeric_limits<double>::quiet_NaN()));
     };
+
+#ifdef IRRITATOR_FIXED_TIME
+    "fixed-time"_test = [] {
+        using td             = irt::time_domain;
+        constexpr auto tick  = irt::time::from_ticks(1);
+        constexpr auto ticks = static_cast<irt::real>(irt::time_ticks_per_unit);
+
+        static_assert(0.1_t + 0.1_t + 0.1_t == 0.3_t);
+        static_assert((0.1_t + 0.2_t) + 0.7_t == 0.1_t + (0.2_t + 0.7_t));
+        static_assert(td::to_real(0.1_t) == 0.1);
+        static_assert(1_t / 0.5_t == 2.0 and 3_t * 0.5 == 1.5_t);
+        static_assert(3_t / 2.0 == 1.5_t);
+
+        static_assert(td::from_real(0.4 / ticks) == td::zero);
+        static_assert(td::from_real(0.6 / ticks) == tick);
+        static_assert(td::from_real(-0.6 / ticks) == -tick);
+        static_assert(td::from_real_upward(0.01 / ticks) == tick);
+        static_assert(td::from_real_upward(1.0 / ticks) == tick);
+        static_assert(td::from_real_upward(-0.01 / ticks) == td::zero);
+        static_assert(td::next_after(1_t) - 1_t == tick);
+
+        static_assert(td::from_real(1e300) == td::infinity);
+        static_assert(td::from_real(-1e300) == td::negative_infinity);
+        static_assert(td::from_real_upward(1e300) == td::infinity);
+        static_assert(
+          td::from_real(std::numeric_limits<irt::real>::infinity()) ==
+          td::infinity);
+        static_assert(
+          td::from_real(std::numeric_limits<irt::real>::quiet_NaN()) ==
+          td::infinity);
+        static_assert(td::to_real(td::infinity) ==
+                      std::numeric_limits<irt::real>::infinity());
+        static_assert(td::to_real(td::negative_infinity) ==
+                      -std::numeric_limits<irt::real>::infinity());
+
+        static_assert(td::infinity + -1_t == td::infinity);
+        static_assert(td::negative_infinity - 1_t == td::negative_infinity);
+        static_assert(-td::infinity == td::negative_infinity);
+        static_assert(irt::time::from_ticks(irt::time::max_ticks - 1) + 5_t ==
+                      td::infinity);
+        static_assert(irt::time::from_ticks(1 - irt::time::max_ticks) - 5_t ==
+                      td::negative_infinity);
+        static_assert(
+          irt::time::from_ticks(std::numeric_limits<irt::i64>::min()) ==
+          td::negative_infinity);
+        static_assert(td::infinity * 0.5 == td::infinity);
+
+        static_assert(not td::is_nan(
+          td::from_real(std::numeric_limits<irt::real>::quiet_NaN())));
+        static_assert(td::is_finite(1e6_t));
+    };
+#endif
 
     "time-limit"_test = [] {
         using td        = irt::time_domain;
@@ -1126,7 +1184,10 @@ int main()
         expect(not l.set_bound(td::negative_infinity, 10.0_t));
         expect(not l.set_bound(td::infinity, td::infinity));
         expect(not l.set_bound(nan, 10.0_t));
+#ifndef IRRITATOR_FIXED_TIME
+        // A fixed-point NaN is +infinity: a valid end.
         expect(not l.set_bound(0_t, nan));
+#endif
         expect(not l.set_bound(5.0_t, 5.0_t));
         expect(not l.set_bound(6.0_t, 5.0_t));
         expect(same(l, 1.0_t, 5.0_t));
@@ -1134,12 +1195,14 @@ int main()
         expect(l.set_bound(2.0_t, td::infinity));
         expect(same(l, 2.0_t, td::infinity));
         expect(l.duration() == td::infinity);
-        expect(not l.expired(1e300_t));
+        expect(not l.expired(1e9_t));
 
         expect(not l.set_duration(nan, 1.0_t));
         expect(not l.set_duration(td::negative_infinity, 1.0_t));
         expect(not l.set_duration(0_t, 0.0_t));
+#ifndef IRRITATOR_FIXED_TIME
         expect(not l.set_duration(0.0_t, nan));
+#endif
         expect(same(l, 2.0_t, td::infinity));
 
         expect(l.set_duration(3.0_t, 2.0_t));
