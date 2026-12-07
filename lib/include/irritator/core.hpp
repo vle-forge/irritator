@@ -2019,8 +2019,8 @@ public:
 class time_limit
 {
 private:
-    time m_begin = 0;
-    time m_end   = 100;
+    time m_begin = time_domain::zero;
+    time m_end{ 100 };
 
 public:
     /// Assigns the bounds if @c begin_ is finite and lower than @c end_,
@@ -2430,7 +2430,7 @@ public:
 private:
     friend struct binary_access;
 
-    std::atomic<real> t = time_domain::infinity;
+    std::atomic<time> t = time_domain::infinity;
 
     /**
      * The latest not infinity simulation time. At begin of the simulation,
@@ -2438,7 +2438,7 @@ private:
      * last_valid_t stores the latest valid simulation time (neither
      * infinity.
      */
-    time last_valid_t = 0.0;
+    time last_valid_t = time_domain::zero;
 
 public:
     time last_time() const noexcept { return last_valid_t; }
@@ -9593,8 +9593,8 @@ template<typename Dynamics>
 concept dynamics = type_list_index<Dynamics>(dynamics_list{}) >= 0;
 
 struct model {
-    real          tl     = zero;
-    real          tn     = time_domain::infinity;
+    time          tl     = time_domain::zero;
+    time          tn     = time_domain::infinity;
     observer_id   obs_id = observer_id{ 0 };
     u32           handle = invalid_heap_handle;
     dynamics_type type   = dynamics_type::constant;
