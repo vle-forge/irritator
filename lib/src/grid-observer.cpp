@@ -65,8 +65,8 @@ static void build_grid_observer(grid_observer&  grid_obs,
     const auto relative_path =
       pj.build_relative_path(grid_parent, *to, grid_obs.mdl_id);
 
-    const auto* child = grid_parent.tree.get_child();
-    while (child) {
+    for (const auto* child = grid_parent.tree.get_child(); child;
+         child             = child->tree.get_sibling()) {
         if (child->id == grid_obs.compo_id) {
             const auto  tn_mdl = pj.get_model(*child, relative_path);
             const auto* tn     = pj.tree_nodes.try_to_get(tn_mdl.first);
@@ -93,8 +93,6 @@ static void build_grid_observer(grid_observer&  grid_obs,
                 });
             }
         }
-
-        child = child->tree.get_sibling();
     }
 }
 

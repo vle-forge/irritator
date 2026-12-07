@@ -2455,76 +2455,51 @@ static void project_build_unique_id_path(const tree_node&       tn,
 
 auto project::build_relative_path(const tree_node& from,
                                   const tree_node& to,
-                                  const model_id   mdl_id) noexcept
+                                  const model_id   mdl_id) const noexcept
   -> relative_id_path
 {
-    debug::ensure(tree_nodes.get_id(from) != tree_nodes.get_id(to));
-    debug::ensure(to.tree.get_parent() != nullptr);
+    debug::ensure(&from != &to);
+    debug::ensure(to.tree.parented_by(from.tree));
 
     relative_id_path ret;
 
     if (const auto mdl_unique_id = to.get_unique_id(mdl_id);
         not mdl_unique_id.empty()) {
-        const auto from_id = tree_nodes.get_id(from);
-
         ret.tn = tree_nodes.get_id(from);
         ret.ids.emplace_back(mdl_unique_id);
-        ret.ids.emplace_back(to.unique_id);
 
-        auto* parent    = to.tree.get_parent();
-        auto  parent_id = tree_nodes.get_id(*parent);
-        while (parent && parent_id != from_id) {
-            ret.ids.emplace_back(parent->unique_id);
-            parent = parent->tree.get_parent();
-        }
+        for (auto* tn = &to; tn and tn != &from; tn = tn->tree.get_parent())
+            ret.ids.emplace_back(tn->unique_id);
     }
 
     return ret;
 }
 
 auto project::get_model(const tree_node&        tn,
-                        const relative_id_path& path) noexcept
+                        const relative_id_path& path) const noexcept
   -> std::pair<tree_node_id, model_id>
-{
-    const auto [tn_id, target] = get_target(tn, path);
-
-    return std::make_pair(tn_id, target.mdl_id);
-}
-
-auto project::get_target(const tree_node&        tn,
-                         const relative_id_path& path) noexcept
-  -> std::pair<tree_node_id, tree_node::target>
 {
     debug::ensure(path.ids.size() >= 2);
 
-    tree_node_id      tn_id = tree_nodes.get_id(tn);
-    tree_node::target target;
+    if (path.ids.size() < 2)
+        return std::make_pair(undefined<tree_node_id>(), undefined<model_id>());
 
-    const auto* from  = &tn;
-    const sz    first = path.ids.size() -
-                     2; // Do not read the first child of the grid
-                        // component tree node. Use tn instead.
-
-    sz i = first;
-    while (i >= 1) {
+    // The last element names the child of the source tree node: @c tn
+    // replaces it to reach the same model in a sibling.
+    const auto* from = &tn;
+    for (auto i = path.ids.size() - 2; i >= 1; --i) {
         const auto* ptr = from->unique_id_to_tree_node_id.get(path.ids[i]);
+        from            = ptr ? tree_nodes.try_to_get(*ptr) : nullptr;
 
-        if (ptr) {
-            tn_id = *ptr;
-            from  = tree_nodes.try_to_get(*ptr);
-            --i;
-        } else {
-            break;
-        }
+        if (not from)
+            return std::make_pair(undefined<tree_node_id>(),
+                                  undefined<model_id>());
     }
 
-    if (i == 0 and from != nullptr) {
-        const auto* mdl_id_ptr = from->unique_id_to_model_id.get(path.ids[0]);
-        if (mdl_id_ptr)
-            target = *mdl_id_ptr;
-    }
+    const auto* target = from->unique_id_to_model_id.get(path.ids[0]);
 
-    return std::make_pair(tn_id, target);
+    return std::make_pair(tree_nodes.get_id(*from),
+                          target ? target->mdl_id : undefined<model_id>());
 }
 
 void project::build_unique_id_path(const tree_node_id tn_id,

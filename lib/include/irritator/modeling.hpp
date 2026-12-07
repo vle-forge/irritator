@@ -60,12 +60,12 @@ constexpr i32 max_component_stack_size = 16;
 /// the path of tree_node and/or component @c unique_id.
 using unique_id_path = small_vector<name_str, max_component_stack_size>;
 
-/// Stores the path from the @c tree_node_id @c tn to the model.
-/// Use the function in class project to easily build instances:
+/// Stores the path from the @c tree_node_id @c tn to the model, from the
+/// model to the child of @c tn. Use the functions of class project:
 ///
-///    const auto rel_path = project.build_relative_path(tn, mdl);
+///    const auto rel_path = project.build_relative_path(tn, to, mdl_id);
 ///    ...
-///    const auto [tn_id, mdl_id] = project.get_model(rel_path);
+///    const auto [tn_id, mdl_id] = project.get_model(sibling, rel_path);
 struct relative_id_path {
     tree_node_id   tn;
     unique_id_path ids;
@@ -1357,17 +1357,20 @@ public:
     /// Return the size and the capacity of the tree_nodes data_array.
     auto tree_nodes_size() const noexcept -> std::pair<int, int>;
 
-    /// Build a @c from is excluced from the relative_id_path
+    /// Builds the path from @c from (excluded) to the model @c mdl_id of
+    /// @c to. @c from must be an ancestor of @c to.
     auto build_relative_path(const tree_node& from,
                              const tree_node& to,
-                             const model_id   mdl_id) noexcept
+                             const model_id   mdl_id) const noexcept
       -> relative_id_path;
 
-    auto get_model(const tree_node& tn, const relative_id_path& path) noexcept
+    /// Follows a path from @c build_relative_path() where @c tn replaces the
+    /// child of the source tree node: it reaches the same model in a sibling.
+    ///
+    /// @return Undefined identifiers if the path does not exist from @c tn.
+    auto get_model(const tree_node&        tn,
+                   const relative_id_path& path) const noexcept
       -> std::pair<tree_node_id, model_id>;
-
-    auto get_target(const tree_node& tn, const relative_id_path& path) noexcept
-      -> std::pair<tree_node_id, tree_node::target>;
 
     void build_unique_id_path(const tree_node_id tn_id,
                               const model_id     mdl_id,

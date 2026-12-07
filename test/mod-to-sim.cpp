@@ -1324,6 +1324,78 @@ int main()
         expect(eq(pj.sim.models.ssize(), cell_number));
     };
 
+    "grid-observer-in-a-sub-component"_test = [] {
+        irt::modeling     mod;
+        irt::project      pj;
+        irt::component_id grid_id{ 0 };
+        irt::component_id cell_id{ 0 };
+
+        mod.ids.write([&](auto& ids) {
+            const auto sub_id = ids.alloc_generic_component();
+            auto&      sub    = ids.generic_components.get(
+              ids.components[sub_id].id.generic_id);
+            auto& counter = sub.alloc(irt::dynamics_type::counter);
+            counter.flags = irt::child_flags::observable;
+            sub.children_names[sub.children.get_id(counter)] = "counter";
+
+            cell_id    = ids.alloc_generic_component();
+            auto& cell = ids.generic_components.get(
+              ids.components[cell_id].id.generic_id);
+            auto& child = cell.alloc(sub_id);
+            cell.children_names[cell.children.get_id(child)] = "sub";
+
+            grid_id = ids.alloc_grid_component();
+            ids.grid_components.get(ids.components[grid_id].id.grid_id)
+              .resize(3, 3, cell_id);
+        });
+
+        mod.ids.read([&](const auto& ids, auto) {
+            mod.files.read([&](const auto& fs, auto) {
+                expect(!!pj.set(ids, fs, grid_id));
+            });
+        });
+
+        auto* head = pj.tree_nodes.try_to_get(pj.tn_head());
+        expect(fatal(head != nullptr));
+
+        auto* first_cell = head->tree.get_child();
+        expect(fatal(first_cell != nullptr));
+        auto* sub = first_cell->tree.get_child();
+        expect(fatal(sub != nullptr));
+        const auto mdl_id = sub->get_model_id("counter");
+        expect(fatal(mdl_id.has_value()));
+
+        const auto path = pj.build_relative_path(*head, *sub, *mdl_id);
+        expect(fatal(eq(path.ids.size(), 3u)));
+        expect(path.ids[0].sv() == "counter");
+        expect(path.ids[1].sv() == "sub");
+        expect(path.ids[2].sv() == first_cell->unique_id.sv());
+
+        irt::small_vector<irt::model_id, 9> models;
+        for (auto* cell = head->tree.get_child(); cell;
+             cell       = cell->tree.get_sibling()) {
+            const auto [tn_id, id] = pj.get_model(*cell, path);
+            expect(irt::is_defined(id));
+            expect(pj.tree_nodes.get_id(*cell->tree.get_child()) == tn_id);
+            expect(std::ranges::find(models, id) == models.end());
+            models.emplace_back(id);
+        }
+        expect(eq(models.size(), 9u));
+
+        expect(fatal(pj.grid_observers.can_alloc() or
+                     pj.grid_observers.grow<3, 2>()));
+        auto& grid     = pj.alloc_grid_observer();
+        grid.parent_id = pj.tn_head();
+        grid.compo_id  = cell_id;
+        grid.tn_id     = pj.tree_nodes.get_id(*sub);
+        grid.mdl_id    = *mdl_id;
+
+        expect(!!grid.init(pj, mod));
+        expect(eq(grid.observers.ssize(), 9));
+        for (const auto obs_id : grid.observers)
+            expect(pj.sim.observers.exists(obs_id));
+    };
+
     "grid-3x3-empty-con-middle"_test = [] {
         irt::modeling     mod;
         irt::project      pj;
