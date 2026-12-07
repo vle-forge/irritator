@@ -2278,8 +2278,7 @@ public:
                 break;
             }
 
-            map.data.emplace_back(c_id, ret);
-            map.sort();
+            map.set(c_id, ret);
         }
 
         return ret;

@@ -6045,7 +6045,11 @@ constexpr void table<Identifier, T, Compare, A>::set(const Identifier id,
         *value_found = value;
     } else {
         data.emplace_back(id, value);
-        sort();
+
+        const auto last = data.end() - 1;
+        std::rotate(
+          std::upper_bound(data.begin(), last, *last, value_type_compare{}),
+          last, data.end());
     }
 }
 

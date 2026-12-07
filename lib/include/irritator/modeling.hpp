@@ -1098,14 +1098,9 @@ struct tree_node {
 
     auto get_unique_id(const model_id mdl_id) const noexcept -> std::string_view
     {
-        auto it = std::find_if(unique_id_to_model_id.data.begin(),
-                               unique_id_to_model_id.data.end(),
-                               [mdl_id](const auto& elem) noexcept {
-                                   return elem.value.mdl_id == mdl_id;
-                               });
+        const auto* uid = model_id_to_unique_id.get(mdl_id);
 
-        return it == unique_id_to_model_id.data.end() ? std::string_view{}
-                                                      : it->id.sv();
+        return uid ? uid->sv() : std::string_view{};
     }
 };
 
