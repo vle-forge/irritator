@@ -11341,11 +11341,12 @@ namespace detail {
 // available in the libstdc++ of gcc 11.
 inline auto total_order_key(const real x) noexcept
 {
-    using bits_t    = std::conditional_t<sizeof(real) == 8, i64, i32>;
-    const auto bits = std::bit_cast<bits_t>(x);
+    static_assert(sizeof(real) == sizeof(i64) and
+                  std::numeric_limits<real>::is_iec559);
 
-    return bits ^ ((bits >> (sizeof(bits_t) * 8 - 1)) &
-                   std::numeric_limits<bits_t>::max());
+    const auto bits = std::bit_cast<i64>(x);
+
+    return bits ^ ((bits >> 63) & std::numeric_limits<i64>::max());
 }
 
 inline bool message_less(const message& a, const message& b) noexcept

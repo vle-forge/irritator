@@ -50,11 +50,7 @@ using ssz = ptrdiff_t;
 using f32 = float;
 using f64 = double;
 
-#ifndef IRRITATOR_REAL_TYPE_F32
 using real = double;
-#else
-using real = float;
-#endif
 
 namespace fatal {
 
