@@ -210,20 +210,6 @@ static status finalize_json_irtb(const observers_type& observers,
     return success();
 }
 
-void project::save_simulation_graph(
-  const std::string_view absolute_path) noexcept
-{
-    try {
-        auto p = path{ absolute_path };
-        p /= "simulation-graph.dot";
-
-        auto f = file::open(p, file_mode{ file_open_options::write });
-        if (f.has_value())
-            write_dot_graph_simulation(f->to_file(), sim);
-    } catch (...) {
-    }
-}
-
 status project::simulation_init_observation(const modeling& mod) noexcept
 {
     for (auto& grid_obs : grid_observers)
@@ -243,45 +229,6 @@ status project::simulation_init_observation(const modeling& mod) noexcept
             return r.error();
 
     return success();
-}
-
-status project::simulation_copy(const modeling& mod) noexcept
-{
-    simulation_state = simulation_status::initializing;
-
-    return mod.ids
-      .read([&](const auto& ids, auto) -> status {
-          return mod.files.read([&](const auto& fs, auto) -> status {
-              auto guard = make_scope_exit(
-                [&] { simulation_state = simulation_status::initialized; });
-
-              return set(ids, fs, head())
-                .and_then([&] { return sim.srcs.prepare(); })
-                .and_then([&] { return sim.initialize(); });
-          });
-      })
-      .or_else([&](const auto ec) noexcept {
-          simulation_state = simulation_status::not_started;
-
-          using namespace std::string_view_literals;
-
-          switch (ec.cat()) {
-          case category::project:
-              log(log_level::error, "project: error in project copy"sv);
-              break;
-          case category::modeling:
-              log(log_level::error, "project: error in modeling copy"sv);
-              break;
-          case category::simulation:
-              log(log_level::error, "project: error in simulation copy"sv);
-              break;
-          default:
-              log(log_level::error, "project: error in copy error"sv);
-              break;
-          }
-
-          return status{ ec };
-      });
 }
 
 status project::simulation_init(const modeling& mod) noexcept

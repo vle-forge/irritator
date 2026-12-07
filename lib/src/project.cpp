@@ -2646,7 +2646,7 @@ auto project::get_tn_id(const unique_id_path& path) const noexcept
 }
 
 auto project::get_parameter(const tree_node_id tn_id,
-                            const model_id     mdl_id) noexcept
+                            const model_id     mdl_id) const noexcept
   -> global_parameter_id
 {
     const auto& tn_ids  = parameters.get<tree_node_id>();

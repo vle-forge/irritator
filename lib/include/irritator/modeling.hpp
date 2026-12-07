@@ -1287,14 +1287,6 @@ public:
                          simulation_status::finishing);
     }
 
-private:
-    void save_simulation_graph(const std::string_view file_name) noexcept;
-
-public:
-    /// Restore the simulation from the modeling project file. All changes in
-    /// the simulation are discarded.
-    status simulation_copy(const modeling& mod) noexcept;
-
     status simulation_init_observation(const modeling& mod) noexcept;
     status simulation_init(const modeling& mod) noexcept;
 
@@ -1325,11 +1317,6 @@ public:
     const path& observation_irb_path() const noexcept
     {
         return obs_files.bin_path;
-    }
-
-    const path& observation_manifest_path() const noexcept
-    {
-        return obs_files.json_path;
     }
 
 private:
@@ -1426,7 +1413,8 @@ public:
     ///
     /// @return The @c global_parameter_id identifier if it exsits, @c
     /// undefined<global_parameter_id>() otherwise.
-    auto get_parameter(const tree_node_id tn_id, const model_id mdl_id) noexcept
+    auto get_parameter(const tree_node_id tn_id,
+                       const model_id     mdl_id) const noexcept
       -> global_parameter_id;
 
     /// Copies the global parameter @c id in the parameter of its model in the
