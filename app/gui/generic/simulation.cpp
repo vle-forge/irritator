@@ -276,8 +276,8 @@ static void show_queue_fifo(project_editor& sim, const dated_message_id fifo)
         ImGui::LabelFormat("queue", "{}", "empty");
     } else {
         ImGui::LabelFormat("size", "{}", ar->size());
-        ImGui::LabelFormat("next ta", "{}", ar->front()[0]);
-        ImGui::LabelFormat("next value", "{}", ar->front()[1]);
+        ImGui::LabelFormat("next date", "{}", ar->front().date);
+        ImGui::LabelFormat("next value", "{}", ar->front().msg[0]);
     }
 }
 

@@ -584,11 +584,11 @@ constexpr bool is_zero(const std::floating_point auto x) noexcept
 /// trajectory of the quantized integrator.
 using message = std::array<real, 3>;
 
-/// @brief A dated-message is a simple array of 4 real numbers.
-/// A first real to store a date (wakeup date in queue) and a three real value
-/// to store in the worst case a piiecewise parabolic input trajectory of the
-/// quantized integrator.
-using dated_message = std::array<real, 4>;
+/// A message waiting in a queue until its date.
+struct dated_message {
+    time    date;
+    message msg;
+};
 
 struct parameter;
 struct model;
@@ -11742,7 +11742,7 @@ inline void queue_remove_sent_message(simulation&            sim,
                                       const time             t) noexcept
 {
     if (auto* ar = sim.dated_messages.try_to_get(fifo))
-        if (not ar->empty() and ar->front()[0] <= t)
+        if (not ar->empty() and ar->front().date <= t)
             ar->pop_head();
 }
 
@@ -11753,7 +11753,7 @@ inline time queue_time_advance(simulation&            sim,
 {
     if (auto* ar = sim.dated_messages.try_to_get(fifo);
         ar and not ar->empty()) {
-        const auto next = ar->front()[0] - t;
+        const auto next = ar->front().date - t;
         return next <= time_domain::zero ? time_domain::zero : next;
     }
 
@@ -11768,8 +11768,8 @@ inline status queue_send_head_message(simulation&            sim,
 {
     if (auto* ar = sim.dated_messages.try_to_get(fifo);
         ar and not ar->empty()) {
-        const auto& msg = ar->front();
-        return send_message(sim, port, msg[1], msg[2], msg[3]);
+        const auto& msg = ar->front().msg;
+        return send_message(sim, port, msg[0], msg[1], msg[2]);
     }
 
     return success();
@@ -11809,7 +11809,7 @@ inline status queue::transition(simulation& sim,
             return ar.error();
 
         if (*ar)
-            (*ar)->push_tail({ t + ta, msg[0], msg[1], msg[2] });
+            (*ar)->push_tail({ .date = t + ta, .msg = msg });
     }
 
     sigma = queue_time_advance(sim, fifo, t);
@@ -11846,9 +11846,9 @@ inline status dynamic_queue::transition(simulation& sim,
 
         // FIFO: a message never leaves before the previous one.
         const auto date = ar->empty() ? t + *ta
-                                      : std::max(t + *ta, ar->back()[0]);
+                                      : std::max(t + *ta, ar->back().date);
 
-        ar->push_tail({ date, msg[0], msg[1], msg[2] });
+        ar->push_tail({ .date = date, .msg = msg });
     }
 
     sigma = queue_time_advance(sim, fifo, t);
@@ -11883,7 +11883,7 @@ inline status priority_queue::transition(simulation& sim,
         if (not ta)
             return ta.error();
 
-        ar->push_tail({ t + *ta, msg[0], msg[1], msg[2] });
+        ar->push_tail({ .date = t + *ta, .msg = msg });
 
         // Keeps the fifo sorted by date: the new message moves before the
         // messages with a greater date only (the order of arrival is kept
@@ -11894,7 +11894,7 @@ inline status priority_queue::transition(simulation& sim,
             auto prev = it;
             --prev;
 
-            if (not((*it)[0] < (*prev)[0]))
+            if (not((*it).date < (*prev).date))
                 break;
 
             using std::swap;
@@ -11935,14 +11935,14 @@ inline status single_server_queue::transition(simulation& sim,
             const auto scale = rate / new_rate;
 
             auto it       = ar->begin();
-            auto prev_old = (*it)[0];
+            auto prev_old = (*it).date;
             auto prev_new = prev_old;
 
             for (++it; it != ar->end(); ++it) {
-                const auto service = (*it)[0] - prev_old;
-                prev_old           = (*it)[0];
+                const auto service = (*it).date - prev_old;
+                prev_old           = (*it).date;
                 prev_new += service * scale;
-                (*it)[0] = prev_new;
+                (*it).date = prev_new;
             }
         }
 
@@ -11965,9 +11965,9 @@ inline status single_server_queue::transition(simulation& sim,
 
         // The model wakes up at the date of the head: no date is lower than t
         // and an empty fifo means a free server.
-        const auto start = ar->empty() ? t : std::max(t, ar->back()[0]);
+        const auto start = ar->empty() ? t : std::max(t, ar->back().date);
 
-        ar->push_tail({ start + *ta / rate, v0, v1, v2 });
+        ar->push_tail({ .date = start + *ta / rate, .msg = { v0, v1, v2 } });
         return success();
     };
 

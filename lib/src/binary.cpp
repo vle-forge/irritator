@@ -59,7 +59,7 @@ template<>
 inline constexpr bool binary_raw_layout<dated_message> = true;
 
 static_assert(sizeof(message) == 3 * sizeof(real));
-static_assert(sizeof(dated_message) == 4 * sizeof(real));
+static_assert(sizeof(dated_message) == sizeof(time) + sizeof(message));
 static_assert(binary_raw<message> and binary_raw<dated_message>);
 // The dates are written as they are in memory: they must stay f64.
 static_assert(sizeof(time) == sizeof(f64));
