@@ -468,30 +468,35 @@ public:
 #if defined(IRRITATOR_FIXED_TIME)
 /// The number of ticks in a unit of time when @c time is fixed-point: the
 /// resolution is 1 / time_ticks_per_unit and the range is
-/// +/- 2^63 / time_ticks_per_unit units of time.
+/// +/- 2^60 / time_ticks_per_unit units of time.
 inline constexpr i64 time_ticks_per_unit = 1'000'000'000;
 
 /// Built with the CMake option @c WITH_TIME=fixed: a time is a number of ticks.
 /// The sums of dates are exact, so the events that must be simultaneous stay
-/// simultaneous. The extreme values of i64 are the infinities: the operations
-/// and the conversions saturate to them, NaN included.
+/// simultaneous. The operations and the conversions saturate to the
+/// infinities, NaN included. inf + (-inf) is an error, checked in debug.
 class time
 {
 public:
-    static constexpr i64 max_ticks = std::numeric_limits<i64>::max();
+    /// The largest finite time.
+    static constexpr i64 max_ticks = (i64{ 1 } << 60) - 1;
+
+    /// Twice the finite range: the sum of two times, infinities included,
+    /// never overflows an i64, so the operations saturate only their result.
+    static constexpr i64 infinite_ticks = i64{ 1 } << 61;
 
     constexpr time() noexcept = default;
 
     /// The nearest tick.
     explicit constexpr time(const real value) noexcept
-      : m_ticks(nearest_ticks(value))
+      : m_ticks(from_ticks(nearest_ticks(value)).m_ticks)
     {}
 
     explicit constexpr operator real() const noexcept
     {
-        if (m_ticks == max_ticks)
+        if (m_ticks == infinite_ticks)
             return std::numeric_limits<real>::infinity();
-        if (m_ticks == -max_ticks)
+        if (m_ticks == -infinite_ticks)
             return -std::numeric_limits<real>::infinity();
 
         return static_cast<real>(m_ticks) /
@@ -501,7 +506,9 @@ public:
     static constexpr time from_ticks(const i64 ticks) noexcept
     {
         time t;
-        t.m_ticks = ticks < -max_ticks ? -max_ticks : ticks;
+        t.m_ticks = ticks > max_ticks    ? infinite_ticks
+                    : ticks < -max_ticks ? -infinite_ticks
+                                         : ticks;
         return t;
     }
 
@@ -529,7 +536,10 @@ public:
 
     friend constexpr time operator+(const time a, const time b) noexcept
     {
-        return from_ticks(saturated_add(a.m_ticks, b.m_ticks));
+        debug::ensure(not(is_infinite(a.m_ticks) and is_infinite(b.m_ticks) and
+                          a.m_ticks != b.m_ticks));
+
+        return from_ticks(a.m_ticks + b.m_ticks);
     }
 
     friend constexpr time operator-(const time a, const time b) noexcept
@@ -570,27 +580,9 @@ public:
     friend constexpr auto operator<=>(time, time) noexcept = default;
 
 private:
-    /// 2^63: the first real out of the range of i64.
-    static constexpr real ticks_limit = 9223372036854775808.0;
-
     static constexpr bool is_infinite(const i64 ticks) noexcept
     {
-        return ticks == max_ticks or ticks == -max_ticks;
-    }
-
-    /// An infinity absorbs the finite values: inf + (-inf) is the first one.
-    static constexpr i64 saturated_add(const i64 a, const i64 b) noexcept
-    {
-        if (is_infinite(a))
-            return a;
-        if (is_infinite(b))
-            return b;
-        if (b > 0 and a > max_ticks - b)
-            return max_ticks;
-        if (b < 0 and a < -max_ticks - b)
-            return -max_ticks;
-
-        return a + b;
+        return ticks == infinite_ticks or ticks == -infinite_ticks;
     }
 
     static constexpr real scaled(const real value) noexcept
@@ -600,19 +592,20 @@ private:
 
     /// NaN and the limits are tested before the scaling: an ordered comparison
     /// with NaN, or an operation which gives NaN or overflows, is not a
-    /// constant expression. NaN saturates to +infinity.
+    /// constant expression. NaN saturates to +infinity. Inside the limits, the
+    /// scaled value fits in an i64 and from_ticks() saturates the rounding.
     static constexpr bool saturates(const real value, i64& ticks) noexcept
     {
-        constexpr auto limit = ticks_limit /
+        constexpr auto limit = static_cast<real>(infinite_ticks) /
                                static_cast<real>(time_ticks_per_unit);
 
         if (value != value or not(value < limit)) {
-            ticks = max_ticks;
+            ticks = infinite_ticks;
             return true;
         }
 
         if (not(value > -limit)) {
-            ticks = -max_ticks;
+            ticks = -infinite_ticks;
             return true;
         }
 
@@ -625,11 +618,6 @@ private:
             return ticks;
 
         const auto s = scaled(value);
-        if (not(s < ticks_limit))
-            return max_ticks;
-        if (not(s > -ticks_limit))
-            return -max_ticks;
-
         return static_cast<i64>(s < 0 ? s - 0.5 : s + 0.5);
     }
 
@@ -638,12 +626,7 @@ private:
         if (i64 ticks = 0; saturates(value, ticks))
             return ticks;
 
-        const auto s = scaled(value);
-        if (not(s < ticks_limit))
-            return max_ticks;
-        if (not(s > -ticks_limit))
-            return -max_ticks;
-
+        const auto s     = scaled(value);
         const auto ticks = static_cast<i64>(s);
         return static_cast<real>(ticks) < s ? ticks + 1 : ticks;
     }
@@ -724,7 +707,7 @@ struct time_domain {
     using time_type = time;
 
 #if defined(IRRITATOR_FIXED_TIME)
-    static constexpr time infinity          = time::from_ticks(time::max_ticks);
+    static constexpr time infinity = time::from_ticks(time::infinite_ticks);
     static constexpr time negative_infinity = -infinity;
     static constexpr time zero{};
 

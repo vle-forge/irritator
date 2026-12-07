@@ -252,8 +252,8 @@ make install
    a value are mixed.
 ** `fixed`: an integer number of ticks of `1 / time_ticks_per_unit`, 10^-9^ by
    default (`lib/include/irritator/core.hpp`). The sums of dates are exact:
-   commensurable periods give simultaneous events. The range is ±2^63^ ticks,
-   ±9.2·10^9^ units by default; a date out of the range, or NaN, saturates to
+   commensurable periods give simultaneous events. The range is ±2^60^ ticks,
+   ±1.15·10^9^ units by default; a date out of the range, or NaN, saturates to
    ±infinity. The durations computed by the models are rounded up to the next
    tick, the other dates to the nearest one.
 

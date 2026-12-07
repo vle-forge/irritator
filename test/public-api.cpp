@@ -1150,6 +1150,9 @@ int main()
         static_assert(td::infinity + -1_t == td::infinity);
         static_assert(td::negative_infinity - 1_t == td::negative_infinity);
         static_assert(-td::infinity == td::negative_infinity);
+        static_assert(td::infinity + td::infinity == td::infinity);
+        static_assert(td::from_real(td::to_real(td::infinity) / 2) ==
+                      td::infinity);
         static_assert(irt::time::from_ticks(irt::time::max_ticks - 1) + 5_t ==
                       td::infinity);
         static_assert(irt::time::from_ticks(1 - irt::time::max_ticks) - 5_t ==
