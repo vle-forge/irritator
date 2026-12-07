@@ -465,14 +465,79 @@ public:
 /// The dates and the durations of the simulation. A time meets the values of
 /// the models only through @c time_domain::to_real() and
 /// @c time_domain::from_real().
+#ifndef IRRITATOR_STRICT_TIME
 using time = real;
+#else
+/// Built with the CMake option @c WITH_STRICT_TIME: a time without implicit
+/// conversion, so the compiler finds where a time and a value are mixed.
+class time
+{
+public:
+    constexpr time() noexcept = default;
+    explicit constexpr time(const real value) noexcept
+      : m_value(value)
+    {}
+
+    explicit constexpr operator real() const noexcept { return m_value; }
+
+    constexpr time operator-() const noexcept { return time(-m_value); }
+
+    constexpr time& operator+=(const time other) noexcept
+    {
+        m_value += other.m_value;
+        return *this;
+    }
+
+    constexpr time& operator-=(const time other) noexcept
+    {
+        m_value -= other.m_value;
+        return *this;
+    }
+
+    friend constexpr time operator+(const time a, const time b) noexcept
+    {
+        return time(a.m_value + b.m_value);
+    }
+
+    friend constexpr time operator-(const time a, const time b) noexcept
+    {
+        return time(a.m_value - b.m_value);
+    }
+
+    friend constexpr time operator*(const time a, const real b) noexcept
+    {
+        return time(a.m_value * b);
+    }
+
+    friend constexpr time operator*(const real a, const time b) noexcept
+    {
+        return time(a * b.m_value);
+    }
+
+    friend constexpr time operator/(const time a, const real b) noexcept
+    {
+        return time(a.m_value / b);
+    }
+
+    friend constexpr real operator/(const time a, const time b) noexcept
+    {
+        return a.m_value / b.m_value;
+    }
+
+    friend constexpr bool operator==(time, time) noexcept  = default;
+    friend constexpr auto operator<=>(time, time) noexcept = default;
+
+private:
+    real m_value = 0;
+};
+#endif
 
 struct time_domain {
     using time_type = time;
 
-    static constexpr time infinity = std::numeric_limits<time>::infinity();
+    static constexpr time infinity{ std::numeric_limits<real>::infinity() };
     static constexpr time negative_infinity = -infinity;
-    static constexpr time zero              = 0;
+    static constexpr time zero{};
 
     // std::isinf, std::isnan and std::isfinite are not constexpr before C++23.
     static constexpr bool is_infinity(const time t) noexcept
