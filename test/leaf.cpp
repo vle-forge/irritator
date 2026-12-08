@@ -1,0 +1,310 @@
+// Copyright (c) 2026 INRAE Distributed under the Boost Software License,
+// Version 1.0. (See accompanying file LICENSE_1_0.txt or copy at
+// http://www.boost.org/LICENSE_1_0.txt)
+
+#include "leaf.hpp"
+
+#include <irritator/container.hpp>
+#include <irritator/dot-parser.hpp>
+#include <irritator/file.hpp>
+#include <irritator/modeling.hpp>
+
+#include <boost/ut.hpp>
+
+#include <array>
+#include <cmath>
+#include <cstdio>
+#include <string_view>
+
+namespace {
+
+using irt::u32;
+
+/// A small leaf (2 mm²) keeps the tests fast.
+irt::leaf::parameters small_leaf() noexcept
+{
+    irt::leaf::parameters p;
+    p.leaf_area_mm2 = 2.f;
+    return p;
+}
+
+/// The text written by @a write in a temporary file.
+template<typename Write>
+irt::vector<char> written(Write&& write) noexcept
+{
+    auto f = irt::file::open_tmp();
+    if (not f or not write(*f))
+        return {};
+
+    return f->read_entire_file();
+}
+
+} // namespace
+
+int main()
+{
+    using namespace boost::ut;
+    namespace leaf = irt::leaf;
+
+    "invalid-parameters"_test = [] {
+        leaf::leaf_graph g;
+        auto             p = small_leaf();
+        p.spongy_layers    = 0;
+        expect(not g.generate(p).has_value());
+
+        p                 = small_leaf();
+        p.veins[2].radius = 3.f; // thinner than its bundle sheath
+        expect(not g.generate(p).has_value());
+    };
+
+    "edges-are-sorted-unique-and-valid"_test = [] {
+        leaf::leaf_graph g;
+        expect(fatal(g.generate(small_leaf()).has_value()));
+
+        const auto n     = g.cells().size();
+        const auto edges = g.edges();
+        expect(not edges.empty());
+
+        bool valid = true;
+        for (std::size_t i = 0; i < edges.size(); ++i) {
+            valid = valid and edges[i].a < edges[i].b and edges[i].b < n;
+            if (i > 0)
+                valid = valid and (edges[i - 1].a < edges[i].a or
+                                   (edges[i - 1].a == edges[i].a and
+                                    edges[i - 1].b < edges[i].b));
+        }
+        expect(valid);
+    };
+
+    "every-cell-type-is-present"_test = [] {
+        leaf::leaf_graph g;
+        expect(fatal(g.generate(small_leaf()).has_value()));
+
+        for (std::size_t t = 0; t < leaf::cell_type_count; ++t)
+            expect(g.stats().cells_per_type[t] > 0u)
+              << leaf::cell_type_names[t];
+    };
+
+    "graph-is-connected"_test = [] {
+        leaf::leaf_graph g;
+        expect(fatal(g.generate(small_leaf()).has_value()));
+
+        const auto       n = g.cells().size();
+        irt::vector<u32> start(n + 1u, 0u);
+        for (const auto& e : g.edges()) {
+            ++start[e.a + 1u];
+            ++start[e.b + 1u];
+        }
+        for (std::size_t i = 1; i <= n; ++i)
+            start[i] += start[i - 1u];
+
+        irt::vector<u32> fill(start.begin(), start.end());
+        irt::vector<u32> adjacency(start[n], 0u);
+        for (const auto& e : g.edges()) {
+            adjacency[fill[e.a]++] = e.b;
+            adjacency[fill[e.b]++] = e.a;
+        }
+
+        irt::vector<char> seen(n, 0);
+        irt::vector<u32>  queue(n, irt::reserve_tag);
+        queue.push_back(0u);
+        seen[0] = 1;
+        for (std::size_t h = 0; h < queue.size(); ++h)
+            for (auto k = start[queue[h]]; k < start[queue[h] + 1u]; ++k)
+                if (not seen[adjacency[k]]) {
+                    seen[adjacency[k]] = 1;
+                    queue.push_back(adjacency[k]);
+                }
+
+        expect(eq(queue.size(), n));
+    };
+
+    "stomata-are-never-neighbours"_test = [] {
+        leaf::leaf_graph g;
+        expect(fatal(g.generate(small_leaf()).has_value()));
+
+        const auto cells = g.cells();
+        bool       ok    = true;
+        for (const auto& e : g.edges())
+            ok = ok and not(cells[e.a].type == leaf::cell_type::stomata and
+                            cells[e.b].type == leaf::cell_type::stomata);
+        expect(ok);
+    };
+
+    "vascular-cells-only-touch-bundle-sheath-or-veins"_test = [] {
+        leaf::leaf_graph g;
+        expect(fatal(g.generate(small_leaf()).has_value()));
+
+        const auto cells       = g.cells();
+        const auto is_vascular = [](const leaf::cell& c) noexcept {
+            return c.type == leaf::cell_type::xylem or
+                   c.type == leaf::cell_type::phloem;
+        };
+
+        bool ok = true;
+        for (const auto& e : g.edges()) {
+            const auto& a = cells[e.a];
+            const auto& b = cells[e.b];
+            if (is_vascular(a) and b.layer != leaf::vascular_layer)
+                ok = false;
+            if (is_vascular(b) and a.layer != leaf::vascular_layer)
+                ok = false;
+        }
+        expect(ok);
+    };
+
+    "same-seed-same-leaf"_test = [] {
+        leaf::leaf_graph g1, g2;
+        expect(fatal(g1.generate(small_leaf()).has_value()));
+        expect(fatal(g2.generate(small_leaf()).has_value()));
+
+        expect(fatal(g1.cells().size() == g2.cells().size()));
+        expect(fatal(g1.edges().size() == g2.edges().size()));
+
+        bool same = true;
+        for (std::size_t i = 0; i < g1.cells().size(); ++i)
+            same = same and g1.cells()[i].pos.x == g2.cells()[i].pos.x and
+                   g1.cells()[i].pos.y == g2.cells()[i].pos.y and
+                   g1.cells()[i].type == g2.cells()[i].type;
+        for (std::size_t i = 0; i < g1.edges().size(); ++i)
+            same = same and g1.edges()[i] == g2.edges()[i];
+        expect(same);
+
+        auto p = small_leaf();
+        p.seed = 7;
+        leaf::leaf_graph g3;
+        expect(fatal(g3.generate(p).has_value()));
+        expect(g3.cells().size() != g1.cells().size() or
+               g3.edges().size() != g1.edges().size());
+    };
+
+    "generate-again-replaces-the-leaf"_test = [] {
+        leaf::leaf_graph g1, g2;
+        expect(fatal(g1.generate(small_leaf()).has_value()));
+
+        auto p          = small_leaf();
+        p.leaf_area_mm2 = 1.f;
+        expect(fatal(g2.generate(p).has_value()));
+        expect(fatal(g2.generate(small_leaf()).has_value()));
+
+        expect(eq(g1.cells().size(), g2.cells().size()));
+        expect(eq(g1.edges().size(), g2.edges().size()));
+        expect(eq(g1.vein_paths().size(), g2.vein_paths().size()));
+    };
+
+    "cells-lie-inside-the-blade"_test = [] {
+        leaf::leaf_graph g;
+        expect(fatal(g.generate(small_leaf()).has_value()));
+
+        const auto& b   = g.leaf_blade();
+        const float top = g.stats().thickness;
+        bool        ok  = true;
+        for (const auto& c : g.cells())
+            ok = ok and std::abs(c.pos.x) <= b.half_width(c.pos.y) + 60.f and
+                 c.pos.z >= 0.f and c.pos.z <= top;
+        expect(ok);
+    };
+
+    "vein-length-density-is-reached"_test = [] {
+        leaf::parameters p;
+        p.leaf_area_mm2 = 10.f;
+        leaf::leaf_graph g;
+        expect(fatal(g.generate(p).has_value()));
+
+        const auto& s = g.stats();
+        expect(s.vein_length_mm / s.blade_area_mm2 >=
+               0.95f * p.vein_length_density);
+    };
+
+    "dot-output"_test = [] {
+        leaf::leaf_graph g;
+        expect(fatal(g.generate(small_leaf()).has_value()));
+
+        leaf::output_options opt;
+        opt.class_prefix = "leaf:cells:";
+        const auto text  = written(
+          [&](irt::file& f) { return leaf::write_dot(g, f, opt).has_value(); });
+
+        const std::string_view sv(text.data(), text.size());
+        expect(sv.starts_with("strict graph leaf {\n"));
+        expect(sv.ends_with("}\n"));
+        expect(sv.find("class=\"leaf:cells:stomata.irt\"") !=
+               std::string_view::npos);
+
+        std::size_t lines = 0;
+        for (const char c : sv)
+            lines += c == '\n';
+        expect(eq(lines, g.cells().size() + g.edges().size() + 2u));
+    };
+
+    "csv-output"_test = [] {
+        leaf::leaf_graph g;
+        expect(fatal(g.generate(small_leaf()).has_value()));
+
+        const auto text = written(
+          [&](irt::file& f) { return leaf::write_csv(g, f, {}).has_value(); });
+
+        const std::string_view sv(text.data(), text.size());
+        expect(sv.starts_with("id,type,x,y,z,"));
+
+        std::size_t lines = 0;
+        for (const char c : sv)
+            lines += c == '\n';
+        expect(eq(lines, g.cells().size() + 1u));
+    };
+
+    "dot-parser-reads-the-leaf"_test = [] {
+        leaf::leaf_graph g;
+        expect(fatal(g.generate(small_leaf()).has_value()));
+
+        leaf::output_options opt;
+        opt.class_prefix = "temp:leafcells:";
+        opt.geometry     = false;
+        const auto text  = written(
+          [&](irt::file& f) { return leaf::write_dot(g, f, opt).has_value(); });
+        expect(fatal(not text.empty()));
+
+        irt::modeling                                        mod;
+        std::array<irt::component_id, leaf::cell_type_count> compos{};
+        mod.files.write([&](auto& fs) {
+            const auto reg = fs.alloc_registred("temp", 0);
+            const auto dir = fs.alloc_dir(reg, "leafcells");
+
+            mod.ids.write([&](auto& ids) {
+                for (std::size_t i = 0; i < compos.size(); ++i) {
+                    irt::small_string<32> file(leaf::cell_type_names[i]);
+                    file.append(".irt");
+                    const auto file_id = fs.alloc_file(
+                      dir, file.sv(), irt::file_type::component_file);
+                    compos[i] = ids.alloc_generic_component();
+                    ids.component_file_paths[compos[i]].file = file_id;
+                }
+            });
+        });
+
+        const auto graph = mod.files.read([&](const auto& fs, auto) {
+            return mod.ids.read([&](const auto& ids, auto) {
+                return irt::parse_dot_buffer(
+                  fs, ids, std::string_view(text.data(), text.size()));
+            });
+        });
+        expect(fatal(graph.has_value()));
+
+        expect(
+          eq(static_cast<std::size_t>(graph->nodes.size()), g.cells().size()));
+        expect(
+          eq(static_cast<std::size_t>(graph->edges.size()), g.edges().size()));
+
+        std::array<std::size_t, leaf::cell_type_count> per_type{};
+        for (const auto id : graph->nodes) {
+            const auto compo = graph->node_components[irt::get_index(id)];
+            for (std::size_t i = 0; i < compos.size(); ++i)
+                per_type[i] += compo == compos[i];
+        }
+
+        for (std::size_t i = 0; i < compos.size(); ++i)
+            expect(eq(static_cast<irt::u64>(per_type[i]),
+                      g.stats().cells_per_type[i]))
+              << leaf::cell_type_names[i];
+    };
+}

@@ -1,9 +1,9 @@
-# irritator_add_tool(<name> SOURCES <files>... COMPONENTS_OUTPUT <file>
-#                    [COMPONENTS_ARGS <args>...] COMMENT <text>)
+# irritator_add_tool(<name> SOURCES <files>... [COMPONENTS_OUTPUT <file>
+#                    [COMPONENTS_ARGS <args>...] COMMENT <text>])
 #
 # Builds the library libirritator-<name> from SOURCES and the executable
-# irritator-<name> from main.cpp. At build time, the executable writes the
-# system components of the graphical interface with
+# irritator-<name> from main.cpp. With COMPONENTS_OUTPUT, the executable
+# writes the system components of the graphical interface at build time with
 # `irritator-<name> COMPONENTS_ARGS <components directory>`: the target
 # <name>-components waits for COMPONENTS_OUTPUT, the last file written,
 # relative to the components directory.
@@ -41,6 +41,10 @@ function(irritator_add_tool name)
   target_compile_options(irritator-${name} PRIVATE
     $<$<CXX_COMPILER_ID:MSVC>:/utf-8 /EHsc /Zc:__cplusplus>)
 
+  if (NOT tool_COMPONENTS_OUTPUT)
+    return()
+  endif ()
+
   set(components
     ${CMAKE_BINARY_DIR}/app/gui/share/irritator-${irritator_VERSION_MAJOR}.${irritator_VERSION_MINOR}/components)
 
@@ -57,3 +61,4 @@ endfunction()
 
 add_subdirectory(digital)
 add_subdirectory(dama)
+add_subdirectory(leaf)
