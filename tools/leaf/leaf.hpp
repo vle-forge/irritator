@@ -259,6 +259,11 @@ status write_csv(const leaf_graph&     g,
                  std::FILE*            out,
                  const output_options& opt) noexcept;
 
+/// Writes in @a dir/leaf the components of the graphical interface: the cells
+/// with a simple diffusion model, a small leaf of these cells (leaf.irt and
+/// leaf.dot) and its project (leaf.pirt).
+status generate(std::string_view dir) noexcept;
+
 } // namespace irt::leaf
 
 #endif

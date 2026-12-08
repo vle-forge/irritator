@@ -25,6 +25,7 @@ constexpr std::string_view usage =
   R"(irritator-leaf - cell graph of an Arabidopsis thaliana leaf for irritator
 
 Usage: irritator-leaf [options]
+       irritator-leaf components DIRECTORY
 
 Output
   -o, --output FILE          .dot file (default: leaf.dot, `-` for stdout)
@@ -54,6 +55,10 @@ Leaf (defaults: rosette leaf 6, ~121 mm2, ~760 000 cells)
   --vein-density D           mm of vein per mm2 (default: 3.06)
   --secondary-pairs N        pairs of secondary veins (default: 5)
   --free-ending P            probability of a freely ending veinlet (0.25)
+
+Components
+  components DIRECTORY       writes in DIRECTORY/leaf the cells, a small leaf
+                             and its project for the graphical interface
 
   -h, --help                 this message
 )";
@@ -290,6 +295,14 @@ int main(int argc, const char* argv[])
 {
     const auto args = std::span<const char*>(argv,
                                              static_cast<std::size_t>(argc));
+
+    if (args.size() == 3 and args[1] == "components"sv) {
+        if (irt::leaf::generate(args[2]))
+            return 0;
+
+        fmt::print(stderr, "irritator-leaf: cannot write the components\n");
+        return 1;
+    }
 
     options o;
     if (const int r = parse(args, o); r != 0)
