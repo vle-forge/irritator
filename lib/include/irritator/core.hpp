@@ -2706,7 +2706,9 @@ public:
                  external_source_reserve_definition()) noexcept;
 
     simulation(const simulation& other) noexcept;
+    simulation(simulation&& other) noexcept;
     simulation& operator=(const simulation& other) noexcept;
+    simulation& operator=(simulation&& other) noexcept;
 
     /** Call the @C destroy function to free allocated memory */
     ~simulation() noexcept;
@@ -10998,6 +11000,64 @@ inline simulation::simulation(const simulation& other) noexcept
   , limits(other.limits)
   , t(other.t.load(std::memory_order_acquire))
 {}
+
+inline simulation::simulation(simulation&& other) noexcept
+  : immediate_models(std::move(other.immediate_models))
+  , transitions(std::move(other.transitions))
+  , zero_ta_models(std::move(other.zero_ta_models))
+  , active_output_ports(std::move(other.active_output_ports))
+  , active_output_messages(std::move(other.active_output_messages))
+  , message_buffer(std::move(other.message_buffer))
+  , deliveries(std::move(other.deliveries))
+  , parameters(std::move(other.parameters))
+  , immediate_observers(std::move(other.immediate_observers))
+  , models(std::move(other.models))
+  , hsms(std::move(other.hsms))
+  , sims(std::move(other.sims))
+  , memories(std::move(other.memories))
+  , observers(std::move(other.observers))
+  , nodes(std::move(other.nodes))
+  , output_ports(std::move(other.output_ports))
+  , dated_messages(std::move(other.dated_messages))
+  , sched(std::move(other.sched))
+  , srcs(std::move(other.srcs))
+  , limits(other.limits)
+  , t(other.t.load(std::memory_order_acquire))
+  , last_valid_t(other.last_valid_t)
+{}
+
+inline simulation& simulation::operator=(simulation&& other) noexcept
+{
+    if (this == &other)
+        return *this;
+
+    destroy();
+
+    immediate_models       = std::move(other.immediate_models);
+    transitions            = std::move(other.transitions);
+    zero_ta_models         = std::move(other.zero_ta_models);
+    active_output_ports    = std::move(other.active_output_ports);
+    active_output_messages = std::move(other.active_output_messages);
+    message_buffer         = std::move(other.message_buffer);
+    deliveries             = std::move(other.deliveries);
+    parameters             = std::move(other.parameters);
+    immediate_observers    = std::move(other.immediate_observers);
+    models                 = std::move(other.models);
+    hsms                   = std::move(other.hsms);
+    sims                   = std::move(other.sims);
+    memories               = std::move(other.memories);
+    observers              = std::move(other.observers);
+    nodes                  = std::move(other.nodes);
+    output_ports           = std::move(other.output_ports);
+    dated_messages         = std::move(other.dated_messages);
+    sched                  = std::move(other.sched);
+    srcs                   = std::move(other.srcs);
+    limits                 = other.limits;
+    t                      = other.t.load(std::memory_order_acquire);
+    last_valid_t           = other.last_valid_t;
+
+    return *this;
+}
 
 inline simulation& simulation::operator=(const simulation& other) noexcept
 {
