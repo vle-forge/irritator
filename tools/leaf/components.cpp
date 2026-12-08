@@ -52,17 +52,6 @@ struct cell_model {
 
 constexpr cell_model values;
 
-/// About 6 700 cells: a midvein as thin as a secondary vein keeps the
-/// vascular cells from filling the half square millimetre.
-parameters small_leaf_parameters() noexcept
-{
-    parameters p;
-    p.leaf_area_mm2   = 0.5f;
-    p.secondary_pairs = 2;
-    p.veins[0]        = p.veins[1];
-    return p;
-}
-
 struct automaton {
     enum state : hsm::state_id {
         top,
@@ -359,10 +348,10 @@ std::size_t attacked_stomata(const std::span<const cell> cells) noexcept
 /// The cell graph written by the generator, with an attack node under the
 /// abaxial stomata nearest to the phloem, read by the dot parser: the nodes
 /// refer to the components by their file `system:leaf:<name>.irt`.
-expected<graph> read_leaf(modeling& mod) noexcept
+expected<graph> read_leaf(modeling& mod, const parameters& p) noexcept
 {
     leaf_graph g;
-    irt_check(g.generate(small_leaf_parameters()));
+    irt_check(g.generate(p));
 
     auto tmp = file::open_tmp();
     if (not tmp)
@@ -469,7 +458,16 @@ status observe(project&                        pj,
 
 } // namespace
 
-status generate(const std::string_view dir) noexcept
+parameters interface_leaf_parameters() noexcept
+{
+    parameters p;
+    p.leaf_area_mm2   = 0.5f;
+    p.secondary_pairs = 2;
+    p.veins[0]        = p.veins[1];
+    return p;
+}
+
+status generate(const std::string_view dir, const parameters& p) noexcept
 {
     modeling   mod;
     const auto reg = make_registred_dir(mod, "system", dir);
@@ -502,7 +500,7 @@ status generate(const std::string_view dir) noexcept
       [&](auto& ids) { return build_attack(ids); });
     irt_check(save(attack, "attack.irt"));
 
-    auto leaf = read_leaf(mod);
+    auto leaf = read_leaf(mod, p);
     if (not leaf)
         return leaf.error();
 
@@ -527,12 +525,12 @@ status generate(const std::string_view dir) noexcept
 
         observed = observed_cells(g, attack);
 
-        ids.component_descriptions[compo_id] = description_str(
-          "A leaf of Arabidopsis thaliana of 0.5 mm2 written by "
-          "irritator-leaf: "
-          "one node by cell, the ports m, n and u of the neighbour cells "
-          "connected, and an attack under the abaxial stomata nearest to the "
-          "phloem.");
+        ids.component_descriptions[compo_id] = description_str(format_n<1024>(
+          "A leaf of Arabidopsis thaliana of {} mm2 (seed {}) written by "
+          "irritator-leaf: one node by cell, the ports m, n and u of the "
+          "neighbour cells connected, and an attack under the abaxial "
+          "stomata nearest to the phloem.",
+          p.leaf_area_mm2, p.seed));
         return compo_id;
     });
 

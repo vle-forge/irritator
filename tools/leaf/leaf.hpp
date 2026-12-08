@@ -271,11 +271,16 @@ status write_csv(const leaf_graph&     g,
 /// the death is final.
 void fill_cell_automaton(hierarchical_state_machine& m) noexcept;
 
+/// The leaf of the graphical interface: 0.5 mm², about 6 700 cells, a midvein
+/// as thin as a secondary vein.
+parameters interface_leaf_parameters() noexcept;
+
 /// Writes in @a dir/leaf the components of the graphical interface: the cells
 /// (signal of defense, damage and automaton of plant-pathogens-cont), an
-/// attack, a small leaf of these cells attacked under a stomata (leaf.irt and
-/// leaf.dot) and its project (leaf.pirt).
-status generate(std::string_view dir) noexcept;
+/// attack, the leaf @a leaf of these cells attacked under the stomata nearest
+/// to the phloem (leaf.irt and leaf.dot) and its project (leaf.pirt).
+status generate(std::string_view  dir,
+                const parameters& leaf = interface_leaf_parameters()) noexcept;
 
 } // namespace irt::leaf
 

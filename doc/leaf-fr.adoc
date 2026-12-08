@@ -28,7 +28,7 @@ Les tests sont dans `test/leaf.cpp` (`test-leaf`).
 ----
 cmake --build build --target irritator-leaf
 ./build/tools/leaf/irritator-leaf -o leaf.dot --csv leaf.csv --class-prefix "reg:dir:"
-./build/tools/leaf/irritator-leaf components <dossier>
+./build/tools/leaf/irritator-leaf components <dossier> [options de la feuille]
 ----
 
 `irritator-leaf --help` liste toutes les options. Une feuille 6 complète
@@ -381,7 +381,9 @@ d'arêtes et de cellules par composant.
 `irritator-leaf components <dossier>` écrit dans `<dossier>/leaf`, avec le
 registre `system`, le modèle de cellule de `plant-pathogens-cont`
 (`CellGraph.irt`, `Automata.irt`, `CellAttack.irt`) sur une petite feuille
-attaquée sous un stomate.
+attaquée sous un stomate. Les options de la feuille (`--area`, `--seed`, …)
+s'appliquent à partir de la petite feuille de l'interface : par exemple,
+`components <dossier> --area 12` écrit une feuille de 12 mm².
 
 === Cellule
 
@@ -567,5 +569,27 @@ défense n'est pas renforcée pour l'instant. Pistes à tester :
   la cellule ; un coût (croissance, photosynthèse) permettrait d'étudier le
   compromis entre défense et développement.
 * *Changer d'échelle* : la feuille 6 complète (785 000 cellules) demanderait
-  plus de 9 millions de modèles : 12 par cellule, plus les sommes des ports. Il faudrait
-  mesurer la mémoire et le temps de simulation, ou simplifier la cellule.
+  environ 16 millions de modèles, et d'après les mesures ci-dessous environ
+  32 Go de mémoire. Il faudrait la mesurer, ou simplifier la cellule.
+
+Mesures en Release (g++-11, `-march=native`), entre la génération et la fin
+de la simulation, avec les paramètres par défaut de la CLI pour 12 mm² :
+
+[cols="1,1,1,1,1,1"]
+|===
+| Feuille | Cellules | Modèles | Mémoire | Chargement | Simulation
+
+| 0,5 mm² | 6 716 | 130 823 | 0,34 Go | 0,4 s | 1,7 s jusqu'à t = 5
+| 12 mm² | 103 819 | 2 059 477 | 4,1 Go | 2,6 s | 56 s jusqu'à t = 20, 159 s jusqu'à t = 40
+|===
+
+Le chargement du projet était quadratique : chacun des paramètres globaux du
+`.pirt` (3 par cellule) cherchait linéairement s'il existait déjà, et la
+feuille de 12 mm² mettait 70 s à se charger. Il passe maintenant par les
+tables du nœud de l'arbre.
+
+Sur cette feuille de 12 mm², l'attaque est aussi à 86 µm du phloème, mais
+seul le stomate attaqué meurt, même à t = 40 : la défense tient. Le
+résultat « attaque près d'une nervure, feuille entièrement nécrosée » de la
+petite feuille dépend donc de la géométrie locale (nervure médiane fine,
+voisinage du stomate), pas seulement de la distance au phloème.

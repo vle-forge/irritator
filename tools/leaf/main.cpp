@@ -25,7 +25,7 @@ constexpr std::string_view usage =
   R"(irritator-leaf - cell graph of an Arabidopsis thaliana leaf for irritator
 
 Usage: irritator-leaf [options]
-       irritator-leaf components DIRECTORY
+       irritator-leaf components DIRECTORY [leaf options]
 
 Output
   -o, --output FILE          .dot file (default: leaf.dot, `-` for stdout)
@@ -57,8 +57,11 @@ Leaf (defaults: rosette leaf 6, ~121 mm2, ~760 000 cells)
   --free-ending P            probability of a freely ending veinlet (0.25)
 
 Components
-  components DIRECTORY       writes in DIRECTORY/leaf the cells, a small leaf
-                             and its project for the graphical interface
+  components DIRECTORY       writes in DIRECTORY/leaf the cells, a leaf
+                             attacked near the phloem and its project for the
+                             graphical interface. The leaf options apply, from
+                             a leaf of 0.5 mm2 with a thin midvein and 2 pairs
+                             of secondary veins
 
   -h, --help                 this message
 )";
@@ -106,7 +109,7 @@ struct options {
 /// Returns 0 to run, 1 on error, 2 when the help was printed.
 int parse(const std::span<const char*> args, options& o) noexcept
 {
-    for (std::size_t i = 1; i < args.size(); ++i) {
+    for (std::size_t i = 0; i < args.size(); ++i) {
         const std::string_view arg = args[i];
 
         if (arg == "-h"sv or arg == "--help"sv) {
@@ -296,16 +299,21 @@ int main(int argc, const char* argv[])
     const auto args = std::span<const char*>(argv,
                                              static_cast<std::size_t>(argc));
 
-    if (args.size() == 3 and args[1] == "components"sv) {
-        if (irt::leaf::generate(args[2]))
+    options o;
+
+    if (args.size() >= 3 and args[1] == "components"sv) {
+        o.params = irt::leaf::interface_leaf_parameters();
+        if (const int r = parse(args.subspan(3), o); r != 0)
+            return r == 2 ? 0 : 1;
+
+        if (irt::leaf::generate(args[2], o.params))
             return 0;
 
         fmt::print(stderr, "irritator-leaf: cannot write the components\n");
         return 1;
     }
 
-    options o;
-    if (const int r = parse(args, o); r != 0)
+    if (const int r = parse(args.subspan(1), o); r != 0)
         return r == 2 ? 0 : 1;
 
     return generate_leaf(o);
