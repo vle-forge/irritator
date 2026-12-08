@@ -91,6 +91,71 @@ void simulation::deallocate(model_id id) noexcept
     models.free(*mdl);
 }
 
+expected<u32> simulation::alloc_sum_port(const model& dst,
+                                         const int    port_dst,
+                                         const u32    sources) noexcept
+{
+    const auto valid_port = dispatch(
+      dst, [&]<typename Dynamics>(const Dynamics& dyn) {
+          if constexpr (has_input_port<Dynamics>)
+              return 0 <= port_dst and port_dst < length(dyn.x);
+          else
+              return false;
+      });
+
+    if (not valid_port)
+        return make_error(simulation_errc::input_port_error);
+
+    const auto first = sum_inputs.size();
+    const auto id    = sum_ports.size();
+
+    if (std::cmp_greater(first + sources, node::no_sum) or
+        std::cmp_greater_equal(id, node::no_sum))
+        return make_error(simulation_errc::connection_container_full);
+
+    if (not sum_inputs.resize(first + sources) or
+        not sum_ports.emplace_back(sum_port{ .mdl   = models.get_id(dst),
+                                             .port  = static_cast<i8>(port_dst),
+                                             .first = static_cast<u32>(first),
+                                             .count = sources }))
+        return make_error(simulation_errc::connection_container_full);
+
+    for (auto i = first, e = sum_inputs.size(); i != e; ++i)
+        sum_inputs[i].port = static_cast<u32>(id);
+
+    return static_cast<u32>(id);
+}
+
+status simulation::connect_sum(model&    src,
+                               const int port_src,
+                               const u32 sum,
+                               const u32 source) noexcept
+{
+    if (std::cmp_greater_equal(sum, sum_ports.size()) or
+        source >= sum_ports[sum].count)
+        return make_error(simulation_errc::connection_incompatible);
+
+    const auto& sp  = sum_ports[sum];
+    auto*       dst = models.try_to_get(sp.mdl);
+    if (not dst)
+        return make_error(simulation_errc::connection_incompatible);
+
+    if (not is_ports_compatible(src, port_src, *dst, sp.port))
+        return make_error(simulation_errc::connection_incompatible);
+
+    return dispatch(src, [&]<typename Dynamics>(Dynamics& dyn) -> status {
+        if constexpr (has_output_port<Dynamics>) {
+            if (port_src < 0 or port_src >= length(dyn.y))
+                return make_error(simulation_errc::connection_incompatible);
+
+            return connect(dyn.y[port_src],
+                           node(sp.mdl, sp.port, sp.first + source));
+        }
+
+        return make_error(simulation_errc::connection_incompatible);
+    });
+}
+
 status simulation::connect(model&       src,
                            int          port_src,
                            const model& dst,
@@ -223,6 +288,11 @@ status simulation::initialize() noexcept
 
     clean();
 
+    for (auto& in : sum_inputs) {
+        in.value = message{};
+        in.t     = limits.begin();
+    }
+
     for (auto& mdl : models)
         irt_check(make_initialize(mdl, t));
 
@@ -292,6 +362,24 @@ status simulation::finalize() noexcept
     return success();
 }
 
+/// The third order polynomials of the inputs, advanced to @a t, summed as in
+/// @c abstract_sum.
+static message sum_of_inputs(const std::span<const sum_input> inputs,
+                             const time                       t) noexcept
+{
+    message sum{};
+
+    for (const auto& in : inputs) {
+        const auto e = time_domain::to_real(t - in.t);
+
+        sum[0] += in.value[0] + in.value[1] * e + in.value[2] * e * e;
+        sum[1] += in.value[1] + 2 * in.value[2] * e;
+        sum[2] += in.value[2];
+    }
+
+    return sum;
+}
+
 status simulation::run() noexcept
 {
     debug::ensure(time_domain::is_finite(t.load()));
@@ -344,11 +432,30 @@ status simulation::run() noexcept
             continue;
 
         y->for_each(
-          models, nodes,
-          [&](model& mdl, const model_id mdl_id, const auto port_index) {
+          models, nodes, [&](model& mdl, const node& n) {
               dispatch(mdl, [&]<typename Dynamics>(Dynamics& dyn) {
                   if constexpr (has_input_port<Dynamics>) {
-                      auto& x = dyn.x[port_index];
+                      const auto mdl_id = n.model;
+                      auto&      x      = dyn.x[n.port_index];
+
+                      // A sum port keeps the message of the source and
+                      // receives one message by step: its sum, computed once
+                      // all the messages of the step are delivered.
+                      if (n.sum != node::no_sum) {
+                          auto& in = sum_inputs[n.sum];
+                          in.value = active_output_messages[i];
+                          in.t     = t;
+
+                          auto& sp = sum_ports[in.port];
+                          if (sp.delivery != sum_port::no_delivery)
+                              return;
+
+                          if (not active_sum_ports.emplace_back(in.port)) {
+                              full = true;
+                              return;
+                          }
+                          sp.delivery = static_cast<u32>(deliveries.size());
+                      }
 
                       // The ports of a model are reset by its transition: the
                       // first message of the step for a model not imminent. An
@@ -382,6 +489,21 @@ status simulation::run() noexcept
               });
           });
     }
+
+    for (const auto p : active_sum_ports) {
+        auto& sp = sum_ports[p];
+
+        if (std::cmp_greater_equal(sp.delivery, deliveries.size()) or
+            not active_output_messages.emplace_back(sum_of_inputs(
+              std::span(sum_inputs.data() + sp.first, sp.count), t)))
+            full = true;
+        else
+            deliveries[sp.delivery].message = static_cast<u32>(
+              active_output_messages.size() - 1);
+
+        sp.delivery = sum_port::no_delivery;
+    }
+    active_sum_ports.clear();
 
     if (full)
         return make_error(simulation_errc::emitting_output_ports_full);
