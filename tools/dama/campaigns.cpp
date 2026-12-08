@@ -12,53 +12,10 @@
 #include <limits>
 #include <utility>
 
-namespace irt::dama::detail {
-
-/// A cell of a table or of a CSV file.
-class text
-{
-public:
-    text() noexcept = default;
-    text(const std::string_view str) noexcept
-      : m_str(str)
-    {}
-    text(const char* str) noexcept
-      : m_str(std::string_view(str))
-    {}
-
-    void append(const text& other) noexcept { m_str.append(other.sv()); }
-
-    std::string_view sv() const noexcept { return m_str.sv(); }
-
-private:
-    irt::small_string<128> m_str;
-};
-
-template<typename... Args>
-text make_text(fmt::format_string<Args...> f, Args&&... args) noexcept
-{
-    char       buffer[128];
-    const auto ret = fmt::format_to_n(buffer, sizeof(buffer), f,
-                                      std::forward<Args>(args)...);
-    return text(std::string_view(buffer, std::min(ret.size, sizeof(buffer))));
-}
-
-} // namespace irt::dama::detail
-
-template<>
-struct fmt::formatter<irt::dama::detail::text>
-  : fmt::formatter<std::string_view> {
-    auto format(const irt::dama::detail::text& t,
-                fmt::format_context&           ctx) const
-    {
-        return fmt::formatter<std::string_view>::format(t.sv(), ctx);
-    }
-};
-
 namespace irt::dama {
 
-using detail::make_text;
-using detail::text;
+/// A cell of a table or of a CSV file.
+using text = irt::small_string<128>;
 
 irt::status run_reliability(irt::file& csv_file, std::FILE* summary) noexcept
 {
@@ -253,7 +210,8 @@ irt::status run_review(irt::file& csv_file,
 
     const auto best_up   = grid[0].up;
     const auto best_down = grid[0].down;
-    const auto best_name = make_text("up={} down={}", best_up, best_down);
+    const auto best_name = irt::format_n<128>("up={} down={}", best_up,
+                                              best_down);
 
     const irt::real grid_up[]   = { 1e9, -1, static_cast<irt::real>(grid[0].up),
                                     static_cast<irt::real>(grid[1].up),
@@ -262,9 +220,9 @@ irt::status run_review(irt::file& csv_file,
                                     static_cast<irt::real>(grid[0].down),
                                     static_cast<irt::real>(grid[1].down),
                                     static_cast<irt::real>(grid[2].down) };
-    const auto      grid_name = make_text("({},{}) ({},{}) ({},{})", grid[0].up,
-                                          grid[0].down, grid[1].up, grid[1].down,
-                                          grid[2].up, grid[2].down);
+    const auto      grid_name   = irt::format_n<128>(
+      "({},{}) ({},{}) ({},{})", grid[0].up, grid[0].down, grid[1].up,
+      grid[1].down, grid[2].up, grid[2].down);
 
     // ---- 1, 3, 4: the configurations and their seeds.
     struct run_set {
@@ -435,7 +393,7 @@ irt::status run_review(irt::file& csv_file,
                "td_end\n");
 
     const auto opt = [](const double x) {
-        return std::isnan(x) ? text{} : make_text("{:.6g}", x);
+        return std::isnan(x) ? text{} : irt::format_n<128>("{:.6g}", x);
     };
 
     irt::vector<irt::vector<double>>             u_of(std::size(sets));
@@ -468,8 +426,9 @@ irt::status run_review(irt::file& csv_file,
             const auto choices = [&](int phase) {
                 text out;
                 for (std::size_t i = 0; i < set.cfg.actions_up.size(); ++i)
-                    out.append(
-                      make_text("{}{}", i ? " " : "", r.choices[phase][i]));
+                    out.append(irt::format_n<128>("{}{}", i ? " " : "",
+                                                  r.choices[phase][i])
+                                 .sv());
                 return set.cfg.policies ? out : text{};
             };
 
@@ -483,14 +442,14 @@ irt::status run_review(irt::file& csv_file,
               r.zeno ? "zeno-guard" : error_name(r.error).sv(),
               opt(r.failure_time), r.L, r.L_phase[0], r.L_phase[1],
               r.L_phase[2], r.frac_mu2, r.cost,
-              failed ? text{} : make_text("{:.6f}", r.U), r.switches,
+              failed ? text{} : irt::format_n<128>("{:.6f}", r.U), r.switches,
               opt(r.detect_up), opt(r.detect_down), r.decisions, r.total_ms,
               opt(r.decisions > 0 ? r.total_ms / r.decisions : nan),
               opt(per(r.stats.reset_ns)), opt(per(r.stats.run_ns)),
               opt(per(r.stats.eval_ns)),
               opt(d > 0 ? static_cast<double>(r.stats.transitions) / d : nan),
               set.cfg.theta == theta::gradient_with_c
-                ? make_text("{}", r.projections)
+                ? irt::format_n<128>("{}", r.projections)
                 : text{},
               opt(r.td_min), opt(r.lambda_min), opt(r.lambda_max),
               opt(r.first_negative_t), opt(r.negative_before),
@@ -526,8 +485,8 @@ irt::status run_review(irt::file& csv_file,
 
     const auto cell = [&](const irt::vector<double>& v) {
         const auto [m, h] = mean_ci(v);
-        return std::isnan(h) ? make_text("{:.3f}", m)
-                             : make_text("{:.3f} ± {:.3f}", m, h);
+        return std::isnan(h) ? irt::format_n<128>("{:.3f}", m)
+                             : irt::format_n<128>("{:.3f} ± {:.3f}", m, h);
     };
 
     fmt::print(summary,
@@ -600,8 +559,9 @@ irt::status run_review(irt::file& csv_file,
                    sets[c].cfg.name, times.n, opt(times.mean_ms()),
                    opt(times.sd_ms()), opt(times.max_ms()),
                    sets[c].cfg.theta == theta::gradient_with_c
-                     ? make_text("{:.1f}, {}, {}", proj_sum / all[c].size(),
-                                 proj_min, proj_max)
+                     ? irt::format_n<128>("{:.1f}, {}, {}",
+                                          proj_sum / all[c].size(), proj_min,
+                                          proj_max)
                      : text{},
                    gradient ? opt(l_min) : text{},
                    gradient ? opt(l_max) : text{}, opt(th_min), opt(th_max));

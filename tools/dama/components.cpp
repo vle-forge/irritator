@@ -4,23 +4,11 @@
 
 #include "dama.hpp"
 
+#include <irritator/modeling-helpers.hpp>
+
 namespace irt::dama {
 
 namespace {
-
-/// The directory @a name of the registered path of the system components.
-irt::dir_path_id make_dir(irt::modeling&               mod,
-                          const irt::registred_path_id reg,
-                          const std::string_view       name) noexcept
-{
-    return mod.files.write([&](auto& fs) {
-        const auto id               = fs.alloc_dir(reg);
-        fs.dir_paths.get(id).parent = reg;
-        fs.dir_paths.get(id).path   = name;
-        (void)fs.create_directories(id);
-        return id;
-    });
-}
 
 /// The children of a closed loop plotted by its project, when present.
 constexpr std::string_view observed_children[] = {
@@ -33,39 +21,31 @@ irt::status save_project(irt::modeling&          mod,
                          const irt::dir_path_id  dir_id,
                          const irt::component_id top) noexcept
 {
-    const auto file = mod.files.write([&](auto& fs) {
-        return fs.alloc_file(dir_id, "closed-loop.pirt",
-                             irt::file_type::project_file);
-    });
+    const auto saved = irt::save_project(
+      mod, dir_id, "closed-loop.pirt", top, irt::time{ 2000 },
+      [](irt::project& pj) -> irt::status {
+          for (const auto child : observed_children) {
+              irt::unique_id_path path;
+              path.emplace_back(child);
+              const auto mdl = pj.get_model_path(path);
+              if (not mdl)
+                  continue;
 
-    return mod.ids.read([&](const auto& ids, auto) {
-        return mod.files.read([&](const auto& fs, auto) -> irt::status {
-            irt::project pj;
-            pj.project_file = file;
-            pj.sim.limits.set_bound(irt::time_domain::zero, irt::time{ 2000 });
-            irt_check(pj.set(ids, fs, top));
+              if (not pj.variable_observers.can_alloc(1) and
+                  not pj.variable_observers.grow<2, 1>())
+                  return irt::make_error(irt::project_errc::memory_error);
 
-            for (const auto child : observed_children) {
-                irt::unique_id_path path;
-                path.emplace_back(child);
-                const auto mdl = pj.get_model_path(path);
-                if (not mdl)
-                    continue;
+              auto& obs = pj.alloc_variable_observer();
+              obs.name  = child;
+              obs.push_back(mdl->first, mdl->second,
+                            irt::color{ 0.5f, 0.5f, 0.5f, 0.f },
+                            irt::plot_type_options::line, child);
+          }
 
-                if (not pj.variable_observers.can_alloc(1) and
-                    not pj.variable_observers.grow<2, 1>())
-                    return irt::make_error(irt::project_errc::memory_error);
+          return irt::success();
+      });
 
-                auto& obs = pj.alloc_variable_observer();
-                obs.name  = child;
-                obs.push_back(mdl->first, mdl->second,
-                              irt::color{ 0.5f, 0.5f, 0.5f, 0.f },
-                              irt::plot_type_options::line, child);
-            }
-
-            return pj.save(fs, ids);
-        });
-    });
+    return saved ? irt::success() : saved.error();
 }
 
 } // namespace
@@ -76,18 +56,19 @@ irt::status generate(const std::string_view dir) noexcept
 
     {
         irt::modeling mod;
-        const auto    reg = mod.files.write([&](auto& fs) {
-            const auto id = fs.alloc_registred("system", 0);
-            fs.registred_paths.get(id).path = dir;
-            (void)fs.create_directories(id);
-            return id;
-        });
+        const auto    reg = irt::make_registred_dir(mod, "system", dir);
+        if (not reg)
+            return reg.error();
 
         // The supervisor of the open loop: the projected model, its project
         // and the simulation component with the factors and the objective.
         const irt::real mu[]   = { P::mu1, P::mu2 };
         const irt::real cost[] = { 0.0, 3.0 };
-        (void)build_supervisor(mod, make_dir(mod, reg, "dama-supervisor"),
+        const auto      dir_id = irt::make_dir(mod, *reg, "dama-supervisor");
+        if (not dir_id)
+            return dir_id.error();
+
+        (void)build_supervisor(mod, *dir_id,
                                { .mu           = mu,
                                  .cost         = cost,
                                  .horizon      = 50,
@@ -167,20 +148,20 @@ irt::status generate(const std::string_view dir) noexcept
 
     for (const auto& e : configurations) {
         irt::modeling mod;
-        const auto    reg = mod.files.write([&](auto& fs) {
-            const auto id = fs.alloc_registred("system", 0);
-            fs.registred_paths.get(id).path = dir;
-            (void)fs.create_directories(id);
-            return id;
-        });
+        const auto    reg = irt::make_registred_dir(mod, "system", dir);
+        if (not reg)
+            return reg.error();
 
-        const auto dir_id = make_dir(mod, reg, e.dir);
-        const auto top    = build_closed_loop(mod, dir_id, e.cfg);
+        const auto dir_id = irt::make_dir(mod, *reg, e.dir);
+        if (not dir_id)
+            return dir_id.error();
+
+        const auto top = build_closed_loop(mod, *dir_id, e.cfg);
 
         mod.ids.write(
           [&](auto& ids) { ids.components[top].name = e.cfg.name; });
 
-        irt_check(save_project(mod, dir_id, top));
+        irt_check(save_project(mod, *dir_id, top));
     }
 
     return irt::success();

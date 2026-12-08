@@ -121,6 +121,17 @@ void print_last_decision(std::FILE*                 out,
 
 } //  irt
 
+/// Formats a @c small_string as its text.
+template<std::size_t N>
+struct fmt::formatter<::irt::small_string<N>>
+  : fmt::formatter<std::string_view> {
+    auto format(const ::irt::small_string<N>& str,
+                fmt::format_context&          ctx) const
+    {
+        return fmt::formatter<std::string_view>::format(str.sv(), ctx);
+    }
+};
+
 /**
  * @brief Format @c resampled_sample
  *
