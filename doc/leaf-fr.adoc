@@ -608,6 +608,12 @@ projet.
 Sur la feuille 6, la nécrose s'étend : 111 227 cellules sont mortes à
 t = 20.
 
+La génération dépend du compilateur et de ses options : la feuille 6
+générée par gcc 11 en Release (`-march=native`) et par clang en Debug a les
+mêmes cellules, mais 3 arêtes sur 3,3 millions changent de voisin. La
+simulation de la feuille générée par clang donne 111 231 cellules mortes à
+t = 20. Pour comparer deux simulations, il faut partir des mêmes fichiers.
+
 Le chargement du projet était quadratique : chacun des paramètres globaux du
 `.pirt` (3 par cellule) cherchait linéairement s'il existait déjà, et la
 feuille de 12 mm² mettait 70 s à se charger. Il passe maintenant par les
