@@ -497,7 +497,9 @@ pas l'accélération dans le phloème.
 Loin des nervures (attaque sous le premier stomate abaxial, avant cette
 version), la nécrose était contenue : seul le stomate attaqué mourait, et
 l'alerte formait une onde autour de l'attaque (576 cellules alertées puis
-revenues au repos avant t = 40).
+revenues au repos avant t = 40). Ce résultat contredit les observations :
+dans les vidéos d'infection (des bancs de plus de 100 feuilles), le champignon
+gagne sur toutes les feuilles (voir <<pistes>>).
 
 Dans ce scénario loin des nervures, une cellule en alerte produit assez de
 signal pour alerter ses voisines, qui l'émettent à leur tour pendant 5 :
@@ -532,3 +534,38 @@ rapide du phloème change donc peu de chose (576 cellules alertées au lieu de
 Le `leaf.dot` écrit par le composant graphe est au format d'Irritator : il
 garde `pos`, `area` et le composant de chaque nœud, mais pas les attributs de
 géométrie.
+
+[[pistes]]
+=== Pistes pour la suite
+
+Le modèle doit reproduire les vidéos d'infection : le champignon gagne sur
+100 % des feuilles et avance bien plus vite par le phloème qu'ailleurs. La
+défense n'est pas renforcée pour l'instant. Pistes à tester :
+
+* *Affaiblir la réparation* (`repair`, 0,5) pour que le champignon gagne quel
+  que soit le point d'entrée, y compris loin des nervures, où la nécrose est
+  aujourd'hui contenue.
+* *Tester plusieurs points d'attaque* (stomates loin et près des nervures,
+  plusieurs graines de feuille) et exiger une feuille entièrement nécrosée à
+  chaque fois. Ce test traduirait les 100 % observés ; il est coûteux et
+  serait à classer parmi les tests longs (`LABELS long`).
+* *Calibrer la vitesse des fronts sur les vidéos* : mesurer la vitesse de la
+  nécrose dans le phloème et dans le mésophylle, puis régler le facteur de
+  nécrose du phloème (10) et le temps de la simulation en heures.
+* *Remplacer la diffusion rapide du phloème par un transport orienté* : le
+  phloème transporte par flux de masse, des sources (feuilles adultes) vers les
+  puits. Un sens de transport le long des nervures serait plus fidèle qu'un
+  coefficient de diffusion, qui n'est pas symétrique entre deux cellules de
+  coefficients différents.
+* *Donner des paramètres propres à chaque tissu* : la gaine périvasculaire
+  comme barrière ou comme relais, l'épiderme protégé par la cuticule, les
+  stomates comme seule entrée.
+* *Amorçage protecteur* : qu'une cellule en alerte répare mieux ses dégâts
+  (réparation multipliée par stem:[1 + p \cdot \text{niveau}]), ou entre en
+  défense plus tôt.
+* *Coût de la défense* : aujourd'hui, l'alerte et la défense ne coûtent rien à
+  la cellule ; un coût (croissance, photosynthèse) permettrait d'étudier le
+  compromis entre défense et développement.
+* *Changer d'échelle* : la feuille 6 complète (785 000 cellules) demanderait
+  plus de 9 millions de modèles : 12 par cellule, plus les sommes des ports. Il faudrait
+  mesurer la mémoire et le temps de simulation, ou simplifier la cellule.
