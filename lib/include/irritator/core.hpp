@@ -2286,11 +2286,44 @@ public:
 enum class output_port_id : u64;
 
 struct node {
+    static constexpr u32 no_sum = UINT32_MAX;
+
     constexpr node() noexcept = default;
     constexpr node(const model_id id, const i8 port) noexcept;
+    constexpr node(const model_id id, const i8 port, const u32 sum_) noexcept;
 
     model_id model      = undefined<model_id>();
     i8       port_index = 0;
+
+    /// The input of a sum port (@c simulation::sum_inputs) fed by this
+    /// connection, or @c no_sum: the message goes to the port.
+    u32 sum = no_sum;
+};
+
+static_assert(sizeof(node) == 16, "the sum index lives in the padding");
+
+/// The last message of one source of a sum port, at the date @c t.
+struct sum_input {
+    message value = {};
+    time    t     = time_domain::zero;
+    u32     port  = 0; ///< The index of its @c sum_port.
+};
+
+/// An input port of a model that receives the sum of the last messages of its
+/// sources (@c sum_inputs from @c first to @c first + @c count) in place of
+/// these messages. It replaces a chain of sum models feeding the port: a
+/// coupled model "sums then model" is a model whose state keeps the sums.
+struct sum_port {
+    static constexpr u32 no_delivery = UINT32_MAX;
+
+    model_id mdl   = undefined<model_id>();
+    i8       port  = 0;
+    u32      first = 0;
+    u32      count = 0;
+
+    /// The delivery of the sum in the current step, @c no_delivery outside a
+    /// step.
+    u32 delivery = no_delivery;
 };
 
 /** Stores a list of @c node to make connection between models. Each output port
@@ -2327,7 +2360,7 @@ struct output_port {
      * model are remove, all @c block_node empty are remove and if @c
      * output_port::connection have free space, we merge nodes from @c
      * output_port::next linked list. The @c Function is called with
-     * `(model&, model_id, port_index, args...)`. */
+     * `(model&, const node&, args...)`. */
     template<typename Function, typename... Args>
     void for_each(data_array<model, model_id>&           models,
                   data_array<block_node, block_node_id>& nodes,
@@ -2653,6 +2686,12 @@ public:
     vector<parameter>      parameters;
     vector<observer_id>    immediate_observers;
 
+    vector<sum_input> sum_inputs;
+    vector<sum_port>  sum_ports;
+
+    /// The sum ports that received a message in the current step.
+    vector<u32> active_sum_ports;
+
     data_array<model, model_id>                             models;
     data_array<hierarchical_state_machine, hsm_id>          hsms;
     data_array<embedded_simulation, embedded_simulation_id> sims;
@@ -2838,6 +2877,22 @@ public:
 
     status connect(output_port& port, model_id dst, int port_dst) noexcept;
     status connect(output_port_id& port, model_id dst, int port_dst) noexcept;
+    status connect(output_port_id& port, const node& n) noexcept;
+    status connect_node(output_port& port, const node& n) noexcept;
+
+    /// Makes the input port @a port_dst of @a dst a sum port of @a sources
+    /// sources, connected by @c connect_sum(). The port receives one message
+    /// by step: the sum of the last messages of the sources, as a third order
+    /// QSS polynomial (value, slope, derivative).
+    ///
+    /// @return The identifier of the sum port.
+    expected<u32> alloc_sum_port(const model& dst,
+                                 int          port_dst,
+                                 u32          sources) noexcept;
+
+    /// Connects the output port @a port_src of @a src as the source number
+    /// @a source of the sum port @a sum.
+    status connect_sum(model& src, int port_src, u32 sum, u32 source) noexcept;
 
     template<typename Function, typename... Args>
     void for_each(const output_port_id& port,
@@ -10987,6 +11042,9 @@ inline simulation::simulation(const simulation& other) noexcept
   , deliveries(other.deliveries.capacity(), reserve_tag)
   , parameters(other.parameters)
   , immediate_observers(other.immediate_observers)
+  , sum_inputs(other.sum_inputs)
+  , sum_ports(other.sum_ports)
+  , active_sum_ports(other.active_sum_ports.capacity(), reserve_tag)
   , models(other.models)
   , hsms(other.hsms)
   , sims(other.sims)
@@ -11011,6 +11069,9 @@ inline simulation::simulation(simulation&& other) noexcept
   , deliveries(std::move(other.deliveries))
   , parameters(std::move(other.parameters))
   , immediate_observers(std::move(other.immediate_observers))
+  , sum_inputs(std::move(other.sum_inputs))
+  , sum_ports(std::move(other.sum_ports))
+  , active_sum_ports(std::move(other.active_sum_ports))
   , models(std::move(other.models))
   , hsms(std::move(other.hsms))
   , sims(std::move(other.sims))
@@ -11042,6 +11103,9 @@ inline simulation& simulation::operator=(simulation&& other) noexcept
     deliveries             = std::move(other.deliveries);
     parameters             = std::move(other.parameters);
     immediate_observers    = std::move(other.immediate_observers);
+    sum_inputs             = std::move(other.sum_inputs);
+    sum_ports              = std::move(other.sum_ports);
+    active_sum_ports       = std::move(other.active_sum_ports);
     models                 = std::move(other.models);
     hsms                   = std::move(other.hsms);
     sims                   = std::move(other.sims);
@@ -11073,6 +11137,9 @@ inline simulation& simulation::operator=(const simulation& other) noexcept
     transitions         = other.transitions;
     parameters          = other.parameters;
     immediate_observers = other.immediate_observers;
+    sum_inputs          = other.sum_inputs;
+    sum_ports           = other.sum_ports;
+    active_sum_ports.clear();
     models              = other.models;
     hsms                = other.hsms;
     sims                = other.sims;
@@ -11146,6 +11213,9 @@ inline void simulation::destroy() noexcept
     transitions.destroy();
     parameters.destroy();
     immediate_observers.destroy();
+    sum_inputs.destroy();
+    sum_ports.destroy();
+    active_sum_ports.destroy();
 
     models.destroy();
     hsms.destroy();
@@ -11185,6 +11255,10 @@ inline void simulation::clean() noexcept
     transitions.clear();
     immediate_observers.clear();
 
+    for (const auto p : active_sum_ports)
+        sum_ports[p].delivery = sum_port::no_delivery;
+    active_sum_ports.clear();
+
     dated_messages.clear();
 
     t = limits.begin();
@@ -11203,6 +11277,8 @@ inline void simulation::clear() noexcept
     nodes.clear();
     output_ports.clear();
     dated_messages.clear();
+    sum_inputs.clear();
+    sum_ports.clear();
 }
 
 constexpr inline auto get_interpolate_type(const dynamics_type type) noexcept
@@ -11540,10 +11616,16 @@ inline status simulation::connect(output_port& port,
                                   model_id     dst,
                                   int          port_dst) noexcept
 {
+    return connect_node(port, node(dst, static_cast<i8>(port_dst)));
+}
+
+inline status simulation::connect_node(output_port& port,
+                                       const node&  n) noexcept
+{
     // First, we try to add the node into the static node vector.
 
     if (port.connections.can_alloc(1)) {
-        port.connections.emplace_back(dst, port_dst);
+        port.connections.push_back(n);
         return success();
     }
 
@@ -11557,7 +11639,7 @@ inline status simulation::connect(output_port& port,
             return make_error(simulation_errc::connection_container_full);
 
         auto& new_block = nodes.alloc();
-        new_block.nodes.emplace_back(dst, port_dst);
+        new_block.nodes.push_back(n);
         port.next = nodes.get_id(new_block);
         return success();
     }
@@ -11570,7 +11652,7 @@ inline status simulation::connect(output_port& port,
          current       = nodes.try_to_get(current->next)) {
 
         if (current->nodes.can_alloc(1)) {
-            current->nodes.emplace_back(dst, port_dst);
+            current->nodes.push_back(n);
             return success();
         }
 
@@ -11586,7 +11668,7 @@ inline status simulation::connect(output_port& port,
         return make_error(simulation_errc::connection_container_full);
 
     auto& new_block = nodes.alloc();
-    new_block.nodes.emplace_back(dst, port_dst);
+    new_block.nodes.push_back(n);
     prev->next = nodes.get_id(new_block);
     return success();
 }
@@ -11607,6 +11689,22 @@ inline status simulation::connect(output_port_id& port,
     }
 
     return connect(*y, dst, port_dst);
+}
+
+inline status simulation::connect(output_port_id& port, const node& n) noexcept
+{
+    auto* y = output_ports.try_to_get(port);
+
+    if (not y) {
+        if (not output_ports.can_alloc(1) and not output_ports.grow<2, 1>())
+            return make_error(simulation_errc::output_ports_container_full);
+
+        auto& new_y = output_ports.alloc();
+        port        = output_ports.get_id(new_y);
+        y           = &new_y;
+    }
+
+    return connect_node(*y, n);
 }
 
 template<typename DynamicsSrc, typename DynamicsDst>
@@ -12500,6 +12598,12 @@ constexpr node::node(const model_id id, const i8 port) noexcept
   , port_index{ port }
 {}
 
+constexpr node::node(const model_id id, const i8 port, const u32 sum_) noexcept
+  : model{ id }
+  , port_index{ port }
+  , sum{ sum_ }
+{}
+
 // input-port implementation
 
 inline constexpr void input_port::reset() noexcept
@@ -12519,7 +12623,7 @@ void output_port::for_each(data_array<model, model_id>&           models,
 {
     for (auto it = connections.begin(); it != connections.end();) {
         if (model* mdl = models.try_to_get(it->model)) {
-            std::invoke(fn, *mdl, it->model, it->port_index, args...);
+            std::invoke(fn, *mdl, *it, args...);
             ++it;
         } else {
             connections.swap_pop_back(it);
@@ -12533,7 +12637,7 @@ void output_port::for_each(data_array<model, model_id>&           models,
 
         for (auto it = block->nodes.begin(); it != block->nodes.end();) {
             if (model* mdl = models.try_to_get(it->model)) {
-                std::invoke(fn, *mdl, it->model, it->port_index, args...);
+                std::invoke(fn, *mdl, *it, args...);
                 ++it;
             } else {
                 block->nodes.swap_pop_back(it);

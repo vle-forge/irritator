@@ -81,6 +81,12 @@ template<>
 inline constexpr bool binary_no_raw<block_node> = true;
 
 template<>
+inline constexpr bool binary_no_raw<sum_input> = true;
+
+template<>
+inline constexpr bool binary_no_raw<sum_port> = true;
+
+template<>
 inline constexpr bool binary_no_raw<output_port> = true;
 
 template<>
@@ -388,11 +394,26 @@ void binary_serialize(Ar& ar, path& p) noexcept
 template<typename Ar>
 void binary_serialize(Ar& ar, node& n) noexcept
 {
-    ar(n.model, n.port_index);
+    ar(n.model, n.port_index, n.sum);
 
     if constexpr (Ar::is_reader)
         if (n.port_index < 0)
             ar.fail();
+}
+
+template<typename Ar>
+void binary_serialize(Ar& ar, sum_input& in) noexcept
+{
+    ar(in.value, in.t, in.port);
+}
+
+template<typename Ar>
+void binary_serialize(Ar& ar, sum_port& p) noexcept
+{
+    ar(p.mdl, p.port, p.first, p.count);
+
+    if constexpr (Ar::is_reader)
+        p.delivery = sum_port::no_delivery;
 }
 
 template<typename Ar>
@@ -1502,8 +1523,6 @@ struct binary_access {
         return true;
     }
 
-    static bool node_ok(const node& n) noexcept { return n.port_index >= 0; }
-
     /// The consistency of the simulation: the writer refuses to write
     /// anything else and the reader refuses to build anything else.
     ///
@@ -1593,6 +1612,29 @@ struct binary_access {
             return false;
 
         std::fill_n(seen.data(), seen.size(), u8{ 0 });
+
+        for (const auto& in : sim.sum_inputs)
+            if (std::cmp_greater_equal(in.port, sim.sum_ports.size()))
+                return false;
+
+        for (u32 i = 0, e = static_cast<u32>(sim.sum_ports.size()); i != e;
+             ++i) {
+            const auto& p = sim.sum_ports[i];
+
+            if (p.port < 0 or std::cmp_greater(u64{ p.first } + p.count,
+                                               sim.sum_inputs.size()))
+                return false;
+
+            for (u32 j = p.first; j != p.first + p.count; ++j)
+                if (sim.sum_inputs[j].port != i)
+                    return false;
+        }
+
+        const auto node_ok = [&sim](const node& n) noexcept {
+            return n.port_index >= 0 and
+                   (n.sum == node::no_sum or
+                    std::cmp_less(n.sum, sim.sum_inputs.size()));
+        };
 
         for (const auto& port : sim.output_ports) {
             for (const auto& n : port.connections)
@@ -1798,6 +1840,7 @@ struct binary_access {
         }
 
         ar(sim.observers, sim.nodes, sim.output_ports, sim.dated_messages);
+        ar(sim.sum_inputs, sim.sum_ports);
         io(ar, sim.sched.m_heap);
         ar(sim.zero_ta_models);
         ar(sim.message_buffer);

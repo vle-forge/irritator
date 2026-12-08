@@ -1270,6 +1270,99 @@ ut::suite<"irt::simulation scheduler"> scheduler_suite = [] {
         expect(sim.zero_ta_models.size() == 1u);
     };
 
+    "a sum port receives the sum of its sources as a sum model does"_test = [] {
+        // Three lines integrated twice: x' = sum of (x0 + slope * t), by a
+        // qss3_sum_4 or by a sum port.
+        constexpr double x0[]    = { 1.0, 2.0, 3.0 };
+        constexpr double slope[] = { 1.0, -2.0, 0.5 };
+
+        const auto build = [&](simulation& sim, const bool native) {
+            expect(sim.grow_models_to(16) >> ut::fatal);
+            auto& z = sim.alloc<qss3_integrator>();
+            sim.parameters[get_index(sim.get_id(z))].clear().set_integrator(
+              0.0, 0.001);
+
+            auto* sum      = native ? nullptr : &sim.alloc<qss3_sum_4>();
+            u32   sum_port = 0;
+            if (native) {
+                auto ret = sim.alloc_sum_port(get_model(z), 0, 3);
+                expect(ret.has_value() >> ut::fatal);
+                sum_port = *ret;
+            } else {
+                expect(sim.connect_dynamics(*sum, 0, z, 0).has_value() >>
+                       ut::fatal);
+            }
+
+            for (int i = 0; i < 3; ++i) {
+                auto& cst   = sim.alloc<irt::constant>();
+                auto& integ = sim.alloc<qss3_integrator>();
+                sim.parameters[get_index(sim.get_id(cst))].clear().set_constant(
+                  slope[i]);
+                sim.parameters[get_index(sim.get_id(integ))]
+                  .clear()
+                  .set_integrator(x0[i], 0.001);
+                expect(sim.connect_dynamics(cst, 0, integ, 0).has_value() >>
+                       ut::fatal);
+
+                const auto ret = native
+                                   ? sim.connect_sum(get_model(integ), 0,
+                                                     sum_port,
+                                                     static_cast<u32>(i))
+                                   : sim.connect_dynamics(integ, 0, *sum, i);
+                expect(ret.has_value() >> ut::fatal);
+            }
+
+            sim.limits.set_bound(0_t, 5_t);
+            return sim.get_id(z);
+        };
+
+        const auto run_to_end = [](simulation& sim) {
+            while (not sim.current_time_expired())
+                if (not run_steps(sim, 1))
+                    return false;
+            return true;
+        };
+
+        const auto value_of = [](const simulation& sim, const model_id id) {
+            const auto& mdl = sim.models.get(id);
+            return get_dyn<qss3_integrator>(mdl)
+              .observation(sim.current_time(), sim.current_time() - mdl.tl)
+              .value;
+        };
+
+        simulation chain;
+        const auto chain_z = build(chain, false);
+        expect(start(chain) >> ut::fatal);
+        expect(run_to_end(chain) >> ut::fatal);
+
+        simulation native;
+        const auto native_z = build(native, true);
+        expect(native.models.size() == chain.models.size() - 1u);
+        expect(start(native) >> ut::fatal);
+        expect(run_to_end(native) >> ut::fatal);
+
+        // z(t) = 6 t - t^2 / 4.
+        expect(std::abs(value_of(chain, chain_z) - 23.75) < 1e-2);
+        expect(std::abs(value_of(native, native_z) - value_of(chain, chain_z)) <
+               1e-9);
+
+        // A snapshot keeps the last messages of the sources: the simulation
+        // goes on as if it was not stopped.
+        simulation again;
+        const auto again_z = build(again, true);
+        expect(start(again) >> ut::fatal);
+        expect(run_steps(again, 40) >> ut::fatal);
+        const auto snap = snapshot(again);
+        expect(not snap.empty() >> ut::fatal);
+        expect(run_to_end(again) >> ut::fatal);
+        const auto end = dump(again);
+
+        expect(load_snapshot(again, snap) >> ut::fatal);
+        expect(run_to_end(again) >> ut::fatal);
+        expect(same(dump(again), end, "sum port after a snapshot"));
+        expect(value_of(again, again_z) == value_of(native, native_z));
+    };
+
     "a null time advance runs at the same date without the scheduler"_test =
       [] {
           simulation sim;
