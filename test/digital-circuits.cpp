@@ -28,7 +28,9 @@
 #include <boost/ut.hpp>
 
 #include "digital.hpp"
+
 #include "utils.hpp"
+#include <irritator/modeling-helpers.hpp>
 
 namespace {
 
@@ -1041,14 +1043,11 @@ int main(int argc, const char* argv[])
 
         irt::modeling mod;
         const auto    dir_id = make_circuits_dir(mod, temp.c_str());
-        expect(fatal(write_program_file(std::filesystem::path(temp.c_str()) /
-                                          "digital" / "functional.bin",
-                                        image)
-                       .has_value()));
-        const auto bin = mod.files.write([&](auto& fs) {
+        const auto    bin    = mod.files.write([&](auto& fs) {
             return fs.alloc_file(dir_id, "functional.bin",
                                  irt::file_type::binary_file);
         });
+        expect(fatal(irt::write_file(mod, bin, image).has_value()));
 
         const auto b = mod.ids.write([&](auto& ids) {
             auto parts   = make_cpu_parts(ids, {});
