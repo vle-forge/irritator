@@ -399,7 +399,7 @@ type somme (la somme des voisins) et en sortie :
 | `u` | la constante 1 | le nombre de voisins (degré)
 |===
 
-Deux variables, intégrées en QSS3 (quantum 0,001), observables et
+Deux variables, intégrées en QSS3 (quantum 10^-5^), observables et
 configurables :
 
 * le signal de défense, qui diffuse sur le graphe :
@@ -417,7 +417,7 @@ l'automate `cell-automaton.irt` (un `hsm_wrapper`) :
 |===
 | Seuil | Entrée | Effet
 
-| stem:[s \ge 1] | 0 | alerte : niveau 0,5 (émission 3,75)
+| stem:[s \ge 1{,}35] | 0 | alerte : niveau 0,5 (émission 3,75)
 | stem:[d \ge 0{,}2] | 1 | défense : niveau 1 (émission 7,5)
 | stem:[d \ge 1] | 2 | mort : nécrose 1 vers les voisins, niveau 0,
 `vivante` = 0
@@ -428,9 +428,15 @@ peut passer en alerte, en défense ou mourir ; une cellule en alerte peut se
 défendre ou mourir ; une cellule en défense peut mourir. L'alerte émet deux
 fois moins de signal que la défense.
 
-Deux écarts au modèle d'origine :
+Les écarts au modèle d'origine :
 
-* l'alerte émettait autant que la défense ;
+* l'alerte émettait autant que la défense, et son seuil était 1 au lieu de
+  1,35 ;
+* le quantum des intégrateurs était 0,001 : l'erreur d'intégration décidait
+  alors du sort des voisins de la cellule attaquée. Une simple contraction en
+  FMA (`-march=native` en Release) faisait mourir 4 800 cellules à t = 20 au
+  lieu d'une seule. Les résultats convergent à partir de 10^-5^ : avec et
+  sans FMA, ils sont identiques ;
 * le terme de réparation agissait encore sur une cellule morte, dont les
   dégâts retombaient à 0. Toute la dérivée de `d` est maintenant multipliée
   par `vivante` : les dégâts d'une cellule morte restent au seuil de mort.
@@ -450,14 +456,35 @@ signal et absorbait celui de ses voisins).
   nœud `attack` relié au premier stomate de la face abaxiale ;
 * `leaf.irt` : un composant graphe de type `dot-file` sur `leaf.dot`, dont les
   ports de même nom (`m`, `n`, `u`) des cellules voisines sont reliés ;
-* `leaf.pirt` : un projet d'horizon 20 avec deux graphiques, `s` et `d`, pour
+* `leaf.pirt` : un projet d'horizon 40 avec deux graphiques, `s` et `d`, pour
   le stomate attaqué (en rouge) et ses voisins.
 
-À l'horizon 20, le stomate attaqué est mort et 8 cellules se défendent :
+À l'horizon 40, le stomate attaqué est mort et 8 cellules se défendent :
 leur signal maintient leurs dégâts sous le seuil de mort et la nécrose ne se
-propage pas. Une cellule en alerte produit assez de signal pour alerter ses
-voisines (stem:[3{,}75 / 0{,}5 > 1]) : l'alerte gagne toute la feuille
-(4 066 cellules en alerte et 2 641 au repos à t = 20).
+propage pas. L'alerte s'étend autour de l'attaque puis s'arrête vers t = 40
+(606 cellules en alerte ; avec les seuils 1,3 et 1,4, ce nombre ne
+change plus entre t = 40 et t = 80).
+
+Le seuil d'alerte a une marge étroite. Une cellule en alerte produit du signal
+(stem:[3{,}75 / 0{,}5 = 7{,}5] pour une cellule isolée) ; ses voisines
+passent en alerte si le signal qu'elles reçoivent atteint le seuil.
+
+[cols="1,1,1,1,1"]
+|===
+| Seuil d'alerte | Repos | Alerte | Défense | Mortes
+
+| 1 | 0 | 6 707 | 8 | 1
+| 1,25 | 0 | 6 707 | 8 | 1
+| 1,3 à 1,4 | ~6 100 | ~606 | 8 | 1
+| 1,45 | 0 | 252 | 1 091 | 5 373
+| 2 à 8 | 0 à 77 | 0 à 184 | 631 à 936 | 5 596 à 6 008
+|===
+
+(t = 40 ; t = 80 pour 1,25). Au-dessous de 1,3, l'alerte gagne toute la
+feuille. À partir de 1,45, elle ne protège plus les voisines des cellules en
+défense : leurs dégâts franchissent le seuil de mort et la nécrose envahit la
+feuille. Une calibration des autres paramètres (émissions, réparation) devrait
+élargir cette marge.
 
 Le `leaf.dot` écrit par le composant graphe est au format d'Irritator : il
 garde `pos`, `area` et le composant de chaque nœud, mais pas les attributs de
