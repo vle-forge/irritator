@@ -379,25 +379,85 @@ d'arêtes et de cellules par composant.
 == Composants de l'interface graphique
 
 `irritator-leaf components <dossier>` écrit dans `<dossier>/leaf`, avec le
-registre `system` :
+registre `system`, le modèle de cellule de `plant-pathogens-cont`
+(`CellGraph.irt`, `Automata.irt`, `CellAttack.irt`) sur une petite feuille
+attaquée sous un stomate.
 
-* sept composants génériques, un par type cellulaire (`epidermis.irt`, …,
-  `phloem.irt`), avec un modèle de diffusion simple à remplacer par le modèle
-  de la cellule :
-** un port d'entrée `n` de type somme (la somme des voisins) et un port de
-   sortie `n` ;
-** stem:[X' = 0{,}1 \sum X_{voisins} - X] : un `qss3_wsum_2` alimente un
-   `qss3_integrator` `X` observable et configurable, dont la sortie va au port
-   `n` ;
-** `X` vaut 1 au départ dans les stomates (point d'entrée d'un pathogène) et 0
-   ailleurs ;
+=== Cellule
+
+Sept composants génériques identiques, un par type cellulaire
+(`epidermis.irt`, …, `phloem.irt`), pour pouvoir donner plus tard des
+paramètres propres à chaque tissu. Chaque cellule a trois ports, en entrée de
+type somme (la somme des voisins) et en sortie :
+
+[cols="1,2,2"]
+|===
+| Port | Sortie de la cellule | Entrée reçue
+
+| `m` | son signal de défense `s` | stem:[\sum s] des voisins
+| `n` | 1 à sa mort (nécrose) | le nombre de voisins morts
+| `u` | la constante 1 | le nombre de voisins (degré)
+|===
+
+Deux variables, intégrées en QSS3 (quantum 0,001), observables et
+configurables :
+
+* le signal de défense, qui diffuse sur le graphe :
+  stem:[s' = \sum_{voisins} s_j - \text{degré} \cdot s - 0{,}5\, s
+  + 7{,}5 \cdot \text{niveau}]. Le port `u` donne à chaque cellule son
+  degré : la diffusion (laplacien du graphe) conserve la quantité de signal
+  quel que soit le nombre de voisins ;
+* les dégâts : stem:[d' = \text{vivante} \cdot (n - 0{,}5\, s\, d)]. Ils
+  croissent avec le nombre de voisins morts et la défense les réduit.
+
+Trois franchissements de seuil (`qss3_threshold_crossing`) alimentent
+l'automate `cell-automaton.irt` (un `hsm_wrapper`) :
+
+[cols="1,1,3"]
+|===
+| Seuil | Entrée | Effet
+
+| stem:[s \ge 1] | 0 | alerte : niveau 0,5 (émission 3,75)
+| stem:[d \ge 0{,}2] | 1 | défense : niveau 1 (émission 7,5)
+| stem:[d \ge 1] | 2 | mort : nécrose 1 vers les voisins, niveau 0,
+`vivante` = 0
+|===
+
+L'automate part de l'état de repos et met `vivante` à 1. Une cellule au repos
+peut passer en alerte, en défense ou mourir ; une cellule en alerte peut se
+défendre ou mourir ; une cellule en défense peut mourir. L'alerte émet deux
+fois moins de signal que la défense.
+
+Deux écarts au modèle d'origine :
+
+* l'alerte émettait autant que la défense ;
+* le terme de réparation agissait encore sur une cellule morte, dont les
+  dégâts retombaient à 0. Toute la dérivée de `d` est maintenant multipliée
+  par `vivante` : les dégâts d'une cellule morte restent au seuil de mort.
+
+=== Attaque
+
+`attack.irt` envoie 1 sur le port `n` des cellules qu'il touche à t = 1, comme
+un voisin mort. Sans ports `m` ni `u`, il ne compte pas dans la diffusion du
+signal (dans le modèle d'origine, il comptait dans le degré sans émettre de
+signal et absorbait celui de ses voisins).
+
+=== Feuille et projet
+
 * `leaf.dot` : une petite feuille de 0,5 mm² (nervure médiane aussi fine
   qu'une secondaire, 2 paires de secondaires, ~6 700 cellules) dont les nœuds
-  désignent ces composants (`system:leaf:<type>.irt`) ;
+  désignent les composants des cellules (`system:leaf:<type>.irt`), plus un
+  nœud `attack` relié au premier stomate de la face abaxiale ;
 * `leaf.irt` : un composant graphe de type `dot-file` sur `leaf.dot`, dont les
-  ports de même nom (`n`) des cellules voisines sont reliés ;
-* `leaf.pirt` : un projet d'horizon 10 qui trace `X` pour le premier stomate et
-  ses voisins.
+  ports de même nom (`m`, `n`, `u`) des cellules voisines sont reliés ;
+* `leaf.pirt` : un projet d'horizon 20 avec deux graphiques, `s` et `d`, pour
+  le stomate attaqué (en rouge) et ses voisins.
+
+À l'horizon 20, le stomate attaqué est mort et 8 cellules se défendent :
+leur signal maintient leurs dégâts sous le seuil de mort et la nécrose ne se
+propage pas. Une cellule en alerte produit assez de signal pour alerter ses
+voisines (stem:[3{,}75 / 0{,}5 > 1]) : l'alerte gagne toute la feuille
+(4 066 cellules en alerte et 2 641 au repos à t = 20).
 
 Le `leaf.dot` écrit par le composant graphe est au format d'Irritator : il
 garde `pos`, `area` et le composant de chaque nœud, mais pas les attributs de

@@ -260,7 +260,8 @@ status write_csv(const leaf_graph&     g,
                  const output_options& opt) noexcept;
 
 /// Writes in @a dir/leaf the components of the graphical interface: the cells
-/// with a simple diffusion model, a small leaf of these cells (leaf.irt and
+/// (signal of defense, damage and automaton of plant-pathogens-cont), an
+/// attack, a small leaf of these cells attacked under a stomata (leaf.irt and
 /// leaf.dot) and its project (leaf.pirt).
 status generate(std::string_view dir) noexcept;
 
