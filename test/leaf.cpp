@@ -5,12 +5,14 @@
 #include "leaf.hpp"
 
 #include <irritator/container.hpp>
+#include <irritator/core.hpp>
 #include <irritator/dot-parser.hpp>
 #include <irritator/file.hpp>
 #include <irritator/modeling.hpp>
 
 #include <boost/ut.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdio>
@@ -306,5 +308,64 @@ int main()
             expect(eq(static_cast<irt::u64>(per_type[i]),
                       g.stats().cells_per_type[i]))
               << leaf::cell_type_names[i];
+    };
+
+    "components-of-the-graphical-interface"_test = [] {
+        const auto temp = irt::temp_directory{ "leaf-generate" };
+        expect(fatal(temp.success()));
+        expect(fatal(leaf::generate(temp.sv()).has_value()));
+
+        irt::modeling mod;
+        mod.files.write([&](auto& fs) {
+            const auto reg                   = fs.alloc_registred("system", 0);
+            fs.registred_paths.get(reg).path = temp.c_str();
+        });
+        expect(fatal(mod.fill_components().has_value()));
+
+        auto pj = mod.ids.read([&](const auto& ids, auto) {
+            return mod.files.read([&](const auto& fs, auto) {
+                std::size_t components = 0;
+                for (const auto id : ids) {
+                    expect(irt::is_loaded(ids.components[id].file_status))
+                      << ids.components[id].name.sv();
+                    ++components;
+                }
+                expect(eq(components, leaf::cell_type_count + 1u));
+
+                auto file = irt::undefined<irt::file_path_id>();
+                for (const auto& f : fs.file_paths)
+                    if (f.path.sv() == "leaf.pirt")
+                        file = fs.file_paths.get_id(f);
+
+                return irt::project::load(fs, ids, file);
+            });
+        });
+        expect(fatal(pj.has_value()));
+        expect(eq(pj->variable_observers.size(), 1u));
+        expect(fatal(pj->simulation_init(mod).has_value()));
+        expect(pj->sim.observers.size() > 1u);
+
+        do {
+            expect(fatal(pj->sim.run().has_value()));
+        } while (not pj->sim.current_time_expired());
+
+        // The stomata start at 1, the other cells at 0: the diffusion spreads
+        // the stomata values to their neighbours.
+        int    integrators = 0;
+        int    reached     = 0;
+        double max_x       = 0;
+        for (const auto& mdl : pj->sim.models) {
+            if (mdl.type != irt::dynamics_type::qss3_integrator)
+                continue;
+
+            const auto& dyn = irt::get_dyn<irt::qss3_integrator>(mdl);
+            ++integrators;
+            reached += dyn.X > 0.0 and dyn.X < 1.0;
+            max_x = std::max(max_x, dyn.X);
+        }
+
+        expect(integrators > 1000);
+        expect(reached > 0);
+        expect(max_x < 1.0);
     };
 }
