@@ -1406,8 +1406,9 @@ public:
     data_array<graph_observer, graph_observer_id>       graph_observers;
     data_array<memory_observer, memory_observer_id>     memory_observers;
 
-    /// Linear search a @c global_parameter_id where @c tree_node_id and @c
-    /// model_id equals parameters.
+    /// Search the @c global_parameter_id of the model @c mdl_id of the tree
+    /// node @c tn_id: in the parameters of the configurable children of the
+    /// tree node, then in all the parameters.
     ///
     /// @return The @c global_parameter_id identifier if it exsits, @c
     /// undefined<global_parameter_id>() otherwise.
