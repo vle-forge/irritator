@@ -266,19 +266,47 @@ public:
                           std::span<const model_port> inner,
                           std::span<const model_port> outer,
                           vector<sum_source>&         sources,
+                          vector<sum_source>*         native_destinations,
                           const u32                   sum) noexcept
     {
         if (not inner_end_connected) {
             inner_end_connected = true;
 
-            for (const auto& m : inner)
-                irt_check(is_input_port ? add_destination(sim, m.mdl, m.port)
-                                        : add_source(sources, sum, m));
+            for (const auto& m : inner) {
+                if (not is_input_port)
+                    irt_check(add_source(sources, sum, m));
+                else if (native_destinations)
+                    irt_check(add_source(*native_destinations, sum, m));
+                else
+                    irt_check(add_destination(sim, m.mdl, m.port));
+            }
         }
 
         for (const auto& m : outer)
             irt_check(is_input_port ? add_source(sources, sum, m)
                                     : add_destination(sim, m.mdl, m.port));
+
+        return success();
+    }
+
+    /** Each destination gets a sum port of the simulation: no sum model, and
+     * the sum reaches the destination in the step of the messages. */
+    static status connect_native_sources(
+      simulation&                 sim,
+      std::span<const sum_source> sources,
+      std::span<const sum_source> destinations) noexcept
+    {
+        for (const auto& d : destinations) {
+            const auto sum = sim.alloc_sum_port(
+              sim.models.get(d.src.mdl), d.src.port,
+              static_cast<u32>(sources.size()));
+            if (not sum)
+                return sum.error();
+
+            for (u32 i = 0; i < sources.size(); ++i)
+                irt_check(sim.connect_sum(sim.models.get(sources[i].src.mdl),
+                                          sources[i].src.port, *sum, i));
+        }
 
         return success();
     }
@@ -515,6 +543,10 @@ public:
     vector<sum_connection> sum_output_connections;
     vector<sum_source>     sum_input_sources;
     vector<sum_source>     sum_output_sources;
+
+    /// The destinations of the input sum ports made of sum ports of the
+    /// simulation (@c project::native_sum_ports).
+    vector<sum_source> sum_input_destinations;
 
     table<u64, constant_source_id>    constants;
     table<u64, binary_file_source_id> binary_files;
@@ -1726,6 +1758,7 @@ static auto prepare_sum_connections(
     sc.sum_output_connections.clear();
     sc.sum_input_sources.clear();
     sc.sum_output_sources.clear();
+    sc.sum_input_destinations.clear();
 
     for (const auto& cnx : connections) {
         if (tree.is_tree_node(cnx.dst)) {
@@ -1849,6 +1882,7 @@ static status simulation_copy_sum_connections(
   const bool                is_input_port,
   vector<sum_connection>&   connections,
   vector<sum_source>&       sources,
+  vector<sum_source>*       native_destinations,
   simulation&               sim) noexcept
 {
     auto it = std::ranges::partition_point(
@@ -1861,26 +1895,48 @@ static status simulation_copy_sum_connections(
 
     const auto sum = static_cast<u32>(it - connections.begin());
 
-    return is_input_port
-             ? it->add_connection(sim, true, inputs, outputs, sources, sum)
-             : it->add_connection(sim, false, outputs, inputs, sources, sum);
+    return is_input_port ? it->add_connection(sim, true, inputs, outputs,
+                                              sources, native_destinations, sum)
+                         : it->add_connection(sim, false, outputs, inputs,
+                                              sources, nullptr, sum);
+}
+
+/// The elements of the sum @a sum in @a sorted, sorted by sum.
+static auto sum_group(const std::span<const sum_source> sorted,
+                      const u32 sum) noexcept -> std::span<const sum_source>
+{
+    const auto [first, last] = std::equal_range(
+      sorted.begin(), sorted.end(),
+      sum_source(sum, model_port(undefined<model_id>(), 0)));
+
+    return std::span<const sum_source>(first, last);
 }
 
 static status connect_sum_sources(vector<sum_connection>& connections,
                                   vector<sum_source>&     sources,
+                                  vector<sum_source>&     native_destinations,
                                   simulation&             sim) noexcept
 {
     std::stable_sort(sources.begin(), sources.end());
+    std::stable_sort(native_destinations.begin(), native_destinations.end());
 
     const auto all = std::span<const sum_source>(sources.data(),
                                                  sources.size());
+    const auto destinations = std::span<const sum_source>(
+      native_destinations.data(), native_destinations.size());
 
     for (auto first = all.begin(); first != all.end();) {
         const auto last = std::find_if(
           first, all.end(), [&](const auto& s) { return s.sum != first->sum; });
+        const auto group = std::span<const sum_source>(first, last);
 
-        irt_check(connections[first->sum].connect_sources(
-          sim, std::span<const sum_source>(first, last)));
+        if (const auto native = sum_group(destinations, first->sum);
+            not native.empty())
+            irt_check(
+              sum_connection::connect_native_sources(sim, group, native));
+        else
+            irt_check(connections[first->sum].connect_sources(sim, group));
+
         first = last;
     }
 
@@ -1956,11 +2012,14 @@ static status simulation_copy_connections(
         if (input_type == port_option::sum) {
             irt_check(simulation_copy_sum_connections(
               sc.inputs, sc.outputs, *dst_tn, dst_port, true,
-              sc.sum_input_connections, sc.sum_input_sources, sc.pj.sim));
+              sc.sum_input_connections, sc.sum_input_sources,
+              sc.pj.native_sum_ports ? &sc.sum_input_destinations : nullptr,
+              sc.pj.sim));
         } else if (output_type == port_option::sum) {
             irt_check(simulation_copy_sum_connections(
               sc.inputs, sc.outputs, *src_tn, src_port, false,
-              sc.sum_output_connections, sc.sum_output_sources, sc.pj.sim));
+              sc.sum_output_connections, sc.sum_output_sources, nullptr,
+              sc.pj.sim));
         } else {
             irt_check(
               simulation_copy_connections(sc.inputs, sc.outputs, sc.pj.sim));
@@ -1968,9 +2027,12 @@ static status simulation_copy_connections(
     }
 
     irt_check(connect_sum_sources(sc.sum_input_connections,
-                                  sc.sum_input_sources, sc.pj.sim));
+                                  sc.sum_input_sources,
+                                  sc.sum_input_destinations, sc.pj.sim));
+
+    vector<sum_source> no_native_destinations;
     return connect_sum_sources(sc.sum_output_connections, sc.sum_output_sources,
-                               sc.pj.sim);
+                               no_native_destinations, sc.pj.sim);
 }
 
 static status simulation_copy_connections(project_to_simulation&  sc,
