@@ -386,7 +386,8 @@ attaquée sous un stomate.
 === Cellule
 
 Sept composants génériques, un par type cellulaire (`epidermis.irt`, …,
-`phloem.irt`), identiques sauf le coefficient de diffusion du phloème. Chaque cellule a trois ports, en entrée de
+`phloem.irt`), identiques sauf les coefficients de diffusion et de nécrose du
+phloème. Chaque cellule a trois ports, en entrée de
 type somme (la somme des voisins) et en sortie :
 
 [cols="1,2,2"]
@@ -409,8 +410,10 @@ configurables :
   approximation par la diffusion du transport à longue distance des signaux
   par le phloème. La vitesse dépend de la cellule qui reçoit, donc le flux
   n'est pas symétrique entre deux cellules de stem:[D] différents ;
-* les dégâts : stem:[d' = \text{vivante} \cdot (n - 0{,}5\, s\, d)]. Ils
-  croissent avec le nombre de voisins morts et la défense les réduit.
+* les dégâts : stem:[d' = \text{vivante} \cdot (N\, n - 0{,}5\, s\, d)].
+  Ils croissent avec le nombre de voisins morts et la défense les réduit.
+  stem:[N = 10] dans le phloème et 1 ailleurs : le champignon progresse plus
+  vite par le phloème, comme dans les vidéos d'infection ;
 
 Trois franchissements de seuil (`qss3_threshold_crossing`) alimentent
 l'automate `cell-automaton.irt` (un `hsm_wrapper`) :
@@ -444,7 +447,7 @@ Les écarts au modèle d'origine :
 * l'alerte émettait autant que la défense, sans fin, et son seuil était 1 au
   lieu de 1,3 ;
 * la défense ne s'arrêtait jamais ;
-* le signal diffusait à la même vitesse dans tous les tissus ;
+* le signal et la nécrose allaient à la même vitesse dans tous les tissus ;
 * le quantum des intégrateurs était 0,001 : l'erreur d'intégration décidait
   alors du sort des voisins de la cellule attaquée. Une simple contraction en
   FMA (`-march=native` en Release) faisait mourir 4 800 cellules à t = 20 au
@@ -466,21 +469,40 @@ signal et absorbait celui de ses voisins).
 * `leaf.dot` : une petite feuille de 0,5 mm² (nervure médiane aussi fine
   qu'une secondaire, 2 paires de secondaires, ~6 700 cellules) dont les nœuds
   désignent les composants des cellules (`system:leaf:<type>.irt`), plus un
-  nœud `attack` relié au premier stomate de la face abaxiale ;
+  nœud `attack` relié au stomate de la face abaxiale le plus proche d'une
+  cellule du phloème ;
 * `leaf.irt` : un composant graphe de type `dot-file` sur `leaf.dot`, dont les
   ports de même nom (`m`, `n`, `u`) des cellules voisines sont reliés ;
-* `leaf.pirt` : un projet d'horizon 40 avec deux graphiques, `s` et `d`, pour
+* `leaf.pirt` : un projet d'horizon 20 avec deux graphiques, `s` et `d`, pour
   le stomate attaqué (en rouge) et ses voisins.
 
-À l'horizon 40, le stomate attaqué est mort et 8 cellules se défendent :
-leur signal maintient leurs dégâts sous le seuil de mort et la nécrose ne se
-propage pas. L'alerte forme une onde autour de l'attaque : 576 cellules ont été
-alertées, et toutes sont revenues au repos avant t = 40.
+Près d'une nervure, la défense ne tient pas : les cellules des nervures ont
+beaucoup de voisins et perdent leur signal par diffusion. Le stomate attaqué
+meurt avant t = 5, la nécrose s'étend ensuite (2 147 à 3 514 cellules mortes à
+t = 10) et gagne presque toute la feuille à t = 15. Elle avance plus vite dans le phloème. Distance à
+l'attaque, dans le plan, de la cellule morte la plus lointaine :
 
-Une cellule en alerte produit assez de signal pour alerter ses voisines, qui
-l'émettent à leur tour pendant 5 : l'onde s'arrête si le signal qu'elle
-transmet ne suffit plus à franchir le seuil. Cellules alertées au moins une
-fois à t = 60 :
+[cols="2,1,1,1"]
+|===
+| À t = 10 | Phloème | Épiderme | Mortes
+
+| stem:[N = 10] | 647 µm | 409 µm | 3 514
+| stem:[N = 1] | 307 µm | 409 µm | 2 147
+|===
+
+Sans les deux facteurs du phloème (stem:[D = N = 1]), 6 168 cellules sont
+mortes à t = 40 : c'est la proximité de la nervure qui fait céder la défense,
+pas l'accélération dans le phloème.
+
+Loin des nervures (attaque sous le premier stomate abaxial, avant cette
+version), la nécrose était contenue : seul le stomate attaqué mourait, et
+l'alerte formait une onde autour de l'attaque (576 cellules alertées puis
+revenues au repos avant t = 40).
+
+Dans ce scénario loin des nervures, une cellule en alerte produit assez de
+signal pour alerter ses voisines, qui l'émettent à leur tour pendant 5 :
+l'onde s'arrête si le signal qu'elle transmet ne suffit plus à franchir le
+seuil. Cellules alertées au moins une fois à t = 60 (stem:[N = 1]) :
 
 [cols="1,1,1,1"]
 |===

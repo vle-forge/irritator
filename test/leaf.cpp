@@ -431,8 +431,8 @@ int main()
         } while (run and not pj->sim.current_time_expired());
         expect(fatal(run.has_value()));
 
-        // The attacked stomata dies; the defense signal keeps the damage of
-        // its neighbours under the death threshold.
+        // At t = 5, only the attacked stomata is dead: the necrosis spreads
+        // later.
         int dead = 0;
         for (const auto& mdl : pj->sim.models) {
             if (mdl.type != irt::dynamics_type::hsm_wrapper)
