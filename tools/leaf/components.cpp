@@ -18,7 +18,7 @@ using var = hsm::variable;
 
 /// The model of the cells of plant-pathogens-cont (CellGraph.irt), with an
 /// alert weaker than the defense and limited in time, a defense that stops with
-/// the damage and a signal faster in the phloem.
+/// the damage, and a signal and a necrosis faster in the phloem.
 struct cell_model {
     real decay          = 0.5;  ///< loss of the defense signal s
     real emission       = 7.5;  ///< production of s at full defense
@@ -27,11 +27,15 @@ struct cell_model {
     /// Diffusion coefficient of s in the phloem, 1 in the other cells: a
     /// diffusion standing for the long-distance transport of the signals.
     real phloem_diffusion = 10.0;
+    /// Factor of the necrosis received by a phloem cell, 1 in the other
+    /// cells: the fungus progresses faster in the phloem.
+    real phloem_damage = 10.0;
     /// s above which the cell is in alert, and the duration of the alert. The
-    /// alert is a wave around the attack. With a duration of 5, it stays local
-    /// between 1.2 and 1.4: it crosses the whole leaf at 1.1, and from 1.45
-    /// the cells not in alert let the necrosis invade the leaf. At 1.35, it
-    /// stays local for durations of 3 to 7 and crosses the leaf from 10.
+    /// alert is a wave around an attack far from the veins. With a duration of
+    /// 5, it stays local between 1.2 and 1.4: it crosses the whole leaf at 1.1,
+    /// and from 1.45 the cells not in alert let the necrosis invade the leaf.
+    /// At 1.35, it stays local for durations of 3 to 7 and crosses the leaf
+    /// from 10.
     real alert_level    = 1.3;
     real alert_duration = 5.0;
     real defense_level  = 0.2;  ///< d above which the cell defends itself
@@ -41,7 +45,9 @@ struct cell_model {
     /// in FMA kills the whole leaf. The results converge from 1e-5.
     real quantum        = 1e-5;
     real attack_time    = 1.0;
-    real horizon        = 40.0; ///< the last alert ends before t = 40
+    /// The necrosis reaches the whole leaf near t = 15 when the attack is
+    /// close to a vein.
+    real horizon = 20.0;
 };
 
 constexpr cell_model values;
@@ -230,7 +236,8 @@ component_id build_cell(component_access&  ids,
     const real diffusion = type == cell_type::phloem ? values.phloem_diffusion
                                                      : 1.0;
     param(ds).set_wsum4(diffusion, -diffusion, -values.decay, values.emission);
-    param(dd).set_wsum2(1.0, -values.repair);
+    const real damage = type == cell_type::phloem ? values.phloem_damage : 1.0;
+    param(dd).set_wsum2(damage, -values.repair);
     param(alert).reals[threshold_crossing_tag::level]   = values.alert_level;
     param(defense).reals[threshold_crossing_tag::level] = values.defense_level;
     param(death).reals[threshold_crossing_tag::level]   = values.death_level;
@@ -282,13 +289,13 @@ component_id build_cell(component_access&  ids,
       "neighbours: s' = {}·(m - u·s) - {}·s + {}·level, with m the sum of s "
       "and u "
       "the number of the neighbours (each one sends 1 on u). The damage d "
-      "grows with the dead neighbours: d' = living·(n - {}·s·d), with n the "
+      "grows with the dead neighbours: d' = living·({}·n - {}·s·d), with n the "
       "number of dead neighbours. The automata sets the level: {} in alert "
       "(s >= {}, during {}), 1 in defense (d >= {}), 0 at the death (d >= {}) "
       "which "
       "sends 1 on n and sets living to 0: d keeps its value.",
       cell_type_names[ordinal(type)], diffusion, values.decay, values.emission,
-      values.repair, values.alert_emission, values.alert_level,
+      damage, values.repair, values.alert_emission, values.alert_level,
       values.alert_duration, values.defense_level, values.death_level));
 
     return compo_id;
@@ -320,9 +327,38 @@ component_id build_attack(component_access& ids) noexcept
     return compo_id;
 }
 
+/// The abaxial stomata nearest to a phloem cell, or cells.size() without
+/// stomata.
+std::size_t attacked_stomata(const std::span<const cell> cells) noexcept
+{
+    auto  best          = cells.size();
+    float best_distance = std::numeric_limits<float>::infinity();
+
+    for (std::size_t i = 0; i < cells.size(); ++i) {
+        if (cells[i].type != cell_type::stomata or cells[i].layer != 0)
+            continue;
+
+        for (const auto& c : cells) {
+            if (c.type != cell_type::phloem)
+                continue;
+
+            const float dx = c.pos.x - cells[i].pos.x;
+            const float dy = c.pos.y - cells[i].pos.y;
+            const float dz = c.pos.z - cells[i].pos.z;
+            const float d2 = dx * dx + dy * dy + dz * dz;
+            if (d2 < best_distance) {
+                best_distance = d2;
+                best          = i;
+            }
+        }
+    }
+
+    return best;
+}
+
 /// The cell graph written by the generator, with an attack node under the
-/// first stomata, read by the dot parser: the nodes refer to the components
-/// by their file `system:leaf:<name>.irt`.
+/// abaxial stomata nearest to the phloem, read by the dot parser: the nodes
+/// refer to the components by their file `system:leaf:<name>.irt`.
 expected<graph> read_leaf(modeling& mod) noexcept
 {
     leaf_graph g;
@@ -340,10 +376,8 @@ expected<graph> read_leaf(modeling& mod) noexcept
     auto text = tmp->read_entire_file();
 
     const auto cells = g.cells();
-    for (std::size_t i = 0; i < cells.size(); ++i) {
-        if (cells[i].type != cell_type::stomata)
-            continue;
-
+    const auto i     = attacked_stomata(cells);
+    if (i < cells.size()) {
         // Replaces the closing brace of the graph.
         while (not text.empty() and text.back() != '}')
             text.pop_back();
@@ -357,7 +391,6 @@ expected<graph> read_leaf(modeling& mod) noexcept
           "  attack -- {};\n}}\n",
           cells[i].pos.x, cells[i].pos.y, cells[i].pos.z - 2.f * r, r, i);
         text.insert(text.end(), node.begin(), node.end());
-        break;
     }
 
     return mod.files.read([&](const auto& fs, auto) {
@@ -498,7 +531,8 @@ status generate(const std::string_view dir) noexcept
           "A leaf of Arabidopsis thaliana of 0.5 mm2 written by "
           "irritator-leaf: "
           "one node by cell, the ports m, n and u of the neighbour cells "
-          "connected, and an attack under the first stomata.");
+          "connected, and an attack under the abaxial stomata nearest to the "
+          "phloem.");
         return compo_id;
     });
 
