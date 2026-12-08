@@ -568,12 +568,13 @@ défense n'est pas renforcée pour l'instant. Pistes à tester :
 * *Coût de la défense* : aujourd'hui, l'alerte et la défense ne coûtent rien à
   la cellule ; un coût (croissance, photosynthèse) permettrait d'étudier le
   compromis entre défense et développement.
-* *Changer d'échelle* : la feuille 6 complète (785 000 cellules) demanderait
-  environ 16 millions de modèles, et d'après les mesures ci-dessous environ
-  32 Go de mémoire. Il faudrait la mesurer, ou simplifier la cellule.
+* *Changer d'échelle* : la feuille 6 complète (785 283 cellules, 16 millions
+  de modèles) demande 19 Go et 6 min pour t = 20 (mesures ci-dessous).
+  Simplifier la cellule réduirait le nombre de modèles.
 
 Mesures en Release (g++-11, `-march=native`), entre la génération et la fin
-de la simulation, avec les paramètres par défaut de la CLI pour 12 mm² :
+de la simulation, avec les paramètres par défaut de la CLI pour 12 mm² et la
+feuille 6 :
 
 [cols="1,1,1,1,1,1"]
 |===
@@ -581,7 +582,16 @@ de la simulation, avec les paramètres par défaut de la CLI pour 12 mm² :
 
 | 0,5 mm² | 6 716 | 130 823 | 0,34 Go | 0,4 s | 1,7 s jusqu'à t = 5
 | 12 mm² | 103 819 | 2 059 477 | 4,1 Go | 2,6 s | 56 s jusqu'à t = 20, 159 s jusqu'à t = 40
+| feuille 6 (121 mm²) | 785 283 | 16 013 387 | 19,4 Go | 18 s | 294 s jusqu'à t = 20
 |===
+
+La génération des fichiers de la feuille 6 prend 47 s. Son chargement
+échouait faute de mémoire : `simulation` n'avait pas de constructeur de
+déplacement, et `project::load` copiait toute la simulation en rendant le
+projet.
+
+Sur la feuille 6, la nécrose s'étend : 111 227 cellules sont mortes à
+t = 20.
 
 Le chargement du projet était quadratique : chacun des paramètres globaux du
 `.pirt` (3 par cellule) cherchait linéairement s'il existait déjà, et la
