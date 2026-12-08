@@ -38,6 +38,7 @@ set(private_irritator_sources
     src/json.cpp
     src/memory-resource.cpp
     src/modeling.cpp
+    src/modeling-helpers.cpp
     src/modeling-generic.cpp
     src/modeling-graph.cpp
     src/modeling-grid.cpp

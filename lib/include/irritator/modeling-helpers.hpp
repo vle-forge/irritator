@@ -210,6 +210,59 @@ void for_each_model(const simulation& sim,
     }
 }
 
+/// Registers the directory @a dir under the name @a name and creates it on
+/// the disk.
+expected<registred_path_id> make_registred_dir(modeling&        mod,
+                                               std::string_view name,
+                                               std::string_view dir) noexcept;
+
+/// Allocates the sub-directory @a name of @a reg and creates it on the disk.
+expected<dir_path_id> make_dir(modeling&         mod,
+                               registred_path_id reg,
+                               std::string_view  name) noexcept;
+
+/// Saves the component @a id in a new file @a file of @a dir.
+expected<file_path_id> save_component(modeling&        mod,
+                                      dir_path_id      dir,
+                                      component_id     id,
+                                      std::string_view file) noexcept;
+
+/// Writes @a bytes in the file @a id, replaced if it exists.
+status write_file(modeling&           mod,
+                  file_path_id        id,
+                  std::span<const u8> bytes) noexcept;
+
+/// Saves the project of the component @a top in a new file @a file of @a dir:
+/// a simulation over [0, @a end], whose observers are added by
+/// @c observe(project&) -> status.
+template<typename Observe>
+status save_project(modeling&              mod,
+                    const dir_path_id      dir,
+                    const std::string_view file,
+                    const component_id     top,
+                    const time             end,
+                    Observe&&              observe) noexcept
+{
+    const auto file_id = mod.files.write([&](auto& fs) {
+        return fs.alloc_file(dir, file, file_type::project_file);
+    });
+
+    if (is_undefined(file_id))
+        return make_error(modeling_errc::file_error);
+
+    return mod.ids.read([&](const auto& ids, auto) {
+        return mod.files.read([&](const auto& fs, auto) -> status {
+            project pj;
+            pj.project_file = file_id;
+            pj.sim.limits.set_bound(time_domain::zero, end);
+            irt_check(pj.set(ids, fs, top));
+            irt_check(observe(pj));
+
+            return pj.save(fs, ids);
+        });
+    });
+}
+
 } // namespace irt
 
 #endif

@@ -1,0 +1,103 @@
+// Copyright (c) 2026 INRAE Distributed under the Boost Software License,
+// Version 1.0. (See accompanying file LICENSE_1_0.txt or copy at
+// http://www.boost.org/LICENSE_1_0.txt)
+
+#include <irritator/modeling-helpers.hpp>
+
+#include <cstdio>
+#include <filesystem>
+
+namespace irt {
+
+// file_access::create_directories() fails on an existing directory: an
+// output directory can be written again.
+static bool is_directory(const path& p) noexcept
+{
+    std::error_code ec;
+    return std::filesystem::is_directory(p.to_std_path(), ec);
+}
+
+expected<registred_path_id> make_registred_dir(
+  modeling&              mod,
+  const std::string_view name,
+  const std::string_view dir) noexcept
+{
+    return mod.files.write([&](auto& fs) -> expected<registred_path_id> {
+        const auto id = fs.alloc_registred(name, 0);
+        if (is_undefined(id))
+            return make_error(modeling_errc::memory_error);
+
+        fs.registred_paths.get(id).path = dir;
+        if (not fs.create_directories(id) and
+            not is_directory(path(fs.registred_paths.get(id).path.sv())))
+            return make_error(modeling_errc::recorded_directory_error);
+
+        return id;
+    });
+}
+
+expected<dir_path_id> make_dir(modeling&               mod,
+                               const registred_path_id reg,
+                               const std::string_view  name) noexcept
+{
+    return mod.files.write([&](auto& fs) -> expected<dir_path_id> {
+        const auto id = fs.alloc_dir(reg, name);
+        if (is_undefined(id))
+            return make_error(modeling_errc::memory_error);
+
+        if (not fs.create_directories(id)) {
+            auto dir = path(fs.registred_paths.get(reg).path.sv());
+            dir /= name;
+            if (not is_directory(dir))
+                return make_error(modeling_errc::directory_error);
+        }
+
+        return id;
+    });
+}
+
+expected<file_path_id> save_component(modeling&              mod,
+                                      const dir_path_id      dir,
+                                      const component_id     id,
+                                      const std::string_view file) noexcept
+{
+    const auto file_id = mod.files.write([&](auto& fs) {
+        return fs.alloc_file(dir, file, file_type::component_file);
+    });
+
+    if (is_undefined(file_id))
+        return make_error(modeling_errc::file_error);
+
+    return mod.ids.write([&](auto& ids) -> expected<file_path_id> {
+        ids.component_file_paths[id].file = file_id;
+
+        irt_check(mod.files.read(
+          [&](const auto& fs, auto) { return mod.save(ids, fs, id); }));
+
+        return file_id;
+    });
+}
+
+status write_file(modeling&                 mod,
+                  const file_path_id        id,
+                  const std::span<const u8> bytes) noexcept
+{
+    const auto filename = mod.files.read(
+      [&](const auto& fs, auto) { return make_file(fs, id); });
+
+    if (not filename)
+        return make_error(modeling_errc::file_error);
+
+    auto f = file::open(*filename, file_mode(file_open_options::write));
+    if (not f)
+        return f.error();
+
+    const auto written = std::fwrite(bytes.data(), 1, bytes.size(),
+                                     f->to_file());
+    if (written != bytes.size() or not f->close())
+        return make_error(modeling_errc::file_error);
+
+    return success();
+}
+
+} // namespace irt
