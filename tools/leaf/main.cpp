@@ -7,6 +7,7 @@
 #include <irritator/core.hpp>
 #include <irritator/format.hpp>
 
+#include <algorithm>
 #include <array>
 #include <charconv>
 #include <chrono>
@@ -62,6 +63,8 @@ Components
                              graphical interface. The leaf options apply, from
                              a leaf of 0.5 mm2 with a thin midvein and 2 pairs
                              of secondary veins
+  --full-leaf                with components: the leaf options apply from the
+                             defaults above (rosette leaf 6)
 
   -h, --help                 this message
 )";
@@ -107,7 +110,9 @@ struct options {
 };
 
 /// Returns 0 to run, 1 on error, 2 when the help was printed.
-int parse(const std::span<const char*> args, options& o) noexcept
+int parse(const std::span<const char*> args,
+          options&                     o,
+          const bool                   accept_full_leaf = false) noexcept
 {
     for (std::size_t i = 0; i < args.size(); ++i) {
         const std::string_view arg = args[i];
@@ -119,6 +124,14 @@ int parse(const std::span<const char*> args, options& o) noexcept
         if (arg == "--minimal"sv) {
             o.output.geometry = false;
             continue;
+        }
+        if (arg == "--full-leaf"sv) {
+            if (accept_full_leaf)
+                continue;
+
+            fmt::print(stderr,
+                       "irritator-leaf: --full-leaf needs components\n");
+            return 1;
         }
         if (arg == "--no-cavity"sv) {
             o.params.substomatal_cavity = false;
@@ -302,8 +315,15 @@ int main(int argc, const char* argv[])
     options o;
 
     if (args.size() >= 3 and args[1] == "components"sv) {
-        o.params = irt::leaf::interface_leaf_parameters();
-        if (const int r = parse(args.subspan(3), o); r != 0)
+        const auto leaf_options = args.subspan(3);
+        const bool full_leaf    = std::ranges::any_of(
+          leaf_options, [](const char* a) { return a == "--full-leaf"sv; });
+
+        // The options apply on top of the base leaf, whatever their order.
+        if (not full_leaf)
+            o.params = irt::leaf::interface_leaf_parameters();
+
+        if (const int r = parse(leaf_options, o, full_leaf); r != 0)
             return r == 2 ? 0 : 1;
 
         if (irt::leaf::generate(args[2], o.params))
