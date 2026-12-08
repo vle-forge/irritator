@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstdio>
 #include <string_view>
@@ -40,6 +41,37 @@ irt::vector<char> written(Write&& write) noexcept
         return {};
 
     return f->read_entire_file();
+}
+
+/// FNV-1a of the bits of the cells and of the edges.
+irt::u64 fingerprint(const irt::leaf::leaf_graph& g) noexcept
+{
+    irt::u64   h   = 14695981039346656037ull;
+    const auto mix = [&](const irt::u64 v) noexcept {
+        for (int i = 0; i < 8; ++i) {
+            h ^= (v >> (8 * i)) & 0xffu;
+            h *= 1099511628211ull;
+        }
+    };
+    const auto mix_vec = [&](const irt::leaf::vec3& v) noexcept {
+        mix(std::bit_cast<irt::u32>(v.x));
+        mix(std::bit_cast<irt::u32>(v.y));
+        mix(std::bit_cast<irt::u32>(v.z));
+    };
+
+    for (const auto& c : g.cells()) {
+        mix_vec(c.pos);
+        mix_vec(c.size);
+        mix_vec(c.axis);
+        mix(std::bit_cast<irt::u32>(c.volume));
+        mix(c.group);
+        mix(static_cast<irt::u64>(c.type));
+        mix(static_cast<irt::u64>(c.shape));
+    }
+    for (const auto& e : g.edges())
+        mix((irt::u64{ e.a } << 32) | e.b);
+
+    return h;
 }
 
 } // namespace
@@ -179,6 +211,14 @@ int main()
         expect(fatal(g3.generate(p).has_value()));
         expect(g3.cells().size() != g1.cells().size() or
                g3.edges().size() != g1.edges().size());
+    };
+
+    // The CI builds with gcc, clang and MSVC, on x86-64 and arm64: the same
+    // seed must give the same leaf, bit for bit, everywhere.
+    "same-seed-same-leaf-on-every-platform"_test = [] {
+        leaf::leaf_graph g;
+        expect(fatal(g.generate(small_leaf()).has_value()));
+        expect(eq(fingerprint(g), 17800926245670345495ull));
     };
 
     "generate-again-replaces-the-leaf"_test = [] {
