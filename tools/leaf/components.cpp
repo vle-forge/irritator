@@ -17,16 +17,23 @@ using hsm = hierarchical_state_machine;
 using var = hsm::variable;
 
 /// The model of the cells of plant-pathogens-cont (CellGraph.irt), with an
-/// alert weaker than the defense.
+/// alert weaker than the defense and limited in time, a defense that stops with
+/// the damage and a signal faster in the phloem.
 struct cell_model {
     real decay          = 0.5;  ///< loss of the defense signal s
     real emission       = 7.5;  ///< production of s at full defense
     real alert_emission = 0.5;  ///< fraction of the emission in alert
     real repair         = 0.5;  ///< damage removed by s: repair·s·d
-    /// s above which the cell is in alert. The alert stays around the attack
-    /// between 1.3 and 1.4: it reaches the whole leaf at 1.25, and from 1.45
-    /// the cells not in alert let the necrosis invade the leaf.
-    real alert_level    = 1.35;
+    /// Diffusion coefficient of s in the phloem, 1 in the other cells: a
+    /// diffusion standing for the long-distance transport of the signals.
+    real phloem_diffusion = 10.0;
+    /// s above which the cell is in alert, and the duration of the alert. The
+    /// alert is a wave around the attack. With a duration of 5, it stays local
+    /// between 1.2 and 1.4: it crosses the whole leaf at 1.1, and from 1.45
+    /// the cells not in alert let the necrosis invade the leaf. At 1.35, it
+    /// stays local for durations of 3 to 7 and crosses the leaf from 10.
+    real alert_level    = 1.3;
+    real alert_duration = 5.0;
     real defense_level  = 0.2;  ///< d above which the cell defends itself
     real death_level    = 1.0;  ///< d above which the cell dies
     /// dQ of the integrators s and d. With 1e-3, the integration error
@@ -34,7 +41,7 @@ struct cell_model {
     /// in FMA kills the whole leaf. The results converge from 1e-5.
     real quantum        = 1e-5;
     real attack_time    = 1.0;
-    real horizon        = 40.0; ///< the alert stops spreading near t = 40
+    real horizon        = 40.0; ///< the last alert ends before t = 40
 };
 
 constexpr cell_model values;
@@ -60,30 +67,37 @@ struct automaton {
         death,
         defense,
         alert,
+        alert_arm,
         alert_wait,
         alert_check_death,
         alert_check_defense,
+        alert_end,
+        forget_alert,
         defense_wait,
         defense_check_death,
+        defense_check_end,
+        defense_end,
         death_stop_emission,
-        end,
         death_stop_living,
+        end,
     };
 };
 
-/// Inputs: the up (+1) or down (-1) crossings of the alert (port 0), defense
-/// (port 1) and death (port 2) thresholds. Outputs: the emission level of s
-/// (port 0), the necrosis sent to the neighbours (port 1) and the living
-/// factor of the damage (port 2).
-void fill_automaton(hsm& m) noexcept
+} // namespace
+
+void fill_cell_automaton(hierarchical_state_machine& m) noexcept
 {
+    using enum automaton::state;
+
     constexpr auto none = hsm::invalid_state_id;
     auto&          st   = m.states;
+
+    m.constants[0] = values.alert_duration;
 
     const auto state =
       [&](const automaton::state id, const automaton::state if_transition,
           const hsm::state_id else_transition = hsm::invalid_state_id) {
-          fatal::ensure(!!m.set_state(id, automaton::top));
+          fatal::ensure(!!m.set_state(id, top));
           st[id].if_transition   = if_transition;
           st[id].else_transition = else_transition;
       };
@@ -107,43 +121,53 @@ void fill_automaton(hsm& m) noexcept
         st[id].enter_action.set_output(port, static_cast<float>(value));
     };
 
-    fatal::ensure(!!m.set_state(automaton::top, none, automaton::idle));
-    st[automaton::top].enter_action.set_output(var::port_2, 1.f);
+    fatal::ensure(!!m.set_state(top, none, idle));
+    st[top].enter_action.set_output(var::port_2, 1.f);
 
-    wait(automaton::idle, automaton::check_death);
-    check(automaton::check_death, var::port_2, automaton::death,
-          automaton::check_defense);
-    check(automaton::check_defense, var::port_1, automaton::defense,
-          automaton::check_alert);
-    check(automaton::check_alert, var::port_0, automaton::alert,
-          automaton::idle);
+    wait(idle, check_death);
+    check(check_death, var::port_2, death, check_defense);
+    check(check_defense, var::port_1, defense, check_alert);
+    state(check_alert, alert, forget_alert);
+    st[check_alert].condition.set_greater(var::port_0, var::var_r1);
 
-    output(automaton::alert, var::port_0, values.alert_emission,
-           automaton::alert_wait);
-    wait(automaton::alert_wait, automaton::alert_check_death);
-    check(automaton::alert_check_death, var::port_2, automaton::death,
-          automaton::alert_check_defense);
-    check(automaton::alert_check_defense, var::port_1, automaton::defense,
-          automaton::alert_wait);
+    // The checks come back to alert_wait, not to alert_arm: the timer keeps
+    // running between the messages.
+    output(alert, var::port_0, values.alert_emission, alert_arm);
+    state(alert_arm, alert_wait);
+    st[alert_arm].enter_action.set_affect(var::var_timer, var::hsm_constant_0);
+    state(alert_wait, alert_end, alert_check_death);
+    st[alert_wait].condition.set_timer();
+    check(alert_check_death, var::port_2, death, alert_check_defense);
+    check(alert_check_defense, var::port_1, defense, alert_wait);
 
-    output(automaton::defense, var::port_0, 1.0, automaton::defense_wait);
-    wait(automaton::defense_wait, automaton::defense_check_death);
-    check(automaton::defense_check_death, var::port_2, automaton::death,
-          automaton::defense_wait);
+    // r1 keeps the last crossing of the alert threshold seen: an alert needs
+    // a crossing newer than r1, the stale up crossing of an ended alert or
+    // defense does not alert the cell again.
+    output(alert_end, var::port_0, 0.0, forget_alert);
+    state(forget_alert, idle);
+    st[forget_alert].enter_action.set_affect(var::var_r1, var::port_0);
 
-    output(automaton::death, var::port_1, 1.0, automaton::death_stop_emission);
-    output(automaton::death_stop_emission, var::port_0, 0.0,
-           automaton::death_stop_living);
-    output(automaton::death_stop_living, var::port_2, 0.0, automaton::end);
-    fatal::ensure(!!m.set_state(automaton::end, automaton::top));
+    output(defense, var::port_0, 1.0, defense_wait);
+    wait(defense_wait, defense_check_death);
+    check(defense_check_death, var::port_2, death, defense_check_end);
+    state(defense_check_end, defense_end, defense_wait);
+    st[defense_check_end].condition.set_less(var::port_1, 0.f);
+    output(defense_end, var::port_0, 0.0, forget_alert);
+
+    output(death, var::port_1, 1.0, death_stop_emission);
+    output(death_stop_emission, var::port_0, 0.0, death_stop_living);
+    output(death_stop_living, var::port_2, 0.0, end);
+    fatal::ensure(!!m.set_state(end, top));
 }
+
+namespace {
 
 component_id build_automaton(component_access& ids) noexcept
 {
     const auto compo_id = ids.alloc_hsm_component();
     auto&      compo    = ids.components[compo_id];
     compo.name          = "cell-automaton";
-    fill_automaton(ids.hsm_components.get(compo.id.hsm_id).machine);
+    fill_cell_automaton(ids.hsm_components.get(compo.id.hsm_id).machine);
 
     ids.component_descriptions[compo_id] = description_str(format_n<1024>(
       "The states of a cell. idle: an up crossing of the alert threshold "
@@ -151,8 +175,11 @@ component_id build_automaton(component_access& ids) noexcept
       "threshold (input 1) gives defense, emission 1; of the death threshold "
       "(input 2) gives death: necrosis 1 on output 1, emission 0, living "
       "factor 0 on output 2 (1 from the start). An alert cell can defend "
-      "itself or die, a defending cell can die.",
-      values.alert_emission));
+      "itself or die; after {} (constant 0) without defense, its emission "
+      "goes back to 0 and only a new up crossing alerts it again. A "
+      "defending cell can die; a down crossing of the defense threshold "
+      "stops its emission.",
+      values.alert_emission, values.alert_duration));
 
     return compo_id;
 }
@@ -200,7 +227,9 @@ component_id build_cell(component_access&  ids,
     param(s).set_integrator(0.0, values.quantum);
     param(d).set_integrator(0.0, values.quantum);
     param(one).set_constant(1.0, 0.0);
-    param(ds).set_wsum4(1.0, -1.0, -values.decay, values.emission);
+    const real diffusion = type == cell_type::phloem ? values.phloem_diffusion
+                                                     : 1.0;
+    param(ds).set_wsum4(diffusion, -diffusion, -values.decay, values.emission);
     param(dd).set_wsum2(1.0, -values.repair);
     param(alert).reals[threshold_crossing_tag::level]   = values.alert_level;
     param(defense).reals[threshold_crossing_tag::level] = values.defense_level;
@@ -250,15 +279,17 @@ component_id build_cell(component_access&  ids,
 
     ids.component_descriptions[compo_id] = description_str(format_n<1024>(
       "A {} cell of the leaf. The defense signal s diffuses between the "
-      "neighbours: s' = m - u·s - {}·s + {}·level, with m the sum of s and u "
+      "neighbours: s' = {}·(m - u·s) - {}·s + {}·level, with m the sum of s "
+      "and u "
       "the number of the neighbours (each one sends 1 on u). The damage d "
       "grows with the dead neighbours: d' = living·(n - {}·s·d), with n the "
       "number of dead neighbours. The automata sets the level: {} in alert "
-      "(s >= {}), 1 in defense (d >= {}), 0 at the death (d >= {}) which "
+      "(s >= {}, during {}), 1 in defense (d >= {}), 0 at the death (d >= {}) "
+      "which "
       "sends 1 on n and sets living to 0: d keeps its value.",
-      cell_type_names[ordinal(type)], values.decay, values.emission,
+      cell_type_names[ordinal(type)], diffusion, values.decay, values.emission,
       values.repair, values.alert_emission, values.alert_level,
-      values.defense_level, values.death_level));
+      values.alert_duration, values.defense_level, values.death_level));
 
     return compo_id;
 }

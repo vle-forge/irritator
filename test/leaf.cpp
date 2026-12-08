@@ -311,6 +311,81 @@ int main()
               << leaf::cell_type_names[i];
     };
 
+    "cell-automaton"_test = [] {
+        struct input {
+            int       port;
+            irt::real value;
+            irt::real date;
+        };
+
+        // The values received on the three outputs of the automaton.
+        const auto run = [](const std::initializer_list<input> inputs,
+                            const irt::real                    horizon) {
+            irt::simulation sim(irt::simulation_reserve_definition(),
+                                irt::external_source_reserve_definition{});
+            auto&           machine = sim.hsms.alloc();
+            leaf::fill_cell_automaton(machine);
+
+            auto& w = sim.alloc<irt::hsm_wrapper>();
+            sim.parameters[sim.get_id(w)]
+              .set_hsm_wrapper(ordinal(sim.hsms.get_id(machine)))
+              .set_hsm_wrapper(0, 0, 0.0, 0.0, irt::time_domain::infinity);
+
+            for (const auto& in : inputs) {
+                auto& c = sim.alloc<irt::constant>();
+                sim.parameters[sim.get_id(c)].set_constant(in.value, in.date);
+                expect(!!sim.connect_dynamics(c, 0, w, in.port));
+            }
+
+            std::array<irt::counter*, 3> outputs{};
+            for (int p = 0; p < 3; ++p) {
+                outputs[p] = &sim.alloc<irt::counter>();
+                expect(!!sim.connect_dynamics(w, p, *outputs[p], 0));
+            }
+
+            sim.limits.set_bound(irt::time_domain::zero,
+                                 irt::time_domain::from_real(horizon));
+            expect(fatal(sim.srcs.prepare().has_value()));
+            expect(fatal(sim.initialize().has_value()));
+            auto st = irt::status{ irt::success() };
+            do {
+                st = sim.run();
+            } while (st and not sim.current_time_expired());
+            expect(fatal(st.has_value()));
+
+            std::array<std::pair<irt::i64, irt::real>, 3> received{};
+            for (int p = 0; p < 3; ++p)
+                received[p] = { outputs[p]->event_number,
+                                outputs[p]->last_value };
+            return received;
+        };
+
+        // The alert emits at half level then stops after 10.
+        auto r = run({ { 0, 1.0, 1.0 } }, 5.0);
+        expect(eq(r[0].first, 1) and eq(r[0].second, 0.5));
+        r = run({ { 0, 1.0, 1.0 } }, 15.0);
+        expect(eq(r[0].first, 2) and eq(r[0].second, 0.0));
+
+        // An ended alert needs a new up crossing: a down then an up crossing
+        // alert the cell again, a damage message alone does not.
+        r = run({ { 0, 1.0, 1.0 }, { 1, -1.0, 12.0 } }, 15.0);
+        expect(eq(r[0].first, 2) and eq(r[0].second, 0.0));
+        r = run({ { 0, 1.0, 1.0 }, { 0, -1.0, 12.0 }, { 0, 1.0, 13.0 } }, 15.0);
+        expect(eq(r[0].first, 3) and eq(r[0].second, 0.5));
+
+        // The defense emits at full level until the damage goes down.
+        r = run({ { 1, 1.0, 1.0 } }, 5.0);
+        expect(eq(r[0].first, 1) and eq(r[0].second, 1.0));
+        r = run({ { 1, 1.0, 1.0 }, { 1, -1.0, 3.0 } }, 5.0);
+        expect(eq(r[0].first, 2) and eq(r[0].second, 0.0));
+
+        // The death sends the necrosis, stops the emission and the damage.
+        r = run({ { 2, 1.0, 1.0 } }, 5.0);
+        expect(eq(r[1].first, 1) and eq(r[1].second, 1.0));
+        expect(eq(r[0].second, 0.0));
+        expect(eq(r[2].first, 2) and eq(r[2].second, 0.0));
+    };
+
     "components-of-the-graphical-interface"_test = [] {
         const auto temp = irt::temp_directory{ "leaf-generate" };
         expect(fatal(temp.success()));

@@ -16,6 +16,10 @@
 #include <span>
 #include <string_view>
 
+namespace irt {
+class hierarchical_state_machine;
+}
+
 /** The 3D cell graph of an Arabidopsis thaliana rosette leaf: one node per
  * cell, one undirected edge per cell-cell contact, written as a dot file
  * readable by the dot parser of irritator.
@@ -258,6 +262,14 @@ status write_dot(const leaf_graph&     g,
 status write_csv(const leaf_graph&     g,
                  std::FILE*            out,
                  const output_options& opt) noexcept;
+
+/// The automaton of a cell. Inputs: the up (+1) and down (-1) crossings of the
+/// alert (port 0), defense (port 1) and death (port 2) thresholds. Outputs:
+/// the emission level of the defense signal (port 0), the necrosis sent to the
+/// neighbours (port 1) and the living factor of the damage (port 2). The alert
+/// lasts constant 0, the defense stops with a down crossing of its threshold,
+/// the death is final.
+void fill_cell_automaton(hierarchical_state_machine& m) noexcept;
 
 /// Writes in @a dir/leaf the components of the graphical interface: the cells
 /// (signal of defense, damage and automaton of plant-pathogens-cont), an
