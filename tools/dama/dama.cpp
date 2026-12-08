@@ -5,6 +5,8 @@
 #include "dama.hpp"
 #include "stats.hpp"
 
+#include <irritator/modeling-helpers.hpp>
+
 #include <irritator/format.hpp>
 
 #include <algorithm>
@@ -23,17 +25,6 @@ supervisor_model build_supervisor(irt::modeling&           mod,
                                   const irt::dir_path_id   dir_id,
                                   const supervisor_config& cfg) noexcept
 {
-    irt::file_path_id gen_file{ 0 };
-    irt::file_path_id project_file{ 0 };
-    irt::file_path_id sim_file{ 0 };
-
-    mod.files.write([&](auto& fs) {
-        gen_file     = fs.alloc_file(dir_id, "gen-compo.irt",
-                                     irt::file_type::component_file);
-        project_file = fs.alloc_file(dir_id, "project.pirt",
-                                     irt::file_type::project_file);
-    });
-
     // ---- LEVEL 1: arrivals Exp(1) * period -> queue Exp(1) / mu, and the
     // cost of the mode.
     const auto gen_compo = mod.ids.write([&](auto& ids) {
@@ -108,32 +99,22 @@ supervisor_model build_supervisor(irt::modeling&           mod,
           "state, the n-b clients believed present (factor n-b, sent at t = 0 "
           "on the batch port of the queue). The criteria are the time means "
           "of the number of clients and of the cost.");
-        ids.component_file_paths[compo_id].file = gen_file;
-        mod.files.read([&](const auto& fs, auto) {
-            irt::fatal::ensure(mod.save(ids, fs, compo_id).has_value());
-        });
         return compo_id;
     });
 
-    mod.ids.write([&](auto& ids) {
-        mod.files.write([&](auto& fs) {
-            irt::project pj;
-            pj.project_file = project_file;
-            pj.sim.limits.set_bound(irt::time_domain::zero,
-                                    irt::time_domain::from_real(cfg.horizon));
-            irt::fatal::ensure(pj.set(ids, fs, gen_compo).has_value());
-            irt::fatal::ensure(pj.save(fs, ids).has_value());
-        });
-    });
+    irt::fatal::ensure(
+      irt::save_component(mod, dir_id, gen_compo, "gen-compo.irt").has_value());
+
+    const auto project_file = irt::save_project(
+      mod, dir_id, "project.pirt", gen_compo,
+      irt::time_domain::from_real(cfg.horizon),
+      [](irt::project&) { return irt::success(); });
+    irt::fatal::ensure(project_file.has_value());
 
     irt::fatal::ensure((mod.fill_components().has_value()));
 
     // ---- LEVEL 2: the factors, their links and the objective. A file is
     // allocated when written: fill_components() loads all the files.
-    sim_file = mod.files.write([&](auto& fs) {
-        return fs.alloc_file(dir_id, "sim-compo.irt",
-                             irt::file_type::component_file);
-    });
 
     int lambda_pos = -1;
     int mu_pos     = -1;
@@ -145,7 +126,7 @@ supervisor_model build_supervisor(irt::modeling&           mod,
         auto& sim      = ids.sim_components.get(compo.id.sim_id);
 
         mod.files.read([&](const auto& fs, auto) {
-            auto exp_pj = irt::project::load(fs, ids, project_file);
+            auto exp_pj = irt::project::load(fs, ids, *project_file);
             irt::fatal::ensure((exp_pj.has_value()));
             irt::fatal::ensure((sim.assign(std::move(*exp_pj)).has_value()));
         });
@@ -210,7 +191,7 @@ supervisor_model build_supervisor(irt::modeling&           mod,
 
         sim.replications                     = cfg.replications;
         sim.seed                             = cfg.seed;
-        sim.file_id                          = project_file;
+        sim.file_id                          = *project_file;
         ids.component_descriptions[compo_id] = irt::description_str(
           "Psi + Delta of the DEVS-DAMA supervisor: a simulation wrapper of "
           "gen-compo. Its scenarios are the modes (mu, cost) = (0.6, 0) and "
@@ -220,14 +201,11 @@ supervisor_model build_supervisor(irt::modeling&           mod,
           "sub-simulations, a message on x[1] runs them; the factors lambda "
           "and n-b are read on the next ports, and the selected mode goes out "
           "after the value of the run message (the latency d_r).");
-        ids.component_file_paths[compo_id].file = sim_file;
-
-        mod.files.read([&](const auto& fs, auto) {
-            irt::fatal::ensure((mod.save(ids, fs, compo_id).has_value()));
-        });
-
         return compo_id;
     });
+
+    irt::fatal::ensure(
+      irt::save_component(mod, dir_id, sim_compo, "sim-compo.irt").has_value());
 
     irt::fatal::ensure((mod.fill_components().has_value()));
 
@@ -241,30 +219,17 @@ supervisor_result run_supervisor(const supervisor_config& cfg) noexcept
     const auto temp_path = irt::temp_directory{ "supervisor"sv };
     irt::fatal::ensure((temp_path.success()));
 
-    irt::modeling     mod;
-    irt::dir_path_id  dir_id{ 0 };
-    irt::file_path_id wrapper_file{ 0 };
-
-    mod.files.write([&](auto& fs) {
-        const auto reg_id                   = fs.alloc_registred("temp", 0);
-        fs.registred_paths.get(reg_id).path = temp_path.c_str();
-
-        dir_id                          = fs.alloc_dir(reg_id);
-        fs.dir_paths.get(dir_id).parent = reg_id;
-        fs.dir_paths.get(dir_id).path   = "test-supervisor";
-
-        fs.create_directories(reg_id);
-        fs.create_directories(dir_id);
-    });
+    irt::modeling mod;
+    const auto    reg_id = irt::make_registred_dir(mod, "temp", temp_path.sv());
+    irt::fatal::ensure(reg_id.has_value());
+    const auto dir = irt::make_dir(mod, *reg_id, "test-supervisor");
+    irt::fatal::ensure(dir.has_value());
+    const auto dir_id = *dir;
 
     [[maybe_unused]] const auto [sim_compo, lambda_pos, mu_pos,
                                  nb_pos] = build_supervisor(mod, dir_id, cfg);
 
     // ---- LEVEL 3: the wrapper, lambda injected as the mean period.
-    wrapper_file = mod.files.write([&](auto& fs) {
-        return fs.alloc_file(dir_id, "sim-wrapper.irt",
-                             irt::file_type::component_file);
-    });
 
     const auto wrapper_compo = mod.ids.write([&](auto& ids) {
         auto  compo_id = ids.alloc_generic_component();
@@ -306,12 +271,12 @@ supervisor_result run_supervisor(const supervisor_config& cfg) noexcept
           gen.connect(sim_w, { .model = mu_pos }, selected_mu, { .model = 0 })
             .has_value());
 
-        ids.component_file_paths[compo_id].file = wrapper_file;
-        mod.files.read([&](const auto& fs, auto) {
-            irt::fatal::ensure(mod.save(ids, fs, compo_id).has_value());
-        });
         return compo_id;
     });
+
+    irt::fatal::ensure(
+      irt::save_component(mod, dir_id, wrapper_compo, "sim-wrapper.irt")
+        .has_value());
 
     irt::project pj;
     mod.ids.read([&](const auto& ids, auto) {
@@ -426,11 +391,7 @@ static irt::component_id make_hsm_component(irt::modeling&         mod,
                                             const std::string_view description,
                                             Fill&& fill) noexcept
 {
-    const auto file_id = mod.files.write([&](auto& fs) {
-        return fs.alloc_file(dir_id, file, irt::file_type::component_file);
-    });
-
-    return mod.ids.write([&](auto& ids) {
+    const auto id = mod.ids.write([&](auto& ids) {
         auto  compo_id = ids.alloc_hsm_component();
         auto& compo    = ids.components[compo_id];
         auto& machine  = ids.hsm_components.get(compo.id.hsm_id).machine;
@@ -439,12 +400,11 @@ static irt::component_id make_hsm_component(irt::modeling&         mod,
 
         ids.component_descriptions[compo_id] = irt::description_str(
           description);
-        ids.component_file_paths[compo_id].file = file_id;
-        mod.files.read([&](const auto& fs, auto) {
-            irt::fatal::ensure((mod.save(ids, fs, compo_id).has_value()));
-        });
         return compo_id;
     });
+
+    irt::fatal::ensure(irt::save_component(mod, dir_id, id, file).has_value());
+    return id;
 }
 
 /// Omega_B: counts the arrivals (port 0) during a window W, then the
@@ -794,16 +754,6 @@ static policy_supervisor_model build_policy_supervisor(
 {
     using P = closed_loop_parameters;
 
-    irt::file_path_id gen_file{ 0 };
-    irt::file_path_id project_file{ 0 };
-
-    mod.files.write([&](auto& fs) {
-        gen_file     = fs.alloc_file(dir_id, "policy-gen.irt",
-                                     irt::file_type::component_file);
-        project_file = fs.alloc_file(dir_id, "policy.pirt",
-                                     irt::file_type::project_file);
-    });
-
     const auto gen_compo = mod.ids.write([&](auto& ids) {
         auto  compo_id = ids.alloc_generic_component();
         auto& compo    = ids.components[compo_id];
@@ -896,30 +846,20 @@ static policy_supervisor_model build_policy_supervisor(
           "n-up and n-down (linked factors) drive the rate of the queue. The "
           "criteria are the time means of the clients and of the rate: "
           "0.6 L + 2 mean(mu) equals U + 1.2 and gives the same ranking.");
-        ids.component_file_paths[compo_id].file = gen_file;
-        mod.files.read([&](const auto& fs, auto) {
-            irt::fatal::ensure(mod.save(ids, fs, compo_id).has_value());
-        });
         return compo_id;
     });
 
-    mod.ids.write([&](auto& ids) {
-        mod.files.write([&](auto& fs) {
-            irt::project pj;
-            pj.project_file = project_file;
-            pj.sim.limits.set_bound(irt::time_domain::zero,
-                                    irt::time_domain::from_real(horizon));
-            irt::fatal::ensure(pj.set(ids, fs, gen_compo).has_value());
-            irt::fatal::ensure(pj.save(fs, ids).has_value());
-        });
-    });
+    irt::fatal::ensure(
+      irt::save_component(mod, dir_id, gen_compo, "policy-gen.irt")
+        .has_value());
+
+    const auto project_file = irt::save_project(
+      mod, dir_id, "policy.pirt", gen_compo,
+      irt::time_domain::from_real(horizon),
+      [](irt::project&) { return irt::success(); });
+    irt::fatal::ensure(project_file.has_value());
 
     irt::fatal::ensure((mod.fill_components().has_value()));
-
-    const auto sim_file = mod.files.write([&](auto& fs) {
-        return fs.alloc_file(dir_id, "policy-sim.irt",
-                             irt::file_type::component_file);
-    });
 
     policy_supervisor_model r;
 
@@ -929,7 +869,7 @@ static policy_supervisor_model build_policy_supervisor(
         auto& sim      = ids.sim_components.get(compo.id.sim_id);
 
         mod.files.read([&](const auto& fs, auto) {
-            auto exp_pj = irt::project::load(fs, ids, project_file);
+            auto exp_pj = irt::project::load(fs, ids, *project_file);
             irt::fatal::ensure((exp_pj.has_value()));
             irt::fatal::ensure((sim.assign(std::move(*exp_pj)).has_value()));
         });
@@ -1004,7 +944,7 @@ static policy_supervisor_model build_policy_supervisor(
         }
 
         sim.replications                     = replications;
-        sim.file_id                          = project_file;
+        sim.file_id                          = *project_file;
         ids.component_descriptions[compo_id] = irt::description_str(
           "Psi + Delta of the policy agent: a simulation wrapper of "
           "policy-gen whose actions are threshold pairs (n-up, n-down), "
@@ -1012,15 +952,12 @@ static policy_supervisor_model build_policy_supervisor(
           "simulated with R replications on common random numbers over the "
           "horizon h (R = 10 and h = 50 in the article). The selected pair "
           "goes out to the threshold policy of the real queue.");
-        ids.component_file_paths[compo_id].file = sim_file;
-
-        mod.files.read([&](const auto& fs, auto) {
-            irt::fatal::ensure((mod.save(ids, fs, compo_id).has_value()));
-        });
-
         return compo_id;
     });
 
+    irt::fatal::ensure(
+      irt::save_component(mod, dir_id, r.sim_compo, "policy-sim.irt")
+        .has_value());
     irt::fatal::ensure((mod.fill_components().has_value()));
 
     return r;
@@ -1401,21 +1338,13 @@ void build_closed_loop(closed_loop_model&        m,
 {
     irt::fatal::ensure((m.temp_path.success()));
 
-    auto dir_id = irt::dir_path_id{ 0 };
+    const auto reg_id = irt::make_registred_dir(m.mod, "temp",
+                                                m.temp_path.sv());
+    irt::fatal::ensure(reg_id.has_value());
+    const auto dir_id = irt::make_dir(m.mod, *reg_id, "closed-loop");
+    irt::fatal::ensure(dir_id.has_value());
 
-    m.mod.files.write([&](auto& fs) {
-        const auto reg_id                   = fs.alloc_registred("temp", 0);
-        fs.registred_paths.get(reg_id).path = m.temp_path.c_str();
-
-        dir_id                          = fs.alloc_dir(reg_id);
-        fs.dir_paths.get(dir_id).parent = reg_id;
-        fs.dir_paths.get(dir_id).path   = "closed-loop";
-
-        fs.create_directories(reg_id);
-        fs.create_directories(dir_id);
-    });
-
-    m.top = build_closed_loop(m.mod, dir_id, cfg);
+    m.top = build_closed_loop(m.mod, *dir_id, cfg);
 }
 
 irt::component_id build_closed_loop(irt::modeling&            mod,
@@ -1561,12 +1490,7 @@ irt::component_id build_closed_loop(irt::modeling&            mod,
                                    : supervisor.lambda_pos;
     const auto sim_compo  = policy ? policies.sim_compo : supervisor.sim_compo;
 
-    const auto top_file = mod.files.write([&](auto& fs) {
-        return fs.alloc_file(dir_id, "closed-loop.irt",
-                             irt::file_type::component_file);
-    });
-
-    return mod.ids.write([&](auto& ids) {
+    const auto top = mod.ids.write([&](auto& ids) {
         auto  compo_id = ids.alloc_generic_component();
         auto& compo    = ids.components[compo_id];
         auto& gen      = ids.generic_components.get(compo.id.generic_id);
@@ -1865,12 +1789,12 @@ irt::component_id build_closed_loop(irt::modeling&            mod,
 
         ids.component_descriptions[compo_id] = irt::description_str(
           cfg.description);
-        ids.component_file_paths[compo_id].file = top_file;
-        mod.files.read([&](const auto& fs, auto) {
-            irt::fatal::ensure(mod.save(ids, fs, compo_id).has_value());
-        });
         return compo_id;
     });
+
+    irt::fatal::ensure(
+      irt::save_component(mod, dir_id, top, "closed-loop.irt").has_value());
+    return top;
 }
 
 /// The name of the errors of the experiment.
