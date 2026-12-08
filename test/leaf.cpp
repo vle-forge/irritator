@@ -8,6 +8,7 @@
 #include <irritator/core.hpp>
 #include <irritator/dot-parser.hpp>
 #include <irritator/file.hpp>
+#include <irritator/format.hpp>
 #include <irritator/modeling.hpp>
 
 #include <boost/ut.hpp>
@@ -330,7 +331,7 @@ int main()
                       << ids.components[id].name.sv();
                     ++components;
                 }
-                expect(eq(components, leaf::cell_type_count + 1u));
+                expect(eq(components, leaf::cell_type_count + 3u));
 
                 auto file = irt::undefined<irt::file_path_id>();
                 for (const auto& f : fs.file_paths)
@@ -341,31 +342,64 @@ int main()
             });
         });
         expect(fatal(pj.has_value()));
-        expect(eq(pj->variable_observers.size(), 1u));
+        expect(eq(pj->variable_observers.size(), 2u));
+        // The attacked stomata dies before t = 3: a short simulation keeps the
+        // test fast.
+        pj->sim.limits.set_bound(irt::time_domain::zero,
+                                 irt::time_domain::from_real(5.0));
         expect(fatal(pj->simulation_init(mod).has_value()));
         expect(pj->sim.observers.size() > 1u);
 
+        auto run = irt::status{ irt::success() };
         do {
-            expect(fatal(pj->sim.run().has_value()));
-        } while (not pj->sim.current_time_expired());
+            run = pj->sim.run();
+        } while (run and not pj->sim.current_time_expired());
+        expect(fatal(run.has_value()));
 
-        // The stomata start at 1, the other cells at 0: the diffusion spreads
-        // the stomata values to their neighbours.
-        int    integrators = 0;
-        int    reached     = 0;
-        double max_x       = 0;
+        // The attacked stomata dies; the defense signal keeps the damage of
+        // its neighbours under the death threshold.
+        int dead = 0;
         for (const auto& mdl : pj->sim.models) {
-            if (mdl.type != irt::dynamics_type::qss3_integrator)
+            if (mdl.type != irt::dynamics_type::hsm_wrapper)
                 continue;
 
-            const auto& dyn = irt::get_dyn<irt::qss3_integrator>(mdl);
-            ++integrators;
-            reached += dyn.X > 0.0 and dyn.X < 1.0;
-            max_x = std::max(max_x, dyn.X);
+            const auto& w = irt::get_dyn<irt::hsm_wrapper>(mdl);
+            const auto& m = pj->sim.hsms.get(w.id);
+            dead += m.states[w.exec.current_state].is_terminal();
         }
+        expect(eq(dead, 1));
 
-        expect(integrators > 1000);
-        expect(reached > 0);
-        expect(max_x < 1.0);
+        const auto variable = [&](const irt::name_str&   cell,
+                                  const std::string_view name) {
+            irt::unique_id_path path;
+            path.emplace_back(cell.sv());
+            path.emplace_back(name);
+            const auto mdl = pj->get_model_path(path);
+            return mdl ? irt::get_dyn<irt::qss3_integrator>(
+                           pj->sim.models.get(mdl->second))
+                           .X
+                       : -1.0;
+        };
+
+        const auto cells = mod.ids.read([&](const auto& ids, auto) {
+            irt::vector<irt::name_str> names;
+            for (const auto& g : ids.graph_components) {
+                const auto& gr = g.g;
+                for (const auto e : gr.edges) {
+                    const auto& ends = gr.edges_nodes[e];
+                    if (gr.node_names[ends[0].first] == "attack")
+                        names.emplace_back(
+                          g.make_unique_name_id(ends[1].first));
+                    else if (gr.node_names[ends[1].first] == "attack")
+                        names.emplace_back(
+                          g.make_unique_name_id(ends[0].first));
+                }
+            }
+            return names;
+        });
+        expect(fatal(eq(cells.size(), 1u)));
+        // The QSS integrator stops within a quantum of the death threshold.
+        expect(variable(cells[0], "d") >= 0.99);
+        expect(variable(cells[0], "s") > 1.0);
     };
 }
