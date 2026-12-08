@@ -375,6 +375,29 @@ int main()
         expect(copy.size() == 5u);
     };
 
+    "simulation-move-keeps-the-models"_test = [] {
+        irt::simulation sim;
+        expect(fatal(sim.can_alloc(2)));
+        auto& cst = sim.alloc<irt::constant>();
+        auto& cnt = sim.alloc<irt::counter>();
+        expect(sim.connect_dynamics(cst, 0, cnt, 0).has_value());
+        sim.limits.set_bound(irt::time_domain::zero,
+                             irt::time_domain::from_real(10.0));
+
+        irt::simulation moved(std::move(sim));
+        expect(eq(moved.models.size(), 2u));
+        expect(eq(sim.models.size(), 0u));
+        expect(eq(irt::time_domain::to_real(moved.limits.end()), 10.0));
+
+        irt::simulation assigned;
+        assigned = std::move(moved);
+        expect(eq(assigned.models.size(), 2u));
+        expect(eq(moved.models.size(), 0u));
+        expect(fatal(assigned.can_alloc(1)));
+        (void)assigned.alloc<irt::counter>();
+        expect(eq(assigned.models.size(), 3u));
+    };
+
     "better_sizeof_dynamics"_test = [] {
         irt::model mdl;
 
