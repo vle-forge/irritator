@@ -1342,6 +1342,11 @@ public:
     name_str   name;
     simulation sim;
 
+    /// The input ports @c port_option::sum become sum ports of the simulation
+    /// (@c simulation::alloc_sum_port), otherwise chains of @c qss3_sum_4.
+    /// Not saved: the realizations give the same simulation.
+    bool native_sum_ports = true;
+
     /// Assign a new @c component head. The previously allocated tree_node
     /// hierarchy is removed and a newly one is allocated.
     status set(const component_access& ids,

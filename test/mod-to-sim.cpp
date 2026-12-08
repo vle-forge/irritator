@@ -2086,10 +2086,11 @@ int main()
             expect(eq(fed, 2));
         }
 
-        {
+        for (const bool native : { false, true }) {
             // Two constants -> D.in (sum): the sum feeds both counters of D.
             irt::modeling mod;
             irt::project  pj;
+            pj.native_sum_ports = native;
             build(mod, pj,
                   [](auto& gr, auto, auto, auto, auto, auto d_id, auto d_x) {
                       auto& k1 = gr.alloc(irt::dynamics_type::constant);
@@ -2104,9 +2105,16 @@ int main()
                   });
 
             const auto [sums, sum_inputs, fed] = count(pj);
-            expect(eq(sums, 1));
-            expect(eq(sum_inputs, 2));
-            expect(eq(fed, 2));
+            if (native) {
+                // A sum port for each counter, fed by the two constants.
+                expect(eq(sums, 0));
+                expect(eq(pj.sim.sum_ports.size(), 2u));
+                expect(eq(pj.sim.sum_inputs.size(), 4u));
+            } else {
+                expect(eq(sums, 1));
+                expect(eq(sum_inputs, 2));
+                expect(eq(fed, 2));
+            }
         }
     };
 
@@ -2488,6 +2496,7 @@ int main()
             return cg_id;
         });
 
+        pj.native_sum_ports = false;
         mod.ids.read([&](const auto& ids, auto) {
             mod.files.read(
               [&](const auto& fs, auto) { expect(!!pj.set(ids, fs, cg_id)); });
@@ -2514,71 +2523,105 @@ int main()
         expect(eq(nb_counter_model, cell_number));
         expect(eq(nb_constant_model, cell_number));
         expect(eq(nb_unknown_model, 0));
+
+        // A sum port of the simulation for the counter of each cell, fed by
+        // its neighbours: 4 in the middle, 3 on the borders, 2 in the corners.
+        irt::project native;
+        mod.ids.read([&](const auto& ids, auto) {
+            mod.files.read([&](const auto& fs, auto) {
+                expect(!!native.set(ids, fs, cg_id));
+            });
+        });
+
+        expect(eq(native.sim.models.ssize(), 2 * cell_number));
+        expect(eq(native.sim.sum_ports.ssize(), cell_number));
+        expect(eq(native.sim.sum_inputs.size(), 9u * 4u + 12u * 3u + 4u * 2u));
     };
 
     "sum port: the smallest chain of sum models"_test = [] {
         for (int n = 1; n <= 10; ++n) {
-            irt::modeling mod;
-            irt::project  pj;
+            for (const bool native : { false, true }) {
+                irt::modeling mod;
+                irt::project  pj;
+                pj.native_sum_ports = native;
 
-            const auto root_id = mod.ids.write([&](auto& ids) {
-                const auto c_id  = ids.alloc_generic_component();
-                auto&      c     = ids.components[c_id];
-                auto&      c_gen = ids.generic_components.get(c.id.generic_id);
-                auto&      cnt   = c_gen.alloc(irt::dynamics_type::counter);
-                const auto p_in  = c.get_or_add_x("in");
-                c.x.template get<irt::port_option>(
-                  p_in) = irt::port_option::sum;
-                expect(
-                  c_gen.connect_input(p_in, cnt, { .model = 0 }).has_value());
+                const auto root_id = mod.ids.write([&](auto& ids) {
+                    const auto c_id = ids.alloc_generic_component();
+                    auto&      c    = ids.components[c_id];
+                    auto& c_gen = ids.generic_components.get(c.id.generic_id);
+                    auto& cnt   = c_gen.alloc(irt::dynamics_type::counter);
+                    const auto p_in = c.get_or_add_x("in");
+                    c.x.template get<irt::port_option>(
+                      p_in) = irt::port_option::sum;
+                    expect(c_gen.connect_input(p_in, cnt, { .model = 0 })
+                             .has_value());
 
-                const auto root_id = ids.alloc_generic_component();
-                auto&      root    = ids.components[root_id];
-                auto&      gen = ids.generic_components.get(root.id.generic_id);
-                auto&      child = gen.alloc(c_id);
+                    const auto root_id = ids.alloc_generic_component();
+                    auto&      root    = ids.components[root_id];
+                    auto& gen = ids.generic_components.get(root.id.generic_id);
+                    auto& child = gen.alloc(c_id);
 
-                for (int i = 0; i < n; ++i) {
-                    auto& k = gen.alloc(irt::dynamics_type::constant);
-                    gen.children_parameters[gen.children.get_id(k)]
-                      .set_constant(static_cast<irt::real>(i + 1), 0.0);
-                    expect(
-                      gen.connect(k, { .model = 0 }, child, { .compo = p_in })
-                        .has_value());
-                }
+                    for (int i = 0; i < n; ++i) {
+                        auto& k = gen.alloc(irt::dynamics_type::constant);
+                        gen.children_parameters[gen.children.get_id(k)]
+                          .set_constant(static_cast<irt::real>(i + 1), 0.0);
+                        expect(gen
+                                 .connect(k, { .model = 0 }, child,
+                                          { .compo = p_in })
+                                 .has_value());
+                    }
 
-                return root_id;
-            });
-
-            mod.ids.read([&](const auto& ids, auto) {
-                mod.files.read([&](const auto& fs, auto) {
-                    expect(fatal(pj.set(ids, fs, root_id).has_value()));
+                    return root_id;
                 });
-            });
 
-            auto sums = 0;
-            for (const auto& mdl : pj.sim.models)
-                if (mdl.type == irt::dynamics_type::qss3_sum_4)
-                    ++sums;
+                mod.ids.read([&](const auto& ids, auto) {
+                    mod.files.read([&](const auto& fs, auto) {
+                        expect(fatal(pj.set(ids, fs, root_id).has_value()));
+                    });
+                });
 
-            const auto expected_sums = n <= 4 ? 1 : (n - 2) / 3 + 1;
-            expect(eq(sums, expected_sums)) << "sources:" << n;
+                auto sums = 0;
+                for (const auto& mdl : pj.sim.models)
+                    if (mdl.type == irt::dynamics_type::qss3_sum_4)
+                        ++sums;
 
-            pj.sim.limits.set_bound(0_t, 1_t);
-            expect(fatal(pj.simulation_init(mod).has_value()));
-            do {
-                expect(fatal(pj.sim.run().has_value()));
-            } while (not pj.sim.current_time_expired());
+                const auto expected_sums = native
+                                             ? 0
+                                             : (n <= 4 ? 1 : (n - 2) / 3 + 1);
+                expect(eq(sums, expected_sums)) << "sources:" << n;
 
-            auto total = irt::real{ 0 };
-            for (const auto& mdl : pj.sim.models)
-                if (mdl.type == irt::dynamics_type::qss3_sum_4)
-                    total = std::max(
-                      total, irt::get_dyn<irt::qss3_sum_4>(mdl)
-                               .observation(pj.sim.current_time(), 0.0_t)
-                               .value);
+                pj.sim.limits.set_bound(0_t, 1_t);
+                expect(fatal(pj.simulation_init(mod).has_value()));
+                do {
+                    expect(fatal(pj.sim.run().has_value()));
+                } while (not pj.sim.current_time_expired());
 
-            expect(eq(total, static_cast<irt::real>(n * (n + 1)) / 2))
-              << "sources:" << n;
+                auto total = irt::real{ 0 };
+                for (const auto& mdl : pj.sim.models)
+                    if (mdl.type == irt::dynamics_type::qss3_sum_4)
+                        total = std::max(
+                          total, irt::get_dyn<irt::qss3_sum_4>(mdl)
+                                   .observation(pj.sim.current_time(), 0.0_t)
+                                   .value);
+
+                const auto expected = static_cast<irt::real>(n * (n + 1)) / 2;
+
+                if (native) {
+                    // The sources send in the same step: the counter receives
+                    // their sum once.
+                    for (const auto& mdl : pj.sim.models) {
+                        if (mdl.type == irt::dynamics_type::counter) {
+                            const auto& cnt = irt::get_dyn<irt::counter>(mdl);
+                            expect(eq(cnt.event_number, irt::i64{ 1 }))
+                              << "sources:" << n;
+                            expect(eq(cnt.last_value, expected))
+                              << "sources:" << n;
+                        }
+                    }
+                } else {
+                    expect(eq(total, expected)) << "sources:" << n;
+                }
+            }
         }
     };
 
@@ -2644,6 +2687,7 @@ int main()
             return cg_id;
         });
 
+        pj.native_sum_ports = false;
         mod.ids.read([&](const auto& ids, auto) {
             mod.files.read(
               [&](const auto& fs, auto) { expect(!!pj.set(ids, fs, cg_id)); });
@@ -3107,6 +3151,7 @@ int main()
             edge_size = g.g.edges.size();
         });
 
+        pj.native_sum_ports = false;
         mod.ids.read([&](const auto& ids, auto) {
             mod.files.read(
               [&](const auto& fs, auto) { expect(!!pj.set(ids, fs, cg_id)); });
@@ -3283,6 +3328,7 @@ int main()
             edge_size = g.g.edges.size();
         });
 
+        pj.native_sum_ports = false;
         mod.ids.read([&](const auto& ids, auto) {
             mod.files.read([&](const auto& fs, auto) {
                 expect(!!pj.set(ids, fs, head_id));
