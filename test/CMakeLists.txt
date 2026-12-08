@@ -55,6 +55,8 @@ irritator_add_test(test-dama-stats dama-stats.cpp)
 target_link_libraries(test-dama-stats libirritator-dama)
 irritator_add_test(test-digital-circuits digital-circuits.cpp)
 target_link_libraries(test-digital-circuits libirritator-digital)
+irritator_add_test(test-leaf leaf.cpp)
+target_link_libraries(test-leaf libirritator-leaf)
 
 # The functional test of Klaus Dormann, GPL-3.0, is not distributed: its image
 # assembled with the default configuration enables a long test of the 6502.
