@@ -19,10 +19,143 @@ namespace irt::leaf {
 
 namespace {
 
+/// Elementary functions with only + - * / and sqrt, correctly rounded by IEEE
+/// 754: the math libraries differ in the last bit between platforms, and one
+/// bit on a position can change the nearest neighbours of a cell. The
+/// generator is also built without FMA contraction.
+namespace portable {
+
+// Cody-Waite splits: k * hi is exact for the arguments of the leaf.
+constexpr double ln2_hi  = 6.93147180369123816490e-01;
+constexpr double ln2_lo  = 1.90821492927058770002e-10;
+constexpr double pio2_hi = 1.57079632673412561417e+00;
+constexpr double pio2_lo = 6.07710050650619224932e-11;
+
+/// Taylor series of sin and cos on [-π/4, π/4]: the first neglected terms are
+/// below 2e-17.
+double sin_kernel(const double r) noexcept
+{
+    const double z = r * r;
+    return r *
+           (1.0 +
+            z * (-1.0 / 6.0 +
+                 z * (1.0 / 120.0 +
+                      z * (-1.0 / 5040.0 +
+                           z * (1.0 / 362880.0 +
+                                z * (-1.0 / 39916800.0 +
+                                     z * (1.0 / 6227020800.0 +
+                                          z * (-1.0 / 1307674368000.0))))))));
+}
+
+double cos_kernel(const double r) noexcept
+{
+    const double z = r * r;
+    return 1.0 +
+           z *
+             (-1.0 / 2.0 +
+              z * (1.0 / 24.0 +
+                   z * (-1.0 / 720.0 +
+                        z * (1.0 / 40320.0 +
+                             z * (-1.0 / 3628800.0 +
+                                  z * (1.0 / 479001600.0 +
+                                       z * (-1.0 / 87178291200.0 +
+                                            z * (1.0 / 20922789888000.0))))))));
+}
+
+/// The quadrant of @a x and its remainder in [-π/4, π/4].
+std::pair<i64, double> reduce(const double x) noexcept
+{
+    const double k = std::floor(x * (2.0 / std::numbers::pi) + 0.5);
+    return { static_cast<i64>(k), (x - k * pio2_hi) - k * pio2_lo };
+}
+
+double sin(const double x) noexcept
+{
+    const auto [k, r] = reduce(x);
+    switch (k & 3) {
+    case 0:
+        return sin_kernel(r);
+    case 1:
+        return cos_kernel(r);
+    case 2:
+        return -sin_kernel(r);
+    default:
+        return -cos_kernel(r);
+    }
+}
+
+double cos(const double x) noexcept
+{
+    const auto [k, r] = reduce(x);
+    switch (k & 3) {
+    case 0:
+        return cos_kernel(r);
+    case 1:
+        return -sin_kernel(r);
+    case 2:
+        return -cos_kernel(r);
+    default:
+        return sin_kernel(r);
+    }
+}
+
+/// @a x > 0. log(m) = 2 atanh(s) with s = (m - 1) / (m + 1), |s| < 0.172.
+double log(const double x) noexcept
+{
+    int    e = 0;
+    double m = std::frexp(x, &e);
+    if (m < std::numbers::sqrt2 / 2.0) {
+        m *= 2.0;
+        --e;
+    }
+
+    const double s = (m - 1.0) / (m + 1.0);
+    const double z = s * s;
+    double       p = 1.0 / 25.0;
+    for (int n = 11; n >= 0; --n)
+        p = 1.0 / (2 * n + 1) + z * p;
+
+    return e * ln2_hi + (e * ln2_lo + 2.0 * s * p);
+}
+
+/// Taylor series on [-ln 2 / 2, ln 2 / 2]: the first neglected term is below
+/// 5e-18.
+double exp(const double x) noexcept
+{
+    const double k = std::floor(x / std::numbers::ln2 + 0.5);
+    const double r = (x - k * ln2_hi) - k * ln2_lo;
+    double       p = 1.0;
+    for (int n = 13; n >= 1; --n)
+        p = 1.0 + r * p / n;
+
+    return std::ldexp(p, static_cast<int>(k));
+}
+
+/// @a x >= 0.
+double pow(const double x, const double y) noexcept
+{
+    return x <= 0.0 ? 0.0 : exp(y * log(x));
+}
+
+/// @a x > 0, with a Newton step on the exp-log estimate.
+double cbrt(const double x) noexcept
+{
+    const double y = exp(log(x) / 3.0);
+    return y - (y * y * y - x) / (3.0 * y * y);
+}
+
+/// The products of two floats are exact in double.
+float hypot(const float x, const float y) noexcept
+{
+    const double dx = x, dy = y;
+    return static_cast<float>(std::sqrt(dx * dx + dy * dy));
+}
+
+} // namespace portable
+
 /// xoshiro256** with a splitmix64 seeding. Own implementation (no
 /// std::*_distribution) so that a seed gives the same random numbers with
-/// every standard library. The leaf can still differ in the last bits of the
-/// floats with the compiler options, a contraction in FMA for example.
+/// every standard library.
 class random_engine
 {
 public:
@@ -77,7 +210,8 @@ private:
 blade make_blade(const parameters& p) noexcept
 {
     blade b;
-    b.exp_a = std::log(0.5f) / std::log(p.widest_position);
+    b.exp_a = static_cast<float>(portable::log(0.5) /
+                                 portable::log(p.widest_position));
     b.exp_b = p.roundness;
 
     // ∫₀¹ sin(π·u^a)^b du by the midpoint rule.
@@ -85,8 +219,8 @@ blade make_blade(const parameters& p) noexcept
     double        integral = 0.0;
     for (int i = 0; i < n; ++i) {
         const double u = (i + 0.5) / n;
-        integral += std::pow(std::sin(std::numbers::pi * std::pow(u, b.exp_a)),
-                             static_cast<double>(b.exp_b));
+        integral += portable::pow(
+          portable::sin(std::numbers::pi * portable::pow(u, b.exp_a)), b.exp_b);
     }
     integral /= n;
 
@@ -280,7 +414,7 @@ closest_point closest_on_segment(const float  px,
 {
     const float dx  = b.x - a.x;
     const float dy  = b.y - a.y;
-    const float len = std::hypot(dx, dy);
+    const float len = portable::hypot(dx, dy);
 
     closest_point c;
     float         t = 0.f;
@@ -293,7 +427,7 @@ closest_point closest_on_segment(const float  px,
 
     c.x        = a.x + t * dx;
     c.y        = a.y + t * dy;
-    c.distance = std::hypot(px - c.x, py - c.y);
+    c.distance = portable::hypot(px - c.x, py - c.y);
     return c;
 }
 
@@ -313,7 +447,7 @@ bool segments_cross(const point2 a,
     const float qx = c.x - a.x, qy = c.y - a.y;
     const float t = (qx * sy - qy * sx) / denom;
     const float u = (qx * ry - qy * rx) / denom;
-    const float e = 2.f / std::max(std::hypot(rx, ry), 1e-3f);
+    const float e = 2.f / std::max(portable::hypot(rx, ry), 1e-3f);
 
     return t > e and t < 1.f - e and u >= 0.f and u <= 1.f;
 }
@@ -415,7 +549,8 @@ private:
 
 float equivalent_radius(const cell& c) noexcept
 {
-    return std::cbrt(3.f * c.volume / (4.f * std::numbers::pi_v<float>));
+    return static_cast<float>(
+      portable::cbrt(3.0 * c.volume / (4.0 * std::numbers::pi)));
 }
 
 float blade::half_width(const float y) const noexcept
@@ -425,8 +560,8 @@ float blade::half_width(const float y) const noexcept
 
     const float u = y / length;
     return 0.5f * width *
-           std::pow(std::sin(std::numbers::pi_v<float> * std::pow(u, exp_a)),
-                    exp_b);
+           static_cast<float>(portable::pow(
+             portable::sin(std::numbers::pi * portable::pow(u, exp_a)), exp_b));
 }
 
 bool blade::contains(const float x,
@@ -581,8 +716,8 @@ struct builder {
             if (i == 0)
                 continue;
 
-            const float l = std::hypot(pts[i].x - pts[i - 1].x,
-                                       pts[i].y - pts[i - 1].y);
+            const float l = portable::hypot(pts[i].x - pts[i - 1].x,
+                                            pts[i].y - pts[i - 1].y);
             if (l <= 0.f)
                 continue;
 
@@ -646,7 +781,7 @@ struct builder {
     bool crosses_veins(const point2 a, const point2 b) const noexcept
     {
         const float cx = 0.5f * (a.x + b.x), cy = 0.5f * (a.y + b.y);
-        const float r   = 0.5f * std::hypot(b.x - a.x, b.y - a.y) + 1.f;
+        const float r   = 0.5f * portable::hypot(b.x - a.x, b.y - a.y) + 1.f;
         bool        hit = false;
         m_segment_grid.for_each(cx, cy, r, [&](const u32 s) noexcept {
             if (not hit and
@@ -852,7 +987,8 @@ struct builder {
     static vec3 planar_axis(random_engine& rng) noexcept
     {
         const float a = rng.uniform(0.f, std::numbers::pi_v<float>);
-        return { std::cos(a), std::sin(a), 0.f };
+        return { static_cast<float>(portable::cos(a)),
+                 static_cast<float>(portable::sin(a)), 0.f };
     }
 
     /// Jittered hexagonal lattice clipped by the blade. make(x, y, cell&)
@@ -1076,7 +1212,7 @@ struct builder {
                       const float r      = 0.45f * ss;
                       stomata_grid.for_each(x, y, r, [&](const u32 i) noexcept {
                           const auto& st = m_cells[stomata[i]];
-                          if (std::hypot(st.pos.x - x, st.pos.y - y) < r)
+                          if (portable::hypot(st.pos.x - x, st.pos.y - y) < r)
                               cavity = true;
                       });
                       if (cavity)
@@ -1150,7 +1286,9 @@ struct builder {
                                           static_cast<float>(n));
                 const float a = std::fmod(static_cast<float>(k) * golden,
                                           std::numbers::pi_v<float>);
-                out.push_back({ r * std::cos(a), sign * r * std::sin(a), t });
+                out.push_back({ r * static_cast<float>(portable::cos(a)),
+                                sign * r * static_cast<float>(portable::sin(a)),
+                                t });
             }
         };
 
@@ -1201,8 +1339,8 @@ struct builder {
             cumulative.assign(pts.size(), 0.f);
             for (std::size_t i = 1; i < pts.size(); ++i)
                 cumulative[i] = cumulative[i - 1] +
-                                std::hypot(pts[i].x - pts[i - 1].x,
-                                           pts[i].y - pts[i - 1].y);
+                                portable::hypot(pts[i].x - pts[i - 1].x,
+                                                pts[i].y - pts[i - 1].y);
 
             // Do not grow cells inside the host vein at a junction.
             const float skip0  = path.start_host != none
@@ -1300,8 +1438,10 @@ struct builder {
                     const float phi = 2.f * std::numbers::pi_v<float> *
                                       static_cast<float>(m) /
                                       static_cast<float>(n_bs);
-                    const float u = rho * std::cos(phi);
-                    const float v = rho * std::sin(phi);
+                    const float u = rho *
+                                    static_cast<float>(portable::cos(phi));
+                    const float v = rho *
+                                    static_cast<float>(portable::sin(phi));
 
                     cell b;
                     b.type  = cell_type::bundle_sheath;

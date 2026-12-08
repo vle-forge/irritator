@@ -608,11 +608,27 @@ projet.
 Sur la feuille 6, la nécrose s'étend : 111 227 cellules sont mortes à
 t = 20.
 
-La génération dépend du compilateur et de ses options : la feuille 6
-générée par gcc 11 en Release (`-march=native`) et par clang en Debug a les
-mêmes cellules, mais 3 arêtes sur 3,3 millions changent de voisin. La
-simulation de la feuille générée par clang donne 111 231 cellules mortes à
-t = 20. Pour comparer deux simulations, il faut partir des mêmes fichiers.
+Ces mesures datent d'avant la génération portable (ci-dessous) : la feuille
+générée par gcc 11 en Release (`-march=native`) et par clang en Debug avait
+3 arêtes sur 3,3 millions de différentes, et celle de clang donnait 111 231
+cellules mortes à t = 20.
+
+Une graine donne maintenant la même feuille, au bit près, avec tous les
+compilateurs et toutes les plateformes :
+
+* le générateur est compilé sans contraction en FMA (`-ffp-contract=off`),
+  dont l'arrondi dépend de `-march` et du compilateur ;
+* `sin`, `cos`, `log`, `exp`, `pow` et `cbrt` sont calculés avec les seules
+  opérations `+ - * /` et `sqrt`, exactes par IEEE 754, au lieu de la
+  bibliothèque mathématique, dont le dernier bit change d'une plateforme à
+  l'autre. L'écart à la bibliothèque est de 1 à 3 ulps (41 pour `pow`,
+  10^-14^ en relatif) ;
+* le test `same-seed-same-leaf-on-every-platform` compare l'empreinte de la
+  feuille de 2 mm² à une valeur fixe, sur Linux, macOS (arm64) et Windows
+  dans la CI.
+
+Un bit de position suffit à changer le plus proche voisin d'une cellule, et
+un voisin à décaler le front de nécrose de quelques cellules.
 
 Le chargement du projet était quadratique : chacun des paramètres globaux du
 `.pirt` (3 par cellule) cherchait linéairement s'il existait déjà, et la
