@@ -2622,6 +2622,19 @@ auto project::get_parameter(const tree_node_id tn_id,
     const auto& tn_ids  = parameters.get<tree_node_id>();
     const auto& mdl_ids = parameters.get<model_id>();
 
+    // The tree node indexes the parameters of its configurable children: a
+    // project loads one parameter by cell of a large graph, and a linear
+    // search for each one makes the loading quadratic.
+    if (const auto* tn = tree_nodes.try_to_get(tn_id)) {
+        if (const auto* uid = tn->model_id_to_unique_id.get(mdl_id)) {
+            if (const auto* id = tn->parameters_ids.get(uid->sv());
+                id and parameters.exists(*id) and
+                tn_ids[get_index(*id)] == tn_id and
+                mdl_ids[get_index(*id)] == mdl_id)
+                return *id;
+        }
+    }
+
     for (const auto id : parameters) {
         const auto idx = get_index(id);
 
