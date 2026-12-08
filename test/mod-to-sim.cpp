@@ -159,7 +159,7 @@ static void simulation_component_tester(
 {
     using namespace boost::ut;
 
-    const auto temp_path = irt::temp_path_with_unlink{ "sim-compo-tester"sv };
+    const auto temp_path = irt::temp_directory{ "sim-compo-tester"sv };
 
     irt::modeling mod;
 
@@ -706,7 +706,7 @@ static wrapper_result run_wrapper(const wrapper_setup& s) noexcept
     const auto restore  = irt::scope_exit(
       [&]() noexcept { irt::on_error_callback = callback; });
 
-    const auto temp_path = irt::temp_path_with_unlink{ "wrapper-setup"sv };
+    const auto temp_path = irt::temp_directory{ "wrapper-setup"sv };
     const auto dir       = std::filesystem::path(temp_path.sv()) / "lib";
     std::filesystem::create_directories(dir);
 
@@ -1489,7 +1489,7 @@ int main()
     };
 
     "grid-3x3"_test = [] {
-        const auto temp_path = irt::temp_path_with_unlink{ "grid-33"sv };
+        const auto temp_path = irt::temp_directory{ "grid-33"sv };
 
         irt::vector<char> buffer;
 
@@ -1672,7 +1672,7 @@ int main()
     };
 
     "internal_component_io"_test = [] {
-        const auto temp_path = irt::temp_path_with_unlink{ "internal"sv };
+        const auto temp_path = irt::temp_directory{ "internal"sv };
 
         {
             irt::modeling                                                mod;
@@ -3250,7 +3250,7 @@ int main()
     };
 
     "project: a plot observation keeps its tree node link"_test = [] {
-        const auto temp_path = irt::temp_path_with_unlink{ "plot-link"sv };
+        const auto temp_path = irt::temp_directory{ "plot-link"sv };
         expect(fatal(temp_path.success()));
 
         irt::modeling mod;
@@ -3336,7 +3336,7 @@ int main()
     };
 
     "project: a global parameter initializes its model"_test = [] {
-        const auto temp_path = irt::temp_path_with_unlink{ "global-param"sv };
+        const auto temp_path = irt::temp_directory{ "global-param"sv };
         expect(fatal(temp_path.success()));
 
         irt::modeling mod;
@@ -3424,7 +3424,7 @@ int main()
     };
 
     "project: the observation files of a complete run"_test = [] {
-        const auto temp_path = irt::temp_path_with_unlink{ "obs-files"sv };
+        const auto temp_path = irt::temp_directory{ "obs-files"sv };
         expect(fatal(temp_path.success()));
 
         irt::modeling          mod;
@@ -3549,7 +3549,7 @@ int main()
         }
     };
     "project: observation files to csv"_test = [] {
-        const auto temp_path = irt::temp_path_with_unlink{ "obs-csv"sv };
+        const auto temp_path = irt::temp_directory{ "obs-csv"sv };
         expect(fatal(temp_path.success()));
 
         const auto dir      = irt::path{ temp_path.sv() };
@@ -4078,7 +4078,7 @@ int main()
     "modeling: the file status after reading the components"_test = [] {
         auto callback = std::exchange(irt::on_error_callback, nullptr);
 
-        const auto temp_path = irt::temp_path_with_unlink{ "file-status"sv };
+        const auto temp_path = irt::temp_directory{ "file-status"sv };
         const auto dir       = std::filesystem::path(temp_path.sv()) / "lib";
         std::filesystem::create_directories(dir);
 
@@ -4147,7 +4147,7 @@ int main()
     };
 
     "simulation: a wrapper runs its unobserved selections"_test = [] {
-        const auto temp_path = irt::temp_path_with_unlink{ "sim-wrapper"sv };
+        const auto temp_path = irt::temp_directory{ "sim-wrapper"sv };
         const auto dir       = std::filesystem::path(temp_path.sv()) / "lib";
         std::filesystem::create_directories(dir);
 
@@ -4322,7 +4322,7 @@ int main()
     };
 
     "files: remove a file from the disk and the library"_test = [] {
-        const auto temp_path = irt::temp_path_with_unlink{ "remove-file"sv };
+        const auto temp_path = irt::temp_directory{ "remove-file"sv };
 
         irt::modeling mod;
 

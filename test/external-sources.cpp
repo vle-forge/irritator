@@ -1654,9 +1654,7 @@ int main()
     };
 
     "external-source-write"_test = [] {
-        const auto temp_path = irt::temp_path_with_unlink{
-            "external_source"sv
-        };
+        const auto temp_path = irt::temp_directory{ "external_source"sv };
 
         {
 

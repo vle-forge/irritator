@@ -10,6 +10,7 @@
 
 #include <optional>
 #include <span>
+#include <string_view>
 #include <utility>
 
 #include <cstdio>
@@ -133,6 +134,26 @@ private:
 
     std_file  file_handle;
     file_mode mode{};
+};
+
+/// A unique directory in the temporary directory of the system, removed with
+/// its content by the destructor. @c success() is false if the directory can
+/// not be created.
+class temp_directory
+{
+public:
+    explicit temp_directory(std::string_view prefix) noexcept;
+    temp_directory(const temp_directory&)            = delete;
+    temp_directory& operator=(const temp_directory&) = delete;
+    ~temp_directory() noexcept;
+
+    bool             success() const noexcept { return not m_path.empty(); }
+    const char*      c_str() const noexcept { return m_path.c_str(); }
+    std::string_view sv() const noexcept { return m_path.sv(); }
+    const path&      get() const noexcept { return m_path; }
+
+private:
+    path m_path;
 };
 
 } // irt

@@ -71,9 +71,7 @@ int main(int argc, const char* argv[])
         cfg<override> = { .filter = argv[1] };
 
     "simulation_wrapper_lambda_injection"_test = [] {
-        const auto temp_path = irt::temp_path_with_unlink{
-            "lambda_injection"sv
-        };
+        const auto temp_path = irt::temp_directory{ "lambda_injection"sv };
 
         expect(fatal(temp_path.success()));
 
@@ -324,9 +322,7 @@ int main(int argc, const char* argv[])
     };
 
     "simulation_wrapper_single_server_queue_selects_mu"_test = [] {
-        const auto temp_path = irt::temp_path_with_unlink{
-            "single_server_queue"sv
-        };
+        const auto temp_path = irt::temp_directory{ "single_server_queue"sv };
 
         expect(fatal(temp_path.success()));
 
@@ -600,7 +596,7 @@ int main(int argc, const char* argv[])
     };
 
     "omega_b_to_delta_integration"_test = [] {
-        const auto temp_path = irt::temp_path_with_unlink{ "omega_b"sv };
+        const auto temp_path = irt::temp_directory{ "omega_b"sv };
         expect(fatal(temp_path.success()));
 
         irt::modeling          mod;
@@ -1483,7 +1479,7 @@ int main(int argc, const char* argv[])
     };
 
     "dama: the components written for the graphical interface"_test = [] {
-        const auto temp = irt::temp_path_with_unlink{ "dama-generate" };
+        const auto temp = irt::temp_directory{ "dama-generate" };
         expect(fatal(temp.success()));
         expect(fatal(generate(temp.c_str()).has_value()));
 

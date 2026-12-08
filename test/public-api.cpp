@@ -1168,6 +1168,29 @@ int main()
     };
 #endif
 
+    "temp-directory"_test = [] {
+        irt::path kept;
+        {
+            const irt::temp_directory a{ "temp-test" };
+            const irt::temp_directory b{ "temp-test" };
+            expect(fatal(a.success() and b.success()));
+            expect(a.sv() != b.sv());
+            expect(std::filesystem::is_directory(a.get().to_std_path()));
+
+            auto file = a.get();
+            file /= "content.txt";
+            auto f = irt::file::open(
+              file, irt::file_mode(irt::file_open_options::write));
+            expect(fatal(f.has_value()));
+            expect(f->close());
+
+            kept = a.get();
+        }
+
+        std::error_code ec;
+        expect(not std::filesystem::exists(kept.to_std_path(), ec));
+    };
+
     "time-limit"_test = [] {
         using td        = irt::time_domain;
         const auto nan  = td::from_real(

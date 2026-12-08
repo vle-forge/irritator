@@ -1036,7 +1036,7 @@ int main(int argc, const char* argv[])
         expect(fatal(eq(ref.pc, success)))
           << "the reference traps at " << ref.pc;
 
-        const auto temp = irt::temp_path_with_unlink{ "functional" };
+        const auto temp = irt::temp_directory{ "functional" };
         expect(fatal(temp.success()));
 
         irt::modeling mod;
@@ -1632,7 +1632,7 @@ int main(int argc, const char* argv[])
     };
 
     "memory-content-survives-a-round-trip-through-irt-files"_test = [] {
-        const auto  temp = irt::temp_path_with_unlink{ "memory-content" };
+        const auto temp = irt::temp_directory{ "memory-content" };
         expect(fatal(temp.success()));
         const std::string_view dir = temp.c_str();
 
@@ -2450,7 +2450,7 @@ int main(int argc, const char* argv[])
     };
 
     "cpu-survives-a-round-trip-through-irt-files"_test = [] {
-        const auto  temp = irt::temp_path_with_unlink{ "cpu" };
+        const auto temp = irt::temp_directory{ "cpu" };
         expect(fatal(temp.success()));
         const std::string_view dir = temp.c_str();
 
@@ -2526,7 +2526,7 @@ int main(int argc, const char* argv[])
     };
 
     "memory-observer-draws-an-area-of-a-logical-memory"_test = [] {
-        const auto temp = irt::temp_path_with_unlink{ "memory-observer" };
+        const auto temp = irt::temp_directory{ "memory-observer" };
         expect(fatal(temp.success()));
 
         // A constant source holds one chunk of values.
@@ -2618,7 +2618,7 @@ int main(int argc, const char* argv[])
     };
 
     "generate-writes-the-system-components"_test = [] {
-        const auto temp = irt::temp_path_with_unlink{ "generate" };
+        const auto temp = irt::temp_directory{ "generate" };
         expect(fatal(temp.success()));
         expect(fatal(generate(temp.c_str()).has_value()));
 
@@ -2664,7 +2664,7 @@ int main(int argc, const char* argv[])
     };
 
     "cpu-draws-on-the-screen"_test = [] {
-        const auto temp = irt::temp_path_with_unlink{ "screen" };
+        const auto temp = irt::temp_directory{ "screen" };
         expect(fatal(temp.success()));
         expect(fatal(generate(temp.c_str()).has_value()));
 
@@ -2705,7 +2705,7 @@ int main(int argc, const char* argv[])
     };
 
     "alu-8-bits-survives-a-round-trip-through-irt-files"_test = [] {
-        const auto  temp = irt::temp_path_with_unlink{ "digital-circuits" };
+        const auto temp = irt::temp_directory{ "digital-circuits" };
         expect(fatal(temp.success()));
         const std::string_view dir = temp.c_str();
 

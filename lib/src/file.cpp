@@ -8,9 +8,12 @@
 #include <irritator/macros.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <cerrno>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <span>
 #include <string_view>
@@ -519,6 +522,47 @@ std_file path::open_std_file(const char* mode) const noexcept
 #else
     return std_file(std::fopen(c_str(), mode));
 #endif
+}
+
+temp_directory::temp_directory(const std::string_view prefix) noexcept
+{
+    std::error_code ec;
+    const auto      base = std::filesystem::temp_directory_path(ec);
+    if (ec)
+        return;
+
+    // A process can create several directories at once, and several processes
+    // run the tests in parallel: the name mixes the clock, a counter and the
+    // process.
+    static std::atomic<u64> counter{ 0u };
+    const auto              stamp = static_cast<u64>(
+      std::chrono::steady_clock::now().time_since_epoch().count());
+
+    for (int attempt = 0; attempt < 16; ++attempt) {
+        const auto name      = format_n<128>("irt-{}-{:x}-{}", prefix, stamp,
+                                             counter.fetch_add(1u));
+        const auto candidate = base / name.sv();
+
+        if (std::filesystem::create_directory(candidate, ec) and not ec) {
+            const auto u8 = candidate.u8string();
+            const auto sv = std::string_view(
+              reinterpret_cast<const char*>(u8.c_str()), u8.size());
+
+            if (m_path.can_assign(sv))
+                m_path.assign(sv);
+            else
+                std::filesystem::remove(candidate, ec);
+            return;
+        }
+    }
+}
+
+temp_directory::~temp_directory() noexcept
+{
+    if (not m_path.empty()) {
+        std::error_code ec;
+        std::filesystem::remove_all(m_path.to_std_path(), ec);
+    }
 }
 
 } // namespace irt

@@ -17,45 +17,6 @@ namespace irt::dama {
 
 using namespace std::literals;
 
-scratch_directory::scratch_directory(const std::string_view prefix) noexcept
-{
-    std::error_code ec;
-    const auto      base = std::filesystem::temp_directory_path(ec);
-    if (ec)
-        return;
-
-    // A process can build several models at once: the name mixes the clock,
-    // a counter and the process.
-    static std::atomic<u64> counter{ 0u };
-    const auto              stamp = static_cast<u64>(
-      std::chrono::steady_clock::now().time_since_epoch().count());
-
-    for (int attempt = 0; attempt < 16; ++attempt) {
-        char       name[128];
-        const auto ret = fmt::format_to_n(name, sizeof(name) - 1,
-                                          "irt-{}-{:x}-{}", prefix, stamp,
-                                          counter.fetch_add(1u));
-        name[std::min(ret.size, sizeof(name) - 1)] = '\0';
-
-        const auto candidate = base / name;
-        if (std::filesystem::create_directory(candidate, ec) and not ec) {
-            m_path        = candidate;
-            const auto u8 = m_path.u8string();
-            m_string      = std::string_view(
-              reinterpret_cast<const char*>(u8.c_str()), u8.size());
-            return;
-        }
-    }
-}
-
-scratch_directory::~scratch_directory() noexcept
-{
-    if (not m_path.empty()) {
-        std::error_code ec;
-        std::filesystem::remove_all(m_path, ec);
-    }
-}
-
 /// Builds the M/M/1 model projected by the wrapper and its simulation
 /// component in the directory @a dir_id.
 supervisor_model build_supervisor(irt::modeling&           mod,
@@ -277,7 +238,7 @@ supervisor_result run_supervisor(const supervisor_config& cfg) noexcept
 {
     supervisor_result result;
 
-    const auto temp_path = scratch_directory{ "supervisor"sv };
+    const auto temp_path = irt::temp_directory{ "supervisor"sv };
     irt::fatal::ensure((temp_path.success()));
 
     irt::modeling     mod;

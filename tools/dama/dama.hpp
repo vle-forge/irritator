@@ -11,7 +11,6 @@
 
 #include <cmath>
 #include <cstdio>
-#include <filesystem>
 #include <limits>
 #include <span>
 #include <string_view>
@@ -22,24 +21,6 @@
  * burst of arrivals. The builders abort on an allocation failure, see @c
  * doc/dama-closed-loop.md. */
 namespace irt::dama {
-
-/// A unique directory in the temporary directory of the system, removed with
-/// its content by the destructor.
-class scratch_directory
-{
-public:
-    explicit scratch_directory(std::string_view prefix) noexcept;
-    scratch_directory(const scratch_directory&)            = delete;
-    scratch_directory& operator=(const scratch_directory&) = delete;
-    ~scratch_directory() noexcept;
-
-    bool        success() const noexcept { return not m_path.empty(); }
-    const char* c_str() const noexcept { return m_string.c_str(); }
-
-private:
-    std::filesystem::path m_path;
-    irt::path             m_string;
-};
 
 /// The name of an error of the experiments: category:value:name.
 using error_string = irt::small_string<96>;
@@ -194,7 +175,7 @@ inline constexpr irt::i32  marker_fusion      = 404;   //!< i2.
 /// The modeling of a variant: its top component and the temporary
 /// directory of its files.
 struct closed_loop_model {
-    scratch_directory temp_path{ std::string_view("closed-loop") };
+    irt::temp_directory temp_path{ std::string_view("closed-loop") };
     irt::modeling     mod;
     irt::component_id top = irt::undefined<irt::component_id>();
 };
