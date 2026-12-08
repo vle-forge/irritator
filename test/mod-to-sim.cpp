@@ -9,6 +9,7 @@
 #include <irritator/error.hpp>
 #include <irritator/format.hpp>
 #include <irritator/io.hpp>
+#include <irritator/modeling-helpers.hpp>
 #include <irritator/modeling.hpp>
 #include <irritator/simulation-player.hpp>
 
@@ -819,6 +820,67 @@ int main()
 
     irt::log_history   jn;
     irt::journal_scope scope;
+
+    "modeling-helpers-write-files"_test = [] {
+        const irt::temp_directory temp{ "helpers" };
+        expect(fatal(temp.success()));
+
+        irt::modeling mod;
+        const auto    reg = irt::make_registred_dir(mod, "temp", temp.sv());
+        expect(fatal(reg.has_value()));
+        const auto dir = irt::make_dir(mod, *reg, "out");
+        expect(fatal(dir.has_value()));
+
+        const auto compo = mod.ids.write([&](auto& ids) {
+            const auto id  = ids.alloc_generic_component();
+            auto&      gen = ids.generic_components.get(
+              ids.components[id].id.generic_id);
+            auto& cst = gen.alloc(irt::dynamics_type::constant);
+            gen.children_names[gen.children.get_id(cst)] = "c";
+            return id;
+        });
+
+        expect(fatal(
+          irt::save_component(mod, *dir, compo, "compo.irt").has_value()));
+
+        const irt::u8 bytes[] = { 1u, 2u, 3u, 255u };
+        const auto    bin     = mod.files.write([&](auto& fs) {
+            return fs.alloc_file(*dir, "data.bin", irt::file_type::binary_file);
+        });
+        expect(fatal(irt::write_file(mod, bin, bytes).has_value()));
+
+        int observed = 0;
+        expect(fatal(irt::save_project(mod, *dir, "project.pirt", compo, 10_t,
+                                       [&](irt::project&) -> irt::status {
+                                           ++observed;
+                                           return irt::success();
+                                       })
+                       .has_value()));
+        expect(eq(observed, 1));
+
+        auto out = temp.get();
+        out /= "out";
+        const auto root = out.to_std_path();
+        expect(std::filesystem::exists(root / "compo.irt"));
+        expect(std::filesystem::exists(root / "project.pirt"));
+
+        auto data = out;
+        data /= "data.bin";
+        auto f = irt::file::open(data,
+                                 irt::file_mode(irt::file_open_options::read));
+        expect(fatal(f.has_value()));
+        const auto content = f->read_entire_file();
+        expect(fatal(eq(content.ssize(), 4)));
+        expect(static_cast<irt::u8>(content[3]) == 255u);
+
+        irt::modeling other;
+        expect(
+          fatal(irt::make_registred_dir(other, "temp", temp.sv()).has_value()));
+        expect(fatal(other.fill_components().has_value()));
+        other.ids.read([&](const auto& ids, auto) {
+            expect(eq(ids.generic_components.ssize(), 1));
+        });
+    };
 
     "internal-component"_test = [] {
         {
