@@ -236,12 +236,12 @@ status write_file(modeling&           mod,
 /// a simulation over [0, @a end], whose observers are added by
 /// @c observe(project&) -> status.
 template<typename Observe>
-status save_project(modeling&              mod,
-                    const dir_path_id      dir,
-                    const std::string_view file,
-                    const component_id     top,
-                    const time             end,
-                    Observe&&              observe) noexcept
+expected<file_path_id> save_project(modeling&              mod,
+                                    const dir_path_id      dir,
+                                    const std::string_view file,
+                                    const component_id     top,
+                                    const time             end,
+                                    Observe&&              observe) noexcept
 {
     const auto file_id = mod.files.write([&](auto& fs) {
         return fs.alloc_file(dir, file, file_type::project_file);
@@ -251,15 +251,17 @@ status save_project(modeling&              mod,
         return make_error(modeling_errc::file_error);
 
     return mod.ids.read([&](const auto& ids, auto) {
-        return mod.files.read([&](const auto& fs, auto) -> status {
-            project pj;
-            pj.project_file = file_id;
-            pj.sim.limits.set_bound(time_domain::zero, end);
-            irt_check(pj.set(ids, fs, top));
-            irt_check(observe(pj));
+        return mod.files.read(
+          [&](const auto& fs, auto) -> expected<file_path_id> {
+              project pj;
+              pj.project_file = file_id;
+              pj.sim.limits.set_bound(time_domain::zero, end);
+              irt_check(pj.set(ids, fs, top));
+              irt_check(observe(pj));
+              irt_check(pj.save(fs, ids));
 
-            return pj.save(fs, ids);
-        });
+              return file_id;
+          });
     });
 }
 

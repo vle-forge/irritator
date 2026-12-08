@@ -1964,7 +1964,7 @@ static irt::status save_screen_project(
   const irt::dir_path_id  dir_id,
   const irt::component_id bench_id) noexcept
 {
-    return irt::save_project(
+    const auto saved = irt::save_project(
       mod, dir_id, screen_project_file, bench_id, irt::time{ 1e6 },
       [](irt::project& pj) -> irt::status {
           irt::unique_id_path path;
@@ -1987,6 +1987,8 @@ static irt::status save_screen_project(
           screen.cols    = screen_size;
           return irt::success();
       });
+
+    return saved ? irt::success() : saved.error();
 }
 
 irt::status generate(const std::string_view dir) noexcept
