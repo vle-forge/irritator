@@ -23,12 +23,18 @@ struct cell_model {
     real emission       = 7.5;  ///< production of s at full defense
     real alert_emission = 0.5;  ///< fraction of the emission in alert
     real repair         = 0.5;  ///< damage removed by s: repair·s·d
-    real alert_level    = 1.0;  ///< s above which the cell is in alert
+    /// s above which the cell is in alert. The alert stays around the attack
+    /// between 1.3 and 1.4: it reaches the whole leaf at 1.25, and from 1.45
+    /// the cells not in alert let the necrosis invade the leaf.
+    real alert_level    = 1.35;
     real defense_level  = 0.2;  ///< d above which the cell defends itself
     real death_level    = 1.0;  ///< d above which the cell dies
-    real quantum        = 1e-3; ///< dQ of the integrators s and d
+    /// dQ of the integrators s and d. With 1e-3, the integration error
+    /// decides the fate of the neighbours of the attacked cell: a contraction
+    /// in FMA kills the whole leaf. The results converge from 1e-5.
+    real quantum        = 1e-5;
     real attack_time    = 1.0;
-    real horizon        = 20.0;
+    real horizon        = 40.0; ///< the alert stops spreading near t = 40
 };
 
 constexpr cell_model values;
