@@ -382,8 +382,17 @@ d'arêtes et de cellules par composant.
 registre `system`, le modèle de cellule de `plant-pathogens-cont`
 (`CellGraph.irt`, `Automata.irt`, `CellAttack.irt`) sur une petite feuille
 attaquée sous un stomate. Les options de la feuille (`--area`, `--seed`, …)
-s'appliquent à partir de la petite feuille de l'interface : par exemple,
-`components <dossier> --area 12` écrit une feuille de 12 mm².
+s'appliquent à partir de la petite feuille de l'interface, dont la nervure
+médiane est aussi fine qu'une secondaire. Avec `--full-leaf`, elles
+s'appliquent à partir des valeurs par défaut de la CLI (feuille 6) :
+
+[source,sh]
+----
+irritator-leaf components <dossier>                      # 0,5 mm², interface
+irritator-leaf components <dossier> --area 12            # 12 mm², médiane fine
+irritator-leaf components <dossier> --full-leaf          # feuille 6, 121 mm²
+irritator-leaf components <dossier> --full-leaf --area 12
+----
 
 === Cellule
 
@@ -572,9 +581,15 @@ défense n'est pas renforcée pour l'instant. Pistes à tester :
   de modèles) demande 19 Go et 6 min pour t = 20 (mesures ci-dessous).
   Simplifier la cellule réduirait le nombre de modèles.
 
-Mesures en Release (g++-11, `-march=native`), entre la génération et la fin
-de la simulation, avec les paramètres par défaut de la CLI pour 12 mm² et la
-feuille 6 :
+Mesures en Release (g++-11, `-march=native`), du chargement du projet à la
+fin de la simulation, sur les feuilles écrites par :
+
+* 0,5 mm² : `irritator-leaf components <dossier>` ;
+* 12 mm² : `irritator-leaf components <dossier> --full-leaf --area 12` ;
+* feuille 6 : `irritator-leaf components <dossier> --full-leaf`.
+
+Les deux dernières ont une nervure médiane normale, contrairement à
+`components <dossier> --area 12`.
 
 [cols="1,1,1,1,1,1"]
 |===
