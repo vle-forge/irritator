@@ -6,9 +6,9 @@
 
 #include <irritator/format.hpp>
 #include <irritator/io.hpp>
+#include <irritator/modeling-helpers.hpp>
 
 #include <algorithm>
-#include <fstream>
 
 namespace irt::digital {
 
@@ -1806,28 +1806,12 @@ bench make_bench(irt::component_access& ids, const circuit& tested) noexcept
 irt::dir_path_id make_circuits_dir(irt::modeling&         mod,
                                    const std::string_view dir) noexcept
 {
-    return mod.files.write([&](auto& fs) {
-        const auto reg                   = fs.alloc_registred("system", 0);
-        fs.registred_paths.get(reg).path = dir;
+    const auto reg = irt::make_registred_dir(mod, "system", dir);
+    if (not reg)
+        return irt::undefined<irt::dir_path_id>();
 
-        const auto id               = fs.alloc_dir(reg);
-        fs.dir_paths.get(id).parent = reg;
-        fs.dir_paths.get(id).path   = "digital";
-
-        (void)fs.create_directories(reg);
-        (void)fs.create_directories(id);
-        return id;
-    });
-}
-
-irt::status write_program_file(const std::filesystem::path&   file,
-                               const std::span<const irt::u8> bytes) noexcept
-{
-    std::ofstream ofs(file, std::ios::binary);
-    ofs.write(reinterpret_cast<const char*>(bytes.data()),
-              static_cast<std::streamsize>(bytes.size()));
-
-    return irt::fail_if(not ofs.good(), std::errc::io_error);
+    const auto id = irt::make_dir(mod, *reg, "digital");
+    return id ? *id : irt::undefined<irt::dir_path_id>();
 }
 
 irt::status save_circuits(
@@ -1836,21 +1820,12 @@ irt::status save_circuits(
   std::initializer_list<std::pair<irt::component_id, const char*>> files)
 {
     for (const auto& [compo_id, name] : files) {
-        const auto file_id = mod.files.write([&](auto& fs) {
-            return fs.alloc_file(dir_id, name, irt::file_type::component_file);
-        });
-
-        const auto saved = mod.ids.write([&](auto& ids) {
-            const std::string_view file   = name;
+        const std::string_view file = name;
+        mod.ids.write([&](auto& ids) {
             ids.components[compo_id].name = file.substr(0, file.rfind('.'));
-            ids.component_file_paths[compo_id].file = file_id;
-            return mod.files.read([&](const auto& fs, auto) {
-                return mod.save(ids, fs, compo_id);
-            });
         });
 
-        if (not saved)
-            return saved.error();
+        irt_check(irt::save_component(mod, dir_id, compo_id, file));
     }
 
     return irt::success();
@@ -1989,57 +1964,46 @@ static irt::status save_screen_project(
   const irt::dir_path_id  dir_id,
   const irt::component_id bench_id) noexcept
 {
-    const auto file = mod.files.write([&](auto& fs) {
-        return fs.alloc_file(dir_id, screen_project_file,
-                             irt::file_type::project_file);
-    });
+    return irt::save_project(
+      mod, dir_id, screen_project_file, bench_id, irt::time{ 1e6 },
+      [](irt::project& pj) -> irt::status {
+          irt::unique_id_path path;
+          path.emplace_back("circuit");
+          path.emplace_back("memory");
+          path.emplace_back("ram");
+          const auto ram = pj.get_model_path(path);
+          if (not ram)
+              return irt::make_error(irt::project_errc::memory_observer_error);
 
-    return mod.ids.read([&](const auto& ids, auto) {
-        return mod.files.read([&](const auto& fs, auto) -> irt::status {
-            irt::project pj;
-            pj.project_file = file;
-            pj.sim.limits.set_bound(irt::time_domain::zero, irt::time{ 1e6 });
-            irt_check(pj.set(ids, fs, bench_id));
+          if (not pj.memory_observers.reserve(1))
+              return irt::make_error(irt::project_errc::memory_error);
 
-            irt::unique_id_path path;
-            path.emplace_back("circuit");
-            path.emplace_back("memory");
-            path.emplace_back("ram");
-            const auto ram = pj.get_model_path(path);
-            if (not ram)
-                return irt::make_error(
-                  irt::project_errc::memory_observer_error);
-
-            if (not pj.memory_observers.reserve(1))
-                return irt::make_error(irt::project_errc::memory_error);
-
-            auto& screen   = pj.alloc_memory_observer();
-            screen.name    = "screen";
-            screen.tn_id   = ram->first;
-            screen.mdl_id  = ram->second;
-            screen.address = screen_address;
-            screen.rows    = screen_size;
-            screen.cols    = screen_size;
-
-            return pj.save(fs, ids);
-        });
-    });
+          auto& screen   = pj.alloc_memory_observer();
+          screen.name    = "screen";
+          screen.tn_id   = ram->first;
+          screen.mdl_id  = ram->second;
+          screen.address = screen_address;
+          screen.rows    = screen_size;
+          screen.cols    = screen_size;
+          return irt::success();
+      });
 }
 
 irt::status generate(const std::string_view dir) noexcept
 {
     irt::modeling mod;
     const auto    dir_id = make_circuits_dir(mod, dir);
-    const auto    path   = std::filesystem::path(dir) / "digital";
+    if (irt::is_undefined(dir_id))
+        return irt::make_error(irt::modeling_errc::directory_error);
 
-    irt_check(write_program_file(path / demo_program_file, demo_program()));
-    irt_check(write_program_file(path / screen_program_file, screen_program()));
     const auto files = mod.files.write([&](auto& fs) {
         return std::array{ fs.alloc_file(dir_id, demo_program_file,
                                          irt::file_type::binary_file),
                            fs.alloc_file(dir_id, screen_program_file,
                                          irt::file_type::binary_file) };
     });
+    irt_check(irt::write_file(mod, files[0], demo_program()));
+    irt_check(irt::write_file(mod, files[1], screen_program()));
 
     const auto compo = mod.ids.write([&](auto& ids) {
         const auto fa      = make_full_adder(ids);

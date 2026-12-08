@@ -9,7 +9,6 @@
 #include <irritator/modeling.hpp>
 
 #include <array>
-#include <filesystem>
 #include <initializer_list>
 #include <optional>
 #include <span>
@@ -517,14 +516,10 @@ constexpr irt::real clock_period = 2.0;
 
 bench make_bench(irt::component_access& ids, const circuit& tested) noexcept;
 
-/** The directory @c dir/digital of the circuits, created if needed. */
+/** The directory @c dir/digital of the circuits, created if needed, or an
+ * undefined identifier on failure. */
 irt::dir_path_id make_circuits_dir(irt::modeling&         mod,
                                    const std::string_view dir) noexcept;
-
-/** Writes the bytes of a program in a .bin file, as an assembler does: a
- * binary file source reads one byte per value from a .bin file. */
-irt::status write_program_file(const std::filesystem::path&   file,
-                               const std::span<const irt::u8> bytes) noexcept;
 
 /** Saves the components in the directory @c dir_id, in the order of their
  * dependencies: a file references the files of its children. */
