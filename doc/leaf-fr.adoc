@@ -1,0 +1,404 @@
+= irritator-leaf – graphe cellulaire 3D d'une feuille d'_Arabidopsis thaliana_
+:toc:
+:stem: latexmath
+
+Générateur procédural d'un graphe à l'échelle cellulaire : un nœud par cellule,
+une arête non orientée par contact entre deux cellules. La sortie est au format
+`.dot` lisible par le parseur d'Irritator, avec un attribut `class` qui désigne
+le composant Irritator de chaque type cellulaire.
+
+Le code est dans `tools/leaf` :
+
+[cols="1,3"]
+|===
+| Fichier | Rôle
+
+| `leaf.hpp`, `leaf.cpp` | la bibliothèque `libirritator-leaf` : paramètres,
+génération (`irt::leaf::leaf_graph::generate`), écriture `.dot` et `.csv`.
+| `components.cpp` | les composants de l'interface graphique
+(`irt::leaf::generate`).
+| `main.cpp` | l'outil en ligne de commande `irritator-leaf`.
+|===
+
+Les tests sont dans `test/leaf.cpp` (`test-leaf`).
+
+== Utilisation
+
+[source,sh]
+----
+cmake --build build --target irritator-leaf
+./build/tools/leaf/irritator-leaf -o leaf.dot --csv leaf.csv --class-prefix "reg:dir:"
+./build/tools/leaf/irritator-leaf components <dossier>
+----
+
+`irritator-leaf --help` liste toutes les options. Une feuille 6 complète
+(~785 000 cellules, ~3,3 M arêtes) est générée en ~0,7 s et écrite en ~0,4 s
+en Release (`.dot` de ~200 Mo, ~125 Mo avec `--minimal`). `--area 12` donne
+~104 000 cellules. Les statistiques de la feuille (cellules par type, longueur
+de nervures, stomates placés) sont écrites sur la sortie d'erreur.
+
+La sous-commande `components` écrit les composants de l'interface graphique
+(voir <<composants>>) ; la construction l'exécute pour remplir les composants
+système de l'interface (cible `leaf-components`).
+
+== Modèle
+
+Repère en micromètres : `x` en travers du limbe (nervure médiane en `x = 0`),
+`y` de la base vers l'apex, `z` de la face abaxiale vers la face adaxiale.
+
+Couches, de bas en haut ::
+épiderme abaxial (12 µm) → mésophylle lacuneux (3 couches de 28 µm) →
+mésophylle palissadique (55 µm) → épiderme adaxial (14 µm). Chaque couche est
+un réseau hexagonal perturbé (`jitter`), découpé par le contour du limbe ; les
+voisins du réseau donnent les contacts dans la couche.
+
+Contour du limbe ::
+demi-largeur `W/2 · sin(π u^a)^b` avec `u = y/L`, dimensionnée pour la surface
+demandée (`--area`, `--ratio`).
+
+Nervation ::
+. nervure médiane (1°) de la base à l'apex ;
+. nervures secondaires (2°) brochidodromes : chacune part de la médiane,
+  rejoint la marge et remonte en boucle jusqu'à la suivante ;
+. nervures mineures (3° et plus) par lancer de fléchettes : un point éloigné de
+  toute nervure est relié à la plus proche et, sauf avec la probabilité
+  `free_ending_probability`, à la nervure qui lui fait face (fermeture d'une
+  aréole) ; sinon il reste une terminaison libre. Le seuil de distance décroît
+  jusqu'à la densité de nervation cible (3,06 mm/mm²). Les croisements sont
+  interdits.
+
+Faisceaux vasculaires ::
+le long de chaque nervure, des sections successives de cellules cylindriques :
+xylème dans le demi-disque adaxial, phloème dans le demi-disque abaxial
+(spirale de Vogel), entourés d'un anneau de gaine périvasculaire. Les cellules
+du mésophylle qui recoupent un faisceau sont retirées.
+
+Stomates ::
+placés au hasard sur l'épiderme avec la règle d'espacement d'une cellule (deux
+stomates ne sont jamais voisins), jamais au-dessus des nervures 1° et 2°
+(cellules épidermiques allongées). Un stomate est un seul nœud (paire de
+cellules de garde). Une cavité sous-stomatique retire la cellule lacuneuse
+située sous chaque stomate abaxial. Le placement aléatoire avec cette règle
+sature vers 23 % des sites (~158 mm⁻² avec un espacement de 40 µm). Sur une
+petite feuille, les nervures 1° et 2°, de largeur fixe, couvrent une plus
+grande part de l'épiderme et le plafond baisse ; un avertissement le signale.
+
+Contacts entre tissus ::
+entre couches superposées (k plus proches voisins dans le plan), gaine ↔
+xylème/phloème de la même nervure, gaine ↔ mésophylle (ou épiderme le long de
+la médiane), jonctions entre nervures (xylème ↔ xylème, phloème ↔ phloème,
+gaine ↔ gaine). Le xylème et le phloème ne touchent jamais directement le
+mésophylle. La connexité est vérifiée par un parcours en largeur ; une petite
+composante isolée serait rattachée à la composante principale par sa cellule
+la plus proche (aucune avec les valeurs par défaut).
+
+== Algorithme
+
+La génération part uniquement des `parameters` (surface, forme, épaisseurs,
+espacements, densités, nervures, graine) et produit quatre tableaux : les
+cellules, les arêtes, les chemins de nervures et leurs points. Elle enchaîne
+sept étapes ; chacune lit le résultat des précédentes et n'y revient pas.
+
+[cols="1,2,2"]
+|===
+| Étape | Part de | Produit
+
+| 1. `valid` | les paramètres | refus si une valeur est hors bornes
+(`std::errc::invalid_argument`)
+| 2. `make_blade` | surface, rapport longueur / largeur, position de la plus
+grande largeur, rondeur | le contour du limbe (`L`, `W`, exposants `a`, `b`)
+| 3. `build_veins` | le contour | la nervation : polylignes 2D (chemins,
+segments) et leur grille spatiale
+| 4. `build_tissues` | le contour et la nervation | les cellules des couches
+(épidermes, lacuneux, palissadique), les arêtes dans chaque couche, les
+stomates
+| 5. `build_vascular` | la nervation | les cellules du xylème, du phloème et de
+la gaine, leurs arêtes le long et autour de chaque nervure, les jonctions à
+raccorder
+| 6. `connect` | toutes les cellules | les arêtes entre couches, entre gaine et
+tissus, entre nervures
+| 7. `finalize` | toutes les arêtes | arêtes triées et uniques, graphe connexe,
+statistiques
+|===
+
+=== Hasard et reproductibilité
+
+Un seul générateur xoshiro256** (initialisé par splitmix64 à partir de la
+graine) est tiré dans un ordre fixe : nervures mineures, puis chaque couche de
+bas en haut (et les stomates de chaque épiderme juste après lui). Le générateur
+et les tirages uniformes sont codés dans `leaf.cpp`, sans
+`std::*_distribution` : une graine donne la même suite de nombres avec toutes
+les bibliothèques standard. Les derniers chiffres des flottants peuvent
+cependant changer avec les options du compilateur (contraction en FMA par
+exemple), ce qui peut déplacer une cellule d'un côté d'un seuil.
+
+Modifier l'ordre des étapes ou ajouter un tirage change toute la feuille d'une
+graine donnée.
+
+=== Numérotation
+
+Les cellules sont numérotées dans l'ordre de création, qui suit les étapes :
+
+. épiderme abaxial (couche 0) ;
+. lacuneux, couches 1 à n ;
+. palissadique (couche n + 1) ;
+. épiderme adaxial (couche n + 2) ;
+. pour chaque chemin de nervure, dans l'ordre de création des nervures
+  (médiane, secondaires, mineures) : les sections de xylème et de phloème, puis
+  les anneaux de gaine (couche `vascular_layer` = 255).
+
+`cell::group` vaut la couche pour un tissu et l'indice du chemin pour une
+cellule vasculaire : c'est ce qui permet de reconnaître « la même nervure ».
+
+=== 2. Contour du limbe
+
+La demi-largeur à la hauteur `y` est stem:[h(y) = \frac{W}{2}\sin(\pi u^a)^b]
+avec stem:[u = y / L]. L'exposant stem:[a = \ln 0{,}5 / \ln p] place le maximum
+de largeur à la position relative `p` (`widest_position`) ; `b` est la rondeur
+(< 1 : base et apex plus pleins).
+
+L'intégrale stem:[I = \int_0^1 \sin(\pi u^a)^b\,du] est calculée par la méthode
+du point milieu (4 096 points). Avec `r` le rapport longueur / largeur et `A` la
+surface, stem:[A = W \cdot L \cdot I = r W^2 I], d'où stem:[W = \sqrt{A / (r I)}]
+et stem:[L = r W]. La surface effective du limbe est ensuite remesurée sur ce
+contour et sert de référence pour les densités.
+
+Un point `(x, y)` est dans le limbe avec une marge `m` si stem:[|x| + m < h(y)].
+
+=== 3. Nervation
+
+Les nervures sont des polylignes du plan `(x, y)` ; leurs segments sont rangés
+dans une grille uniforme de 200 µm (`segment_grid`) qui répond aux questions
+« quelle nervure est la plus proche ? », « ce segment en coupe-t-il un autre ? »
+et « ce point est-il dans le tube d'une nervure ? ». Chaque chemin retient son
+ordre (1, 2, 3) et les chemins hôtes de ses deux extrémités (`start_host`,
+`end_host`, `none` pour une terminaison libre).
+
+. *Médiane* : la droite `x = 0`, de la base à 97 % de la longueur, découpée en
+  points tous les ~200 µm. C'est le chemin 0.
+. *Secondaires* : `secondary_pairs` paires, une de chaque côté, de départs
+  régulièrement répartis entre 8 % et 70 % de la longueur. Chacune est une
+  courbe de Bézier quadratique (25 points) de la médiane vers 80 % de la
+  demi-largeur, puis suit la marge à 80 % de la demi-largeur, tous les 150 µm,
+  jusqu'au sommet de la secondaire suivante (boucle brochidodrome). La dernière
+  rejoint la pointe de la médiane. Hôtes : la médiane au départ, la secondaire
+  suivante (ou la médiane) à l'arrivée.
+. *Mineures* : lancer de fléchettes avec un rayon d'exclusion `rmin` qui part
+  de 450 µm et est multiplié par 0,85 à chaque tour, tant que la longueur
+  totale n'atteint pas `vein_length_density × surface` et que `rmin ≥ 60 µm`.
+  À chaque tour, environ stem:[30 \cdot A / (\pi r_{min}^2)] essais :
+.. tirer un point `P` dans le limbe (marge 40 µm) ;
+.. chercher la nervure la plus proche `Q1` à moins de `4 rmin` ; rejeter si
+   elle est à moins de `rmin` (zone déjà irriguée) ;
+.. relier `Q1` à `P` par deux segments dont le milieu est décalé
+   perpendiculairement (±15 %) pour éviter les lignes droites ; rejeter en cas
+   de croisement avec une nervure existante ;
+.. avec la probabilité `1 − free_ending_probability`, prolonger vers la
+   nervure la plus proche `Q2` située devant `P` (cône de ±60° autour de la
+   direction `Q1 → P`, à moins de `3 |Q1P|`), si ce prolongement ne croise
+   rien : l'aréole est fermée ; sinon `P` est une terminaison libre ;
+.. ajouter le chemin (ordre 3) ; il devient lui-même un hôte possible pour les
+   suivants, ce qui produit les ordres supérieurs.
+
+La nervation ne dépend que du contour : c'est elle qui découpe ensuite les
+tissus.
+
+=== 4. Couches de tissus
+
+Chaque couche est un réseau hexagonal (pas `s`, lignes espacées de
+stem:[s\sqrt{3}/2], une ligne sur deux décalée de `s/2`) dont l'origine est
+tirée au hasard, puis chaque site est perturbé de ±`jitter · s`. Un site hors
+du limbe (marge `s/4`) est ignoré ; sinon une fonction propre à la couche
+décide s'il porte une cellule et la remplit. Les six voisins du réseau
+hexagonal entre sites occupés deviennent les arêtes de la couche.
+
+Les couches sont construites de bas en haut :
+
+. *Épiderme abaxial* (`z` = milieu de la couche). Une cellule située au-dessus
+  d'une nervure 1° ou 2° (distance au segment inférieure au rayon de la nervure
+  plus `s/2`) est allongée le long de la nervure (`elongated_tabular`) ; les
+  autres sont lobées, d'axe aléatoire.
+. *Stomates abaxiaux* : les cellules de la couche sont parcourues dans un ordre
+  aléatoire (mélange de Fisher-Yates) ; une cellule devient stomate si elle
+  n'est pas allongée et si aucun de ses voisins (liste d'adjacence construite à
+  partir des arêtes de la couche) n'est déjà un stomate. On s'arrête à la
+  densité cible × surface. Le stomate remplace la cellule épidermique : même
+  nœud, mêmes arêtes.
+. *Lacuneux*, couches 1 à n : la hauteur de chaque cellule est tirée entre 35 %
+  et 65 % de l'épaisseur de la couche. Un site est vide si :
+  ** il tombe dans les espaces aériens (probabilité `spongy_airspace`) ;
+  ** il recoupe le tube d'une nervure (distance 3D à l'axe de la nervure, placé
+     à la hauteur `m_vein_z`, inférieure au rayon de la nervure plus `0,2 s`) ;
+  ** dans la première couche, il est à moins de `0,45 s` d'un stomate abaxial
+     (cavité sous-stomatique ; les stomates sont rangés dans une grille de
+     100 µm).
+. *Palissadique* : une couche de colonnes verticales, vidée de la même façon
+  autour des nervures.
+. *Épiderme adaxial* et ses stomates, comme la face abaxiale.
+
+La hauteur des nervures `m_vein_z` est la limite entre le lacuneux et le
+palissadique : épaisseur de l'épiderme abaxial + n × épaisseur d'une couche
+lacuneuse.
+
+=== 5. Faisceaux vasculaires
+
+Pour chaque ordre de nervure, la section est calculée une fois :
+
+* *Brins* : `xylem_strands` positions dans le demi-disque supérieur et
+  `phloem_strands` dans le demi-disque inférieur, sur une spirale de Vogel
+  (rayon stem:[r\sqrt{(k + 0{,}5)/n}], angle `k ×` angle d'or ramené dans
+  `[0, π]`), dans le disque intérieur à la gaine.
+* *Contacts dans la section* : chaque brin touche ses trois plus proches
+  voisins ; les paires sont triées et dédoublonnées.
+
+Puis, pour chaque chemin de nervure, on parcourt sa longueur d'arc :
+
+. on retire aux deux extrémités le rayon de la nervure hôte, pour ne pas faire
+  pousser de cellules à l'intérieur de celle-ci ; un chemin trop court
+  (moins d'un quart de cellule) est ignoré ;
+. *xylème et phloème* : la longueur utile est découpée en sections de longueur
+  ~`cell_length`. Au milieu de chaque section, on calcule le point de la
+  polyligne et sa tangente ; la section de brins est placée dans le plan
+  perpendiculaire (normale horizontale × hauteur `z`). Arêtes : chaque brin à
+  son homologue de la section précédente (une file de cellules le long de la
+  nervure) et les paires de contact de la section ;
+. *gaine* : même principe avec des anneaux de `sheath_cells` cellules au rayon
+  moyen de la gaine, de longueur ~`sheath_length`. Arêtes : chaque cellule à
+  son homologue de l'anneau précédent et à ses deux voisines dans l'anneau ;
+. les cellules de la première et de la dernière section d'un chemin qui a un
+  hôte sont mémorisées comme *jonctions* (cellule, chemin hôte), à raccorder à
+  l'étape suivante.
+
+=== 6. Contacts entre tissus
+
+Toutes les cellules sont rangées dans une grille de 30 µm (`point_grid`,
+stockage CSR) qui sert aux recherches des k plus proches voisins avec un
+filtre.
+
+. *Couches superposées* : pour chaque paire de couches adjacentes, chaque
+  cellule de la couche la plus fine (plus petit espacement) est reliée à ses k
+  plus proches cellules de l'autre couche, distance mesurée dans le plan :
+  k = 3 et rayon `0,75 s` si les espacements sont égaux, k = 2 et rayon
+  `0,6 (s1 + s2)` sinon. Une cellule de la couche grossière restée sans lien
+  est reliée à la plus proche de la couche fine (rayon doublé).
+. *Gaine* : chaque cellule de gaine est reliée aux 2 cellules de xylème ou de
+  phloème les plus proches *de la même nervure* (`group`), et aux 3 cellules
+  non vasculaires les plus proches (mésophylle, ou épiderme autour de la
+  médiane, qui occupe presque toute l'épaisseur du limbe). C'est la seule
+  voie entre les tissus et le faisceau : le xylème et le phloème ne touchent
+  jamais le mésophylle.
+. *Jonctions* : chaque cellule de jonction est reliée à la cellule la plus
+  proche *du même type* dans la nervure hôte (xylème ↔ xylème, phloème ↔
+  phloème, gaine ↔ gaine). Si l'hôte est trop loin, on cherche dans un rayon
+  1,5 fois plus grand dans n'importe quelle autre nervure.
+
+=== 7. Finalisation
+
+. Les arêtes `(a, b)` sont toujours écrites avec `a < b`, puis triées et
+  dédoublonnées : les contacts trouvés deux fois (par exemple dans les deux
+  sens) ne comptent qu'une fois.
+. Les composantes connexes sont calculées par parcours en largeur sur une
+  liste d'adjacence CSR. Toute composante autre que la plus grande est
+  rattachée à celle-ci par une arête de sa première cellule vers la cellule la
+  plus proche de la composante principale (rayon de recherche doublé à partir
+  de 40 µm). Le nombre de composantes et d'arêtes de réparation est donné
+  dans les statistiques (une seule composante, aucune réparation avec les
+  valeurs par défaut).
+. Les statistiques sont calculées : cellules par type, nombre d'arêtes,
+  dimensions et épaisseur du limbe.
+
+== Format de sortie
+
+[source,dot]
+----
+strict graph leaf {
+  0 [class="reg:dir:epidermis.irt", pos="-1.83,10.97,6.00", area="15.40",
+     shape="elongated_tabular", size="72.00,24.00,10.80",
+     axis="0.000,1.000,0.000", volume="15297.5", layer="0"];
+  0 -- 1;
+}
+----
+
+[cols="1,3"]
+|===
+| Attribut | Rôle
+
+| `class` | `préfixe + nom + suffixe`, à faire correspondre au chemin
+`registre:dossier:fichier.irt` du composant dans le projet Irritator
+(`--class-prefix`, `--class TYPE=NOM`, `--class-suffix`).
+| `pos` | centre de la cellule (µm ou mm avec `--unit mm`).
+| `area` | rayon de la sphère de même volume ; Irritator l'utilise comme
+demi-taille du nœud.
+| `shape`, `size`, `axis`, `volume`, `layer` | géométrie pour Unreal Engine ou
+l'analyse ; ignorés par Irritator (avertissement borné). `size.x` est mesuré
+le long de `axis`. Retirés par `--minimal`.
+|===
+
+Le fichier `--csv` reprend la géométrie de chaque cellule (une ligne par
+cellule) pour construire les maillages dans Unreal Engine.
+
+Types (`class`) : `epidermis`, `stomata`, `palisade`, `spongy`,
+`bundle_sheath`, `xylem`, `phloem`.
+
+== Calibrage
+
+Les valeurs par défaut visent la feuille 6 à 21 jours après initiation
+(Tolleter et al. 2024, _The Arabidopsis leaf quantitative atlas_, Quantitative
+Plant Biology, d'après Wuyts et al. 2010, 2012) : 121 mm², 37 cm de nervures,
+~764 000 cellules.
+
+[cols="2,1,1"]
+|===
+| | Atlas (feuille 6) | irritator-leaf (défaut)
+
+| Cellules épidermiques | 183 000 | 174 147 (un nœud par stomate)
+| Cellules photosynthétiques (mésophylle + gaine) | 295 000 | 321 446
+| Cellules des nervures (xylème + phloème) | 286 000 | 289 690
+| Total | ~764 000 | 785 283
+| Longueur de nervures | 37 cm | 37,0 cm
+|===
+
+Les épaisseurs de couches, espacements cellulaires, densités stomatiques et
+nombres de cellules par section de nervure sont des ordres de grandeur à
+calibrer sur les images du LIPME.
+
+== Chargement dans Irritator
+
+`irt::parse_dot_buffer` relit la feuille 6 complète (785 283 nœuds,
+3 319 475 arêtes) en 2,2 s pour 620 Mo, et `graph_component::build_cache`
+en construit les enfants et les connexions en 0,3 s.
+
+Dans un graphe `strict`, les arêtes en double sont retirées après la
+lecture ; dans un graphe non strict, elles sont conservées.
+
+Le test `dot-parser-reads-the-leaf` de `test/leaf.cpp` relit une petite feuille
+écrite avec `--class-prefix "temp:leafcells:"` et vérifie le nombre de nœuds,
+d'arêtes et de cellules par composant.
+
+[[composants]]
+== Composants de l'interface graphique
+
+`irritator-leaf components <dossier>` écrit dans `<dossier>/leaf`, avec le
+registre `system` :
+
+* sept composants génériques, un par type cellulaire (`epidermis.irt`, …,
+  `phloem.irt`), avec un modèle de diffusion simple à remplacer par le modèle
+  de la cellule :
+** un port d'entrée `n` de type somme (la somme des voisins) et un port de
+   sortie `n` ;
+** stem:[X' = 0{,}1 \sum X_{voisins} - X] : un `qss3_wsum_2` alimente un
+   `qss3_integrator` `X` observable et configurable, dont la sortie va au port
+   `n` ;
+** `X` vaut 1 au départ dans les stomates (point d'entrée d'un pathogène) et 0
+   ailleurs ;
+* `leaf.dot` : une petite feuille de 0,5 mm² (nervure médiane aussi fine
+  qu'une secondaire, 2 paires de secondaires, ~6 700 cellules) dont les nœuds
+  désignent ces composants (`system:leaf:<type>.irt`) ;
+* `leaf.irt` : un composant graphe de type `dot-file` sur `leaf.dot`, dont les
+  ports de même nom (`n`) des cellules voisines sont reliés ;
+* `leaf.pirt` : un projet d'horizon 10 qui trace `X` pour le premier stomate et
+  ses voisins.
+
+Le `leaf.dot` écrit par le composant graphe est au format d'Irritator : il
+garde `pos`, `area` et le composant de chaque nœud, mais pas les attributs de
+géométrie.
