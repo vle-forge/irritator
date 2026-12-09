@@ -159,6 +159,27 @@ struct camera {
     }
 };
 
+/// The number of values of @a sorted kept when a value closer than @a gap to
+/// the last kept value is dropped: the number of lines of a grid holding these
+/// coordinates.
+constexpr std::size_t count_separated(const std::span<const float> sorted,
+                                      const float                  gap) noexcept
+{
+    if (sorted.empty())
+        return 0;
+
+    std::size_t count = 1;
+    auto        kept  = sorted.front();
+    for (const auto value : sorted.subspan(1)) {
+        if (value - kept >= gap) {
+            kept = value;
+            ++count;
+        }
+    }
+
+    return count;
+}
+
 /// The number of columns of the most square grid holding @c count cells.
 constexpr std::uint32_t grid_columns(const std::uint32_t count) noexcept
 {

@@ -59,7 +59,9 @@ struct events {
  *   between compact nodes;
  * - @c layout_column(node) returning an @c int places the node, in the grid
  *   layout, in a column on the left (negative) or on the right (positive) of
- *   the grid, for example the ports of a component.
+ *   the grid, for example the ports of a component;
+ * - @c link_count() returning the number of links lets the editor hide the
+ *   links when too many are visible, without walking them.
  */
 template<typename A>
 concept graph_adapter = requires(A         a,
@@ -80,7 +82,8 @@ concept graph_adapter = requires(A         a,
  * A DEVS graph editor drawn directly in the ImGui draw list. The cost of a
  * frame depends on the visible nodes and links: the others are only tested
  * against the viewport. Under a zoom of one, the nodes are drawn without
- * their widgets.
+ * their widgets; a node of a few pixels is a rectangle without ports, and the
+ * nodes smaller than a pixel cell are drawn once per cell.
  */
 class editor
 {
@@ -114,6 +117,14 @@ public:
     /// Centers and zooms the camera on all the nodes at the next frame.
     void request_fit() noexcept { m_fit_requested = true; }
 
+    /// Centers the next frame on the world point @a world at the zoom @a zoom,
+    /// clamped to [min_zoom, max_zoom].
+    void look_at(const ImVec2 world, const float zoom) noexcept
+    {
+        m_look_at       = look_at_request{ world, zoom };
+        m_fit_requested = false;
+    }
+
     /// Places the nodes on a square grid at the next frame, whose cell is
     /// the largest node with a margin. The frame returns @c nodes_moved.
     void request_grid_layout() noexcept { m_placement = placement::grid; }
@@ -146,6 +157,18 @@ public:
 
     bool show_minimap = true;
 
+    /// Over this number of links estimated in the viewport, the links are not
+    /// drawn: they would only fill the screen.
+    u32 max_visible_links = 50000;
+
+    /// @return true if the last frame hid the links (see @c
+    /// max_visible_links).
+    bool links_hidden() const noexcept { return m_links_hidden; }
+
+    /// To call when the adapter moves nodes itself: the minimap of a large
+    /// graph is computed again only then.
+    void positions_changed() noexcept { m_minimap_dirty = true; }
+
     /// No link can be created or deleted, the nodes can be moved.
     bool read_only = false;
 
@@ -170,6 +193,11 @@ private:
     };
 
     enum class drag_type : u8 { none, nodes, box, link };
+
+    struct look_at_request {
+        ImVec2 world;
+        float  zoom;
+    };
 
     static constexpr const char* item_menu_id = "##node-editor-item-menu";
 
@@ -277,6 +305,16 @@ private:
     template<graph_adapter A>
     void draw_minimap(A& adapter) noexcept;
 
+    template<graph_adapter A>
+    void update_minimap(A& adapter) noexcept;
+
+    template<graph_adapter A>
+    ImU32 title_color(A& adapter, u32 node, bool selected) const noexcept;
+
+    /// Marks the pixel cell of the screen point @a p. @return false if the cell
+    /// was already marked or is out of the canvas.
+    bool mark_cell(ImVec2 p) noexcept;
+
     vector<node_cache> m_cache;
     vector<u8>         m_node_selected;
     vector<u32>        m_selected_nodes;
@@ -284,6 +322,21 @@ private:
     vector<u32>        m_visible;
     vector<ImVec2>     m_layout_centers;
     vector<ImVec2>     m_layout_moves;
+
+    // One byte per pixel cell of the canvas: the tiny nodes drawn this frame.
+    static constexpr float cell_pixels = 3.f;
+    vector<u8>             m_cells;
+    u32                    m_cells_columns = 0;
+    u32                    m_cells_rows    = 0;
+
+    // The minimap of a large graph: the world bounds and a grid of the cells
+    // holding a node, computed when the nodes move.
+    static constexpr u32 minimap_cells       = 128;
+    static constexpr u32 minimap_exact_nodes = 4096;
+    rect<ImVec2>         m_minimap_world;
+    vector<u8>           m_minimap_occupied;
+    bool                 m_minimap_dirty = true;
+    bool                 m_links_hidden  = false;
 
     enum class placement : u8 { none, grid, force };
 
@@ -310,6 +363,8 @@ private:
     float m_saved_work_max_x    = 0.f;
     float m_saved_content_max_x = 0.f;
 
+    std::optional<look_at_request> m_look_at;
+
     bool m_fit_requested      = true;
     bool m_background_hovered = false;
     bool m_minimap_hovered    = false;
@@ -324,10 +379,12 @@ events editor::show(const char* str_id, A& adapter) noexcept
     if (begin_canvas(str_id, adapter.node_count())) {
         if (m_placement == placement::grid) {
             grid_layout(adapter);
+            m_minimap_dirty = true;
             m_placement     = placement::none;
             m_fit_requested = true;
             ev.nodes_moved  = true;
         } else if (m_placement == placement::force) {
+            m_minimap_dirty = true;
             if (force_layout(adapter)) {
                 m_placement    = placement::none;
                 ev.nodes_moved = true;
@@ -340,12 +397,21 @@ events editor::show(const char* str_id, A& adapter) noexcept
             m_fit_requested = false;
         }
 
-        draw_grid();
-        draw_links(adapter);
+        if (m_look_at) {
+            m_camera.zoom = std::clamp(m_look_at->zoom, min_zoom, max_zoom);
+            m_camera.scrolling.x = (m_canvas.max.x - m_canvas.min.x) * 0.5f -
+                                   m_look_at->world.x * m_camera.zoom;
+            m_camera.scrolling.y = (m_canvas.max.y - m_canvas.min.y) * 0.5f -
+                                   m_look_at->world.y * m_camera.zoom;
+            m_look_at.reset();
+        }
 
+        draw_grid();
+
+        const auto node_count = adapter.node_count();
         m_visible.clear();
         const auto viewport = m_canvas;
-        for (u32 i = 0, e = adapter.node_count(); i != e; ++i) {
+        for (u32 i = 0; i != node_count; ++i) {
             const auto p    = m_camera.to_screen(m_canvas.min,
                                                  adapter.position(i));
             const auto size = extent(adapter, i);
@@ -356,6 +422,27 @@ events editor::show(const char* str_id, A& adapter) noexcept
             if (overlaps(r, viewport))
                 m_visible.push_back(i);
         }
+
+        m_links_hidden = false;
+        if constexpr (requires { adapter.link_count(); }) {
+            const auto visible_links = static_cast<double>(
+                                         adapter.link_count()) *
+                                       static_cast<double>(m_visible.size()) /
+                                       static_cast<double>(
+                                         std::max(node_count, u32{ 1 }));
+            m_links_hidden = visible_links >
+                             static_cast<double>(max_visible_links);
+        }
+
+        if (not m_links_hidden)
+            draw_links(adapter);
+
+        m_cells_columns = static_cast<u32>(
+          (m_canvas.max.x - m_canvas.min.x) / cell_pixels + 1.f);
+        m_cells_rows = static_cast<u32>(
+          (m_canvas.max.y - m_canvas.min.y) / cell_pixels + 1.f);
+        m_cells.resize(static_cast<sz>(m_cells_columns) * m_cells_rows);
+        std::ranges::fill(m_cells, u8{ 0 });
 
         // The selected nodes are drawn last to stay over the others.
         for (const auto i : m_visible)
@@ -571,6 +658,19 @@ void editor::draw_links(A& adapter) noexcept
           out_node, adapter.input_count(out_node), out_port);
         const auto to = input_pin(
           m_camera.to_screen(m_canvas.min, adapter.position(in_node)), in_port);
+
+        // A curve of a few pixels is a segment: its tessellation only costs.
+        if (tangent < 2.f * cell_pixels) {
+            if (not overlaps(make_rect(from, to), m_canvas))
+                return;
+
+            if (std::abs(from.x - to.x) >= 1.f or
+                std::abs(from.y - to.y) >= 1.f)
+                draw_straight_link(from, to, selected, -1.f);
+
+            return;
+        }
+
         const auto b = make_link_bezier(from, to, tangent);
 
         if (not overlaps(bounds(b), m_canvas))
@@ -625,8 +725,59 @@ void editor::draw_compact_node(A&          adapter,
 }
 
 template<graph_adapter A>
+ImU32 editor::title_color(A&         adapter,
+                          const u32  node,
+                          const bool selected) const noexcept
+{
+    if constexpr (requires { adapter.title_color(node, selected); })
+        return adapter.title_color(node, selected);
+    else
+        return ImGui::GetColorU32(selected ? ImGuiCol_TitleBgActive
+                                           : ImGuiCol_TitleBg);
+}
+
+template<graph_adapter A>
 void editor::draw_node(A& adapter, const u32 node) noexcept
 {
+    const auto node_selected = is_selected(node);
+    const auto top_left      = m_camera.to_screen(m_canvas.min,
+                                                  adapter.position(node));
+    const auto world_size    = extent(adapter, node);
+    const auto screen        = ImVec2(world_size.x * m_camera.zoom,
+                                      world_size.y * m_camera.zoom);
+    const auto bottom_right  = ImVec2(top_left.x + screen.x,
+                                      top_left.y + screen.y);
+
+    if (m_mouse_enabled and
+        contains(rect<ImVec2>{ top_left,
+                               ImVec2(top_left.x + std::max(screen.x, 1.f),
+                                      top_left.y + std::max(screen.y, 1.f)) },
+                 ImGui::GetIO().MousePos))
+        m_hovered_node = node;
+
+    // Under a pixel cell, one rectangle by cell draws all the nodes it holds.
+    if (screen.x < cell_pixels and screen.y < cell_pixels and
+        not node_selected) {
+        if (mark_cell(top_left))
+            ImGui::GetWindowDrawList()->AddRectFilled(
+              top_left,
+              ImVec2(top_left.x + cell_pixels, top_left.y + cell_pixels),
+              title_color(adapter, node, false));
+        return;
+    }
+
+    // Under the height of two lines of text, the ports and the title are
+    // unreadable: a rectangle of the title color.
+    if (screen.y < ImGui::GetFontSize() * 2.f) {
+        auto* dl = ImGui::GetWindowDrawList();
+        dl->AddRectFilled(top_left, bottom_right,
+                          title_color(adapter, node, node_selected));
+        if (node_selected)
+            dl->AddRect(top_left, bottom_right,
+                        ImGui::GetColorU32(ImGuiCol_ButtonActive), 0.f, 0, 2.f);
+        return;
+    }
+
     if (const auto size = compact_size(adapter, node)) {
         draw_compact_node(adapter, node, *size);
         return;
@@ -813,6 +964,8 @@ void editor::handle_mouse(A& adapter, events& ev) noexcept
                 pos.y += dy;
             }
             m_drag_moved = m_drag_moved or dx != 0.f or dy != 0.f;
+            if (dx != 0.f or dy != 0.f)
+                m_minimap_dirty = true;
         } else {
             ev.nodes_moved = ev.nodes_moved or m_drag_moved;
             m_drag         = drag_type::none;
@@ -893,13 +1046,9 @@ void editor::handle_mouse(A& adapter, events& ev) noexcept
 }
 
 template<graph_adapter A>
-void editor::draw_minimap(A& adapter) noexcept
+void editor::update_minimap(A& adapter) noexcept
 {
-    const auto n      = adapter.node_count();
-    m_minimap_hovered = false;
-
-    if (n == 0)
-        return;
+    const auto n = adapter.node_count();
 
     auto world = rect<ImVec2>{ adapter.position(0), adapter.position(0) };
     for (u32 i = 0; i != n; ++i) {
@@ -910,6 +1059,52 @@ void editor::draw_minimap(A& adapter) noexcept
         world.max.x  = std::max(world.max.x, p.x + s.x);
         world.max.y  = std::max(world.max.y, p.y + s.y);
     }
+    m_minimap_world = world;
+
+    m_minimap_occupied.resize(minimap_cells * minimap_cells);
+    std::ranges::fill(m_minimap_occupied, u8{ 0 });
+
+    const auto cw = std::max(world.max.x - world.min.x, 1.f) /
+                    static_cast<float>(minimap_cells);
+    const auto ch = std::max(world.max.y - world.min.y, 1.f) /
+                    static_cast<float>(minimap_cells);
+    const auto to_cell = [](const float v, const float size) noexcept {
+        return std::min(static_cast<u32>(std::max(v / size, 0.f)),
+                        minimap_cells - 1u);
+    };
+
+    for (u32 i = 0; i != n; ++i) {
+        const auto p = adapter.position(i);
+        const auto s = extent(adapter, i);
+
+        for (auto y  = to_cell(p.y - world.min.y, ch),
+                  ye = to_cell(p.y + s.y - world.min.y, ch);
+             y <= ye; ++y)
+            for (auto x  = to_cell(p.x - world.min.x, cw),
+                      xe = to_cell(p.x + s.x - world.min.x, cw);
+                 x <= xe; ++x)
+                m_minimap_occupied[y * minimap_cells + x] = 1;
+    }
+
+    m_minimap_dirty = false;
+}
+
+template<graph_adapter A>
+void editor::draw_minimap(A& adapter) noexcept
+{
+    const auto n      = adapter.node_count();
+    m_minimap_hovered = false;
+
+    if (n == 0)
+        return;
+
+    // A large graph is summarized by the cells of a grid: its nodes would cost
+    // a rectangle each at every frame.
+    const auto exact = n <= minimap_exact_nodes;
+    if (exact or m_minimap_dirty)
+        update_minimap(adapter);
+
+    auto world = m_minimap_world;
 
     const auto canvas_w = m_canvas.max.x - m_canvas.min.x;
     const auto canvas_h = m_canvas.max.y - m_canvas.min.y;
@@ -946,13 +1141,40 @@ void editor::draw_minimap(A& adapter) noexcept
     dl->AddRectFilled(map.min, map.max,
                       ImGui::GetColorU32(ImGuiCol_WindowBg, 0.8f));
 
-    for (u32 i = 0; i != n; ++i) {
-        const auto p = adapter.position(i);
-        const auto s = extent(adapter, i);
-        dl->AddRectFilled(to_map(p), to_map(ImVec2(p.x + s.x, p.y + s.y)),
-                          ImGui::GetColorU32(is_selected(i)
-                                               ? ImGuiCol_TitleBgActive
-                                               : ImGuiCol_TitleBg));
+    if (exact) {
+        for (u32 i = 0; i != n; ++i) {
+            const auto p = adapter.position(i);
+            const auto s = extent(adapter, i);
+            dl->AddRectFilled(to_map(p), to_map(ImVec2(p.x + s.x, p.y + s.y)),
+                              ImGui::GetColorU32(is_selected(i)
+                                                   ? ImGuiCol_TitleBgActive
+                                                   : ImGuiCol_TitleBg));
+        }
+    } else {
+        const auto cell = ImVec2(
+          std::max(m_minimap_world.max.x - m_minimap_world.min.x, 1.f) /
+            static_cast<float>(minimap_cells),
+          std::max(m_minimap_world.max.y - m_minimap_world.min.y, 1.f) /
+            static_cast<float>(minimap_cells));
+        const auto color = ImGui::GetColorU32(ImGuiCol_TitleBg);
+
+        for (u32 y = 0; y != minimap_cells; ++y)
+            for (u32 x = 0; x != minimap_cells; ++x)
+                if (m_minimap_occupied[y * minimap_cells + x]) {
+                    const auto w = ImVec2(
+                      m_minimap_world.min.x + static_cast<float>(x) * cell.x,
+                      m_minimap_world.min.y + static_cast<float>(y) * cell.y);
+                    dl->AddRectFilled(
+                      to_map(w), to_map(ImVec2(w.x + cell.x, w.y + cell.y)),
+                      color);
+                }
+
+        for (const auto i : m_selected_nodes) {
+            const auto p = adapter.position(i);
+            const auto s = extent(adapter, i);
+            dl->AddRectFilled(to_map(p), to_map(ImVec2(p.x + s.x, p.y + s.y)),
+                              ImGui::GetColorU32(ImGuiCol_TitleBgActive));
+        }
     }
 
     dl->AddRect(to_map(view.min), to_map(view.max),

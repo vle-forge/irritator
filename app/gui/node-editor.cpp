@@ -59,6 +59,7 @@ bool editor::begin_canvas(const char* str_id, const u32 node_count) noexcept
     if (m_cache.size() != node_count) {
         m_cache.resize(node_count);
         m_node_selected.resize(node_count, u8{ 0 });
+        m_minimap_dirty = true;
     }
 
     m_hovered_node.reset();
@@ -272,7 +273,29 @@ void editor::reset() noexcept
     clear_selection();
     m_cache.clear();
     m_node_selected.clear();
-    m_drag = drag_type::none;
+    m_drag          = drag_type::none;
+    m_minimap_dirty = true;
+}
+
+bool editor::mark_cell(const ImVec2 p) noexcept
+{
+    const auto x = (p.x - m_canvas.min.x) / cell_pixels;
+    const auto y = (p.y - m_canvas.min.y) / cell_pixels;
+
+    if (x < 0.f or y < 0.f)
+        return false;
+
+    const auto cx = static_cast<u32>(x);
+    const auto cy = static_cast<u32>(y);
+    if (cx >= m_cells_columns or cy >= m_cells_rows)
+        return false;
+
+    auto& cell = m_cells[static_cast<sz>(cy) * m_cells_columns + cx];
+    if (cell)
+        return false;
+
+    cell = 1;
+    return true;
 }
 
 } // namespace irt::node_editor
