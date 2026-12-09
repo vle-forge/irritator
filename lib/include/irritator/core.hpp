@@ -2379,7 +2379,8 @@ struct output_port {
      * model are remove, all @c block_node empty are remove and if @c
      * output_port::connection have free space, we merge nodes from @c
      * output_port::next linked list. The @c Function is called with
-     * `(model&, const node&, args...)`. */
+     * `(model*, const node&, args...)`: the model is @c nullptr for a node of
+     * a sum port, which does not depend on a destination model. */
     template<typename Function, typename... Args>
     void for_each(data_array<model, model_id>&           models,
                   data_array<block_node, block_node_id>& nodes,
@@ -2890,6 +2891,9 @@ public:
                      int          port_src,
                      const model& dst,
                      int          port_dst) const noexcept;
+    /// Removes a connection from @a src to @a dst. For a destination of a sum
+    /// port, the source leaves the sum for all its destinations: its last
+    /// message no longer counts from the next sum.
     void disconnect(model& src,
                     int    port_src,
                     model& dst,
@@ -2925,24 +2929,47 @@ public:
     /// @a source of the sum port @a sum, after its first destination.
     status connect_sum(model& src, int port_src, u32 sum, u32 source) noexcept;
 
+    /// Adds a source to the sum port @a sum, the last allocated one, and
+    /// connects the output port @a port_src of @a src to it. The new source
+    /// counts for zero until its first message.
+    status add_sum_source(model& src, int port_src, u32 sum) noexcept;
+
+    /// Calls @a fn with `(model&, port, args...)` for each destination of the
+    /// output port @a port: every destination of a sum port for its nodes.
     template<typename Function, typename... Args>
     void for_each(const output_port_id& port,
                   Function&&            fn,
                   Args&&... args) const noexcept
     {
+        for_each_node(port, [&](const node& elem) noexcept {
+            if (elem.sum == node::no_sum) {
+                if (auto* mdl = models.try_to_get(elem.model))
+                    std::invoke(fn, *mdl, elem.port_index, args...);
+                return;
+            }
+
+            const auto& sp = sum_ports[sum_inputs[elem.sum].port];
+            for (const auto& d :
+                 std::span(sum_destinations.data() + sp.first_destination,
+                           sp.destinations))
+                if (auto* mdl = models.try_to_get(d.mdl))
+                    std::invoke(fn, *mdl, static_cast<int>(d.port), args...);
+        });
+    }
+
+    /// Calls @a fn with each @c node of the output port @a port, the nodes of
+    /// the sum ports included.
+    template<typename Function>
+    void for_each_node(const output_port_id& port, Function&& fn) const noexcept
+    {
         if (auto* y = output_ports.try_to_get(port)) {
             for (const auto& elem : y->connections)
-                if (auto* mdl = models.try_to_get(elem.model))
-                    std::invoke(std::forward<Function>(fn), *mdl,
-                                elem.port_index, std::forward<Args>(args)...);
+                fn(elem);
 
             for (const auto* block = nodes.try_to_get(y->next); block;
                  block             = nodes.try_to_get(block->next))
                 for (const auto& elem : block->nodes)
-                    if (auto* mdl = models.try_to_get(elem.model))
-                        std::invoke(std::forward<Function>(fn), *mdl,
-                                    elem.port_index,
-                                    std::forward<Args>(args)...);
+                    fn(elem);
         }
     }
 
@@ -12659,8 +12686,11 @@ void output_port::for_each(data_array<model, model_id>&           models,
                            Args&&... args) noexcept
 {
     for (auto it = connections.begin(); it != connections.end();) {
-        if (model* mdl = models.try_to_get(it->model)) {
-            std::invoke(fn, *mdl, *it, args...);
+        if (it->sum != node::no_sum) {
+            std::invoke(fn, nullptr, *it, args...);
+            ++it;
+        } else if (model* mdl = models.try_to_get(it->model)) {
+            std::invoke(fn, mdl, *it, args...);
             ++it;
         } else {
             connections.swap_pop_back(it);
@@ -12673,8 +12703,11 @@ void output_port::for_each(data_array<model, model_id>&           models,
          block       = nodes.try_to_get(block->next)) {
 
         for (auto it = block->nodes.begin(); it != block->nodes.end();) {
-            if (model* mdl = models.try_to_get(it->model)) {
-                std::invoke(fn, *mdl, *it, args...);
+            if (it->sum != node::no_sum) {
+                std::invoke(fn, nullptr, *it, args...);
+                ++it;
+            } else if (model* mdl = models.try_to_get(it->model)) {
+                std::invoke(fn, mdl, *it, args...);
                 ++it;
             } else {
                 block->nodes.swap_pop_back(it);

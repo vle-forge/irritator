@@ -74,6 +74,52 @@ status simulation::make_watched_lambda(model& mdl) noexcept
     });
 }
 
+/// The third order polynomials of the inputs, advanced to @a t, summed as in
+/// @c abstract_sum.
+static message sum_of_inputs(const std::span<const sum_input> inputs,
+                             const time                       t) noexcept
+{
+    message sum{};
+
+    for (const auto& in : inputs) {
+        const auto e = time_domain::to_real(t - in.t);
+
+        sum[0] += in.value[0] + in.value[1] * e + in.value[2] * e * e;
+        sum[1] += in.value[1] + 2 * in.value[2] * e;
+        sum[2] += in.value[2];
+    }
+
+    return sum;
+}
+
+/// The third order polynomial @a m advanced by @a e.
+static message advance_polynomial(const message& m, const real e) noexcept
+{
+    return { m[0] + m[1] * e + m[2] * e * e, m[1] + 2 * m[2] * e, m[2] };
+}
+
+/// The source @a input leaves its sum port: it counts for zero.
+static void release_sum_input(simulation& sim, const u32 input) noexcept
+{
+    auto&      in = sim.sum_inputs[input];
+    auto&      sp = sim.sum_ports[in.port];
+    const auto t  = sim.current_time();
+
+    if (sp.is_incremental()) {
+        const auto previous = advance_polynomial(
+          in.value, time_domain::to_real(t - in.t));
+        sp.total   = advance_polynomial(sp.total,
+                                        time_domain::to_real(t - sp.total_t));
+        sp.total_t = t;
+        for (int k = 0; k < 3; ++k)
+            sp.total[k] -= previous[k];
+        ++sp.updates;
+    }
+
+    in.value = message{};
+    in.t     = t;
+}
+
 void simulation::deallocate(model_id id) noexcept
 {
     auto* mdl = models.try_to_get(id);
@@ -84,6 +130,13 @@ void simulation::deallocate(model_id id) noexcept
     unobserve(*mdl);
 
     dispatch(*mdl, [this]<typename Dynamics>(Dynamics& dyn) {
+        if constexpr (has_output_port<Dynamics>)
+            for (const auto port : dyn.y)
+                for_each_node(port, [this](const node& n) noexcept {
+                    if (n.sum != node::no_sum)
+                        release_sum_input(*this, n.sum);
+                });
+
         this->do_deallocate<Dynamics>(dyn);
     });
 
@@ -157,6 +210,43 @@ expected<u32> simulation::alloc_sum_port(const model& dst,
     return *sum;
 }
 
+status simulation::add_sum_source(model&    src,
+                                  const int port_src,
+                                  const u32 sum) noexcept
+{
+    if (std::cmp_greater_equal(sum, sum_ports.size()))
+        return make_error(simulation_errc::connection_incompatible);
+
+    auto& sp = sum_ports[sum];
+    if (sp.first + sp.count != sum_inputs.size() or
+        std::cmp_greater_equal(sum_inputs.size(), node::no_sum))
+        return make_error(simulation_errc::connection_container_full);
+
+    if (not sum_inputs.emplace_back(
+          sum_input{ .value = message{}, .t = current_time(), .port = sum }))
+        return make_error(simulation_errc::connection_container_full);
+
+    const bool was_incremental = sp.is_incremental();
+    ++sp.count;
+
+    if (auto ret = connect_sum(src, port_src, sum, sp.count - 1u); not ret) {
+        --sp.count;
+        sum_inputs.pop_back();
+        return ret;
+    }
+
+    // The total of an incremental sum starts from the sources.
+    if (not was_incremental and sp.is_incremental()) {
+        const auto t = current_time();
+        sp.total     = sum_of_inputs(
+          std::span(sum_inputs.data() + sp.first, sp.count), t);
+        sp.total_t = t;
+        sp.updates = 0;
+    }
+
+    return success();
+}
+
 status simulation::connect_sum(model&    src,
                                const int port_src,
                                const u32 sum,
@@ -170,15 +260,20 @@ status simulation::connect_sum(model&    src,
     const auto  destinations = std::span(
       sum_destinations.data() + sp.first_destination, sp.destinations);
 
+    const sum_destination* first = nullptr;
     for (const auto& d : destinations) {
-        auto* dst = models.try_to_get(d.mdl);
-        if (not dst or not is_ports_compatible(src, port_src, *dst, d.port))
-            return make_error(simulation_errc::connection_incompatible);
+        if (auto* dst = models.try_to_get(d.mdl)) {
+            if (not is_ports_compatible(src, port_src, *dst, d.port))
+                return make_error(simulation_errc::connection_incompatible);
+            if (not first)
+                first = &d;
+        }
     }
 
-    // The node names the first destination: the connection stays valid while
-    // this model lives.
-    const auto& first = destinations.front();
+    // The node names a destination for the readers of the connections; the
+    // delivery only uses its sum input.
+    const auto dst_mdl  = first ? first->mdl : undefined<model_id>();
+    const auto dst_port = first ? first->port : i8{ 0 };
 
     return dispatch(src, [&]<typename Dynamics>(Dynamics& dyn) -> status {
         if constexpr (has_output_port<Dynamics>) {
@@ -186,7 +281,7 @@ status simulation::connect_sum(model&    src,
                 return make_error(simulation_errc::connection_incompatible);
 
             return connect(dyn.y[port_src],
-                           node(first.mdl, first.port, sp.first + source));
+                           node(dst_mdl, dst_port, sp.first + source));
         }
 
         return make_error(simulation_errc::connection_incompatible);
@@ -260,13 +355,34 @@ void simulation::disconnect(model& src,
                             model& dst,
                             int    port_dst) noexcept
 {
+    const auto dst_id = models.get_id(dst);
+
+    // A node of a sum port reaches all the destinations of the sum port.
+    const auto matches = [&](const node& n) noexcept {
+        if (n.sum == node::no_sum)
+            return n.model == dst_id and n.port_index == port_dst;
+
+        const auto& sp = sum_ports[sum_inputs[n.sum].port];
+        return std::ranges::any_of(
+          std::span(sum_destinations.data() + sp.first_destination,
+                    sp.destinations),
+          [&](const sum_destination& d) noexcept {
+              return d.mdl == dst_id and d.port == port_dst;
+          });
+    };
+
+    const auto release = [&](const node& n) noexcept {
+        if (n.sum != node::no_sum)
+            release_sum_input(*this, n.sum);
+    };
+
     dispatch(src, [&]<typename Dynamics>(Dynamics& dyn) noexcept {
         if constexpr (has_output_port<Dynamics>) {
             if (auto* y = output_ports.try_to_get(dyn.y[port_src])) {
                 for (auto it = y->connections.begin();
                      it != y->connections.end();) {
-                    if (it->model == models.get_id(dst) and
-                        it->port_index == port_dst) {
+                    if (matches(*it)) {
+                        release(*it);
                         y->connections.swap_pop_back(it);
                         return;
                     } else {
@@ -282,8 +398,8 @@ void simulation::disconnect(model& src,
                     auto connection_deleted = false;
                     for (auto it = block->nodes.begin();
                          it != block->nodes.end();) {
-                        if (it->model == models.get_id(dst) &&
-                            it->port_index == port_dst) {
+                        if (matches(*it)) {
+                            release(*it);
                             block->nodes.swap_pop_back(it);
                             connection_deleted = true;
                             break;
@@ -406,30 +522,6 @@ status simulation::finalize() noexcept
     return success();
 }
 
-/// The third order polynomials of the inputs, advanced to @a t, summed as in
-/// @c abstract_sum.
-static message sum_of_inputs(const std::span<const sum_input> inputs,
-                             const time                       t) noexcept
-{
-    message sum{};
-
-    for (const auto& in : inputs) {
-        const auto e = time_domain::to_real(t - in.t);
-
-        sum[0] += in.value[0] + in.value[1] * e + in.value[2] * e * e;
-        sum[1] += in.value[1] + 2 * in.value[2] * e;
-        sum[2] += in.value[2];
-    }
-
-    return sum;
-}
-
-/// The third order polynomial @a m advanced by @a e.
-static message advance_polynomial(const message& m, const real e) noexcept
-{
-    return { m[0] + m[1] * e + m[2] * e * e, m[1] + 2 * m[2] * e, m[2] };
-}
-
 status simulation::run() noexcept
 {
     debug::ensure(time_domain::is_finite(t.load()));
@@ -544,9 +636,9 @@ status simulation::run() noexcept
         if (not y)
             continue;
 
-        y->for_each(models, nodes, [&](model& mdl, const node& n) {
-            if (n.sum == node::no_sum)
-                deliver(mdl, n.model, n.port_index, i);
+        y->for_each(models, nodes, [&](model* mdl, const node& n) {
+            if (mdl)
+                deliver(*mdl, n.model, n.port_index, i);
             else
                 receive_sum_input(n.sum, active_output_messages[i]);
         });
