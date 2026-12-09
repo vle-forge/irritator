@@ -11,6 +11,8 @@
 #include <irritator/modeling-helpers.hpp>
 #include <irritator/modeling.hpp>
 
+#include <algorithm>
+#include <bit>
 #include <optional>
 #include <utility>
 
@@ -973,6 +975,8 @@ static auto make_tree_leaf(project_to_simulation&          sc,
         sc.pj.parameters.get<model_id>(param_id) = new_mdl_id;
 
         sc.pj.parameters.get<parameter>(param_id).copy_from(new_mdl);
+        sc.pj.parameters.get<project::built_parameter>(param_id)
+          .value = sc.pj.parameters.get<parameter>(param_id);
         parent.parameters_ids.set(name_str(uid), param_id);
     }
 
@@ -2680,6 +2684,23 @@ void project::apply_parameter(const global_parameter_id id) noexcept
     const auto mdl_id = parameters.get<model_id>(id);
     if (sim.models.try_to_get(mdl_id))
         sim.parameters[get_index(mdl_id)] = parameters.get<parameter>(id);
+}
+
+bool project::is_parameter_changed(const global_parameter_id id) const noexcept
+{
+    if (not parameters.exists(id))
+        return false;
+
+    const auto& p     = parameters.get<parameter>(id);
+    const auto& built = parameters.get<built_parameter>(id).value;
+
+    // Bit by bit: a NaN equals itself and -0 differs from 0.
+    for (sz i = 0; i < std::size(p.reals); ++i)
+        if (std::bit_cast<u64>(p.reals[i]) !=
+            std::bit_cast<u64>(built.reals[i]))
+            return true;
+
+    return not std::ranges::equal(p.integers, built.integers);
 }
 
 auto project::head() const noexcept -> component_id { return m_head; }

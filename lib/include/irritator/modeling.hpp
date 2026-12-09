@@ -1430,14 +1430,24 @@ public:
     /// simulation: the next initialization of the simulation uses it.
     void apply_parameter(const global_parameter_id id) noexcept;
 
+    /// @return true if the global parameter @c id differs, bit by bit, from
+    /// the parameter the project build gave to its model: only these are
+    /// saved.
+    bool is_parameter_changed(const global_parameter_id id) const noexcept;
+
+    /// The parameter of a model just after the project build.
+    struct built_parameter {
+        parameter value;
+    };
+
     id_data_array<void,
                   global_parameter_id,
                   allocator<new_delete_memory_resource>,
                   name_str,
                   tree_node_id, //!< model's parent
                   model_id,     //!< model to parametrize
-                  parameter     //!< Default parameter
-                  >
+                  parameter,    //!< Default parameter
+                  built_parameter>
       parameters;
 
     using show_in_output = bool;

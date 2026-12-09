@@ -633,6 +633,26 @@ int main()
         expect(fatal(temp.success()));
         expect(fatal(leaf::generate(temp.sv()).has_value()));
 
+        // The cells keep the parameters of their components: the project
+        // file writes none of them.
+        {
+            auto f = irt::file::open(
+              path_in(path_in(temp.get(), "leaf"), "leaf.pirt"),
+              irt::file_mode(irt::file_open_options::read));
+            expect(fatal(f.has_value()));
+            const auto bytes = f->read_entire_file();
+            const auto text  = std::string_view(bytes.data(), bytes.size());
+            const auto first = text.find(R"("parameters")");
+            const auto last  = text.find(R"("observations")");
+            expect(fatal(first < last and last != std::string_view::npos));
+            const auto  params = text.substr(first, last - first);
+            std::size_t count  = 0;
+            for (auto p = params.find(R"("access")"); p != params.npos;
+                 p      = params.find(R"("access")", p + 1))
+                ++count;
+            expect(eq(count, 0u)) << params;
+        }
+
         irt::modeling mod;
         mod.files.write([&](auto& fs) {
             const auto reg                   = fs.alloc_registred("system", 0);
