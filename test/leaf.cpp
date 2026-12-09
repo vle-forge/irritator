@@ -18,6 +18,8 @@
 #include <bit>
 #include <cmath>
 #include <cstdio>
+#include <memory>
+#include <string>
 #include <string_view>
 
 namespace {
@@ -72,6 +74,70 @@ irt::u64 fingerprint(const irt::leaf::leaf_graph& g) noexcept
         mix((irt::u64{ e.a } << 32) | e.b);
 
     return h;
+}
+
+/// Replaces the only @a from of the file @a p by @a to.
+bool edit_file(const irt::path&       p,
+               const std::string_view from,
+               const std::string_view to) noexcept
+{
+    std::string text;
+    {
+        auto f = irt::file::open(p,
+                                 irt::file_mode(irt::file_open_options::read));
+        if (not f)
+            return false;
+        const auto bytes = f->read_entire_file();
+        text.assign(bytes.data(), bytes.size());
+    }
+
+    const auto pos = text.find(from);
+    if (pos == std::string::npos or
+        text.find(from, pos + 1) != std::string::npos)
+        return false;
+    text.replace(pos, from.size(), to);
+
+    auto f = irt::file::open(p, irt::file_mode(irt::file_open_options::write));
+    return f.has_value() and
+           std::fwrite(text.data(), 1, text.size(), f->to_file()) ==
+             text.size() and
+           f->close();
+}
+
+/// Replaces every @a from of the file @a p by @a to.
+bool edit_file_all(const irt::path&       p,
+                   const std::string_view from,
+                   const std::string_view to) noexcept
+{
+    std::string text;
+    {
+        auto f = irt::file::open(p,
+                                 irt::file_mode(irt::file_open_options::read));
+        if (not f)
+            return false;
+        const auto bytes = f->read_entire_file();
+        text.assign(bytes.data(), bytes.size());
+    }
+
+    std::size_t n = 0;
+    for (auto pos = text.find(from); pos != std::string::npos;
+         pos      = text.find(from, pos + to.size())) {
+        text.replace(pos, from.size(), to);
+        ++n;
+    }
+
+    auto f = irt::file::open(p, irt::file_mode(irt::file_open_options::write));
+    return n > 0 and f.has_value() and
+           std::fwrite(text.data(), 1, text.size(), f->to_file()) ==
+             text.size() and
+           f->close();
+}
+
+irt::path path_in(const irt::path& dir, const std::string_view name) noexcept
+{
+    auto ret = dir;
+    ret /= name;
+    return ret;
 }
 
 } // namespace
@@ -424,6 +490,142 @@ int main()
         expect(eq(r[1].first, 1) and eq(r[1].second, 1.0));
         expect(eq(r[0].second, 0.0));
         expect(eq(r[2].first, 2) and eq(r[2].second, 0.0));
+    };
+
+    // The leaf publishes the dead cells and the sum of s with two packs by
+    // port name; a generic component above the leaf counts the deaths and
+    // quantizes the sum.
+    "aggregates-of-the-leaf"_test = [] {
+        const auto temp = irt::temp_directory{ "leaf-aggregates" };
+        expect(fatal(temp.success()));
+        expect(fatal(leaf::generate(temp.sv()).has_value()));
+
+        const auto dir = path_in(temp.get(), "leaf");
+        expect(fatal(edit_file(
+          path_in(dir, "leaf.irt"), R"("type":"graph")",
+          R"("y":[{"name":"dead","type":"classic","x":0.0,"y":0.0},)"
+          R"({"name":"total","type":"sum","x":0.0,"y":0.0}],"type":"graph")")));
+        expect(fatal(edit_file(
+          path_in(dir, "leaf.irt"), R"("connections":[])",
+          R"("connections":[)"
+          R"({"type":"output-pack","port":"dead","child-port":"n"},)"
+          R"({"type":"output-pack","port":"total","child-port":"m"}])")));
+
+        constexpr std::string_view top = R"({"name":"top",
+"colors":[1.0,1.0,1.0,1.0],"type":"simple","children":[
+{"id":0,"x":0.0,"y":0.0,"name":"leaf","configurable":false,
+ "observable":false,"type":"component","component-type":"graph",
+ "path":"system","directory":"leaf","file":"leaf.irt"},
+{"id":1,"x":0.0,"y":0.0,"name":"deaths","configurable":false,
+ "observable":true,"type":"counter","dynamics":{}},
+{"id":2,"x":0.0,"y":0.0,"name":"total","configurable":false,
+ "observable":true,"type":"qss3_quantizer","dynamics":{"step":1.0}},
+{"id":3,"x":0.0,"y":0.0,"name":"levels","configurable":false,
+ "observable":true,"type":"counter","dynamics":{}}],
+"connections":[
+{"type":"internal","source":0,"port-source":"dead","destination":1,
+ "port-destination":0},
+{"type":"internal","source":0,"port-source":"total","destination":2,
+ "port-destination":0},
+{"type":"internal","source":2,"port-source":0,"destination":3,
+ "port-destination":0}]})";
+        {
+            auto f = irt::file::open(
+              path_in(dir, "top.irt"),
+              irt::file_mode(irt::file_open_options::write));
+            expect(fatal(f.has_value()));
+            expect(fatal(std::fwrite(top.data(), 1, top.size(), f->to_file()) ==
+                         top.size()));
+            expect(fatal(f->close()));
+        }
+
+        // The project starts from top: the cells are under its child "leaf".
+        const auto pirt = path_in(dir, "leaf.pirt");
+        expect(fatal(edit_file(pirt, R"("component-type": "graph")",
+                               R"("component-type": "simple")")));
+        expect(fatal(edit_file(pirt, R"("component-file": "leaf.irt")",
+                               R"("component-file": "top.irt")")));
+        expect(
+          fatal(edit_file_all(pirt, R"(["root", )", R"(["root", "leaf", )")));
+
+        irt::modeling mod;
+        mod.files.write([&](auto& fs) {
+            const auto reg                   = fs.alloc_registred("system", 0);
+            fs.registred_paths.get(reg).path = temp.c_str();
+        });
+        expect(fatal(mod.fill_components().has_value()));
+
+        auto pj = std::make_unique<irt::project>();
+        mod.ids.read([&](const auto& ids, auto) {
+            mod.files.read([&](const auto& fs, auto) {
+                for (const auto& f : fs.file_paths)
+                    if (f.path.sv() == "leaf.pirt")
+                        pj->project_file = fs.file_paths.get_id(f);
+                expect(fatal(pj->load(fs, ids).has_value()));
+            });
+        });
+
+        pj->sim.limits.set_bound(irt::time_domain::zero,
+                                 irt::time_domain::from_real(6.0));
+        expect(fatal(pj->simulation_init(mod).has_value()));
+
+        auto run = irt::status{ irt::success() };
+        do {
+            run = pj->sim.run();
+        } while (run and not pj->sim.current_time_expired());
+        expect(fatal(run.has_value()));
+
+        int dead = 0;
+        for (const auto& mdl : pj->sim.models) {
+            if (mdl.type != irt::dynamics_type::hsm_wrapper)
+                continue;
+            const auto& w = irt::get_dyn<irt::hsm_wrapper>(mdl);
+            dead += pj->sim.hsms.get(w.id)
+                      .states[w.exec.current_state]
+                      .is_terminal();
+        }
+
+        const auto model_of = [&](const char* name) -> const irt::model& {
+            irt::unique_id_path path;
+            path.emplace_back(name);
+            const auto mdl = pj->get_model_path(path);
+            expect(fatal(mdl.has_value()));
+            return pj->sim.models.get(mdl->second);
+        };
+
+        const auto& deaths = irt::get_dyn<irt::counter>(model_of("deaths"));
+        const auto& total  = irt::get_dyn<irt::qss3_quantizer>(
+          model_of("total"));
+        const auto& levels = irt::get_dyn<irt::counter>(model_of("levels"));
+
+        // Every child with a port "n": the dying cells and the attack node,
+        // which sends the infection once.
+        expect(dead > 1);
+        expect(eq(deaths.event_number, dead + 1));
+
+        const auto t   = pj->sim.current_time();
+        double     sum = 0.0;
+        for (int k = 0, missing = 0; missing < 16; ++k) {
+            irt::unique_id_path path;
+            path.emplace_back("leaf");
+            path.emplace_back(fmt::format("{}", k));
+            path.emplace_back("s");
+            const auto mdl = pj->get_model_path(path);
+            if (not mdl) {
+                ++missing;
+                continue;
+            }
+            const auto& m = pj->sim.models.get(mdl->second);
+            sum += irt::get_dyn<irt::qss3_integrator>(m)
+                     .observation(t, t - m.tl)
+                     .value;
+        }
+
+        // The level is within a quantum of the sum of s, plus the QSS error of
+        // the cells.
+        expect(sum > 10.0);
+        expect(std::abs(total.level - sum) < 1.5) << total.level << sum;
+        expect(levels.event_number >= static_cast<irt::i64>(sum));
     };
 
     "components-of-the-graphical-interface"_test = [] {
