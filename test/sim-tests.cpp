@@ -1503,6 +1503,130 @@ ut::suite<"irt::simulation scheduler"> scheduler_suite = [] {
           expect(same(dump(again), end, "large sum port after a snapshot"));
       };
 
+    "a sum port follows the edition of its sources and destinations"_test = [] {
+        simulation sim;
+        expect(sim.grow_models_to(16) >> ut::fatal);
+
+        auto& k1 = sim.alloc<counter>();
+        auto& k2 = sim.alloc<counter>();
+
+        // Sources 1, 2 and 4 at t = 0, 8 at t = 1.
+        const auto constant = [&](const double value, const double offset) {
+            auto& c = sim.alloc<irt::constant>();
+            sim.parameters[get_index(sim.get_id(c))].clear().set_constant(
+              value, offset);
+            return sim.get_id(c);
+        };
+        const model_id c[] = { constant(1, 0), constant(2, 0), constant(4, 0),
+                               constant(8, 1) };
+
+        auto sum = sim.alloc_sum_port(4);
+        expect(sum.has_value() >> ut::fatal);
+        expect(sim.add_sum_destination(*sum, get_model(k1), 0).has_value() >>
+               ut::fatal);
+        expect(sim.add_sum_destination(*sum, get_model(k2), 0).has_value() >>
+               ut::fatal);
+        for (u32 i = 0; i < 4; ++i)
+            expect(
+              sim.connect_sum(sim.models.get(c[i]), 0, *sum, i).has_value() >>
+              ut::fatal);
+
+        const auto destinations = [&](const model_id src) {
+            int n = 0;
+            sim.for_each(get_dyn<irt::constant>(sim.models.get(src)).y[0],
+                         [&](auto&, auto) { ++n; });
+            return n;
+        };
+        expect(eq(destinations(c[0]), 2));
+
+        // The sum port outlives its first destination.
+        const auto k2_id = sim.get_id(k2);
+        sim.deallocate(sim.get_id(k1));
+        expect(eq(destinations(c[0]), 1));
+
+        sim.limits.set_bound(0_t, 3_t);
+        expect(start(sim) >> ut::fatal);
+        const auto run_to = [&](const double date) {
+            while (sim.next_time() <= time_domain::from_real(date))
+                if (not run_steps(sim, 1))
+                    return false;
+            return true;
+        };
+        const auto& k2_dyn = get_dyn<counter>(sim.models.get(k2_id));
+
+        expect(run_to(0.5) >> ut::fatal);
+        expect(eq(k2_dyn.last_value, 7.0));
+
+        // A source disconnected from its destination leaves the sum.
+        sim.disconnect(sim.models.get(c[2]), 0, sim.models.get(k2_id), 0);
+        expect(eq(destinations(c[2]), 0));
+        expect(run_to(1.5) >> ut::fatal);
+        expect(eq(k2_dyn.last_value, 1.0 + 2.0 + 8.0));
+
+        // A new source counts from its first message.
+        auto& added = sim.alloc<irt::constant>();
+        sim.parameters[get_index(sim.get_id(added))].clear().set_constant(16,
+                                                                          0.5);
+        expect(sim.make_initialize(get_model(added), sim.current_time())
+                 .has_value() >>
+               ut::fatal);
+        expect(sim.add_sum_source(get_model(added), 0, *sum).has_value() >>
+               ut::fatal);
+        expect(eq(sim.sum_ports[*sum].count, 5u));
+        expect(run_to(2.5) >> ut::fatal);
+        expect(eq(k2_dyn.last_value, 1.0 + 2.0 + 8.0 + 16.0));
+
+        // A freed source leaves the sum.
+        sim.deallocate(c[3]);
+        expect(sim.sum_inputs[sim.sum_ports[*sum].first + 3u].value ==
+               message{});
+    };
+
+    "an incremental sum port takes a new source"_test = [] {
+        simulation    sim;
+        constexpr u32 n = sum_port::incremental_threshold;
+        expect(sim.grow_models_to(n + 8) >> ut::fatal);
+
+        auto& k   = sim.alloc<counter>();
+        auto  sum = sim.alloc_sum_port(n);
+        expect(sum.has_value() >> ut::fatal);
+        expect(sim.add_sum_destination(*sum, get_model(k), 0).has_value() >>
+               ut::fatal);
+        for (u32 i = 0; i < n; ++i) {
+            auto& c = sim.alloc<irt::constant>();
+            sim.parameters[get_index(sim.get_id(c))].clear().set_constant(1);
+            expect(sim.connect_sum(get_model(c), 0, *sum, i).has_value() >>
+                   ut::fatal);
+        }
+
+        sim.limits.set_bound(0_t, 3_t);
+        expect(start(sim) >> ut::fatal);
+        expect(run_steps(sim, 1) >> ut::fatal);
+        expect(not sim.sum_ports[*sum].is_incremental());
+        expect(eq(get_dyn<counter>(get_model(k)).last_value, double(n)));
+
+        // The sum becomes incremental with the new source: its total starts
+        // from the sources.
+        auto& c = sim.alloc<irt::constant>();
+        sim.parameters[get_index(sim.get_id(c))].clear().set_constant(1, 1);
+        expect(
+          sim.make_initialize(get_model(c), sim.current_time()).has_value() >>
+          ut::fatal);
+        expect(sim.add_sum_source(get_model(c), 0, *sum).has_value() >>
+               ut::fatal);
+        expect(sim.sum_ports[*sum].is_incremental());
+        expect(eq(sim.sum_ports[*sum].total[0], double(n)));
+
+        while (sim.next_time() <= 2_t)
+            expect(run_steps(sim, 1) >> ut::fatal);
+        expect(eq(get_dyn<counter>(get_model(k)).last_value, double(n + 1)));
+
+        // Only the last allocated sum port takes new sources.
+        auto other = sim.alloc_sum_port(1);
+        expect(other.has_value() >> ut::fatal);
+        expect(not sim.add_sum_source(get_model(c), 0, *sum).has_value());
+    };
+
     "a null time advance runs at the same date without the scheduler"_test =
       [] {
           simulation sim;

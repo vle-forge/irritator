@@ -502,10 +502,20 @@ status project::simulation_copy_model(
             for (int i = 0, e = length(dyn.y); i != e; ++i) {
                 auto& dst_dyn = get_dyn<Dynamics>(dst_mdl);
 
-                sim.for_each(dyn.y[i], [&](auto& mdl_src, int port_src) {
-                    const auto mdl_src_id = sim.get_id(mdl_src);
-
-                    (void)sim.connect(dst_dyn.y[i], mdl_src_id, port_src);
+                // The copy is a new source of the sum ports of the model.
+                sim.for_each_node(dyn.y[i], [&](const node& n) noexcept {
+                    if (n.sum == node::no_sum) {
+                        if (sim.models.try_to_get(n.model))
+                            (void)sim.connect(dst_dyn.y[i], n.model,
+                                              n.port_index);
+                    } else if (auto r = sim.add_sum_source(
+                                 dst_mdl, i, sim.sum_inputs[n.sum].port);
+                               r.has_error()) {
+                        log(log_level::error, [](auto& m) noexcept {
+                            m = "The copy is not connected to a sum port: "
+                                "only the last sum port takes new sources.";
+                        });
+                    }
                 });
             }
         }

@@ -2142,6 +2142,104 @@ int main()
         expect(eq(connected_counters, 1));
     };
 
+    "native-sum-ports-follow-the-simulation-commands"_test = [] {
+        // A: the constants 1 and 2 summed on its output port, read by two
+        // counters.
+        irt::modeling     mod;
+        irt::project      pj;
+        irt::component_id root_id{ 0 };
+
+        mod.ids.write([&](auto& ids) {
+            const auto a_id = ids.alloc_generic_component();
+            auto&      a    = ids.components[a_id];
+            auto&      ga   = ids.generic_components.get(a.id.generic_id);
+            const auto a_y  = a.get_or_add_y("out");
+            a.y.template get<irt::port_option>(a_y) = irt::port_option::sum;
+            for (const double value : { 1.0, 2.0 }) {
+                auto& c = ga.alloc(irt::dynamics_type::constant);
+                ga.children_parameters[ga.children.get_id(c)].set_constant(
+                  value);
+                expect(!!ga.connect_output(
+                  a_y, c, irt::connection::port{ .model = 0 }));
+            }
+
+            root_id  = ids.alloc_generic_component();
+            auto& gr = ids.generic_components.get(
+              ids.components[root_id].id.generic_id);
+            auto& ca = gr.alloc(a_id);
+            for (int i = 0; i < 2; ++i) {
+                auto& k = gr.alloc(irt::dynamics_type::counter);
+                expect(!!gr.connect(ca, irt::connection::port{ .compo = a_y },
+                                    k, irt::connection::port{ .model = 0 }));
+            }
+        });
+
+        mod.ids.read([&](const auto& ids, auto) {
+            mod.files.read([&](const auto& fs, auto) {
+                expect(fatal(pj.set(ids, fs, root_id).has_value()));
+            });
+        });
+        expect(fatal(eq(pj.sim.sum_ports.size(), 1u)));
+        expect(fatal(eq(pj.sim.sum_destinations.size(), 2u)));
+
+        // The tree node and the models of the constants, the counters.
+        auto                       tn_a = irt::undefined<irt::tree_node_id>();
+        std::vector<irt::model_id> constants, counters;
+        for (const auto& tn : pj.tree_nodes)
+            for (const auto& ch : tn.children)
+                if (ch.is_model()) {
+                    const auto& mdl = pj.sim.models.get(ch.mdl);
+                    if (mdl.type == irt::dynamics_type::constant) {
+                        tn_a = pj.tree_nodes.get_id(tn);
+                        constants.push_back(ch.mdl);
+                    } else if (mdl.type == irt::dynamics_type::counter) {
+                        counters.push_back(ch.mdl);
+                    }
+                }
+        expect(fatal(eq(constants.size(), 2u)));
+        expect(fatal(eq(counters.size(), 2u)));
+
+        const auto value = [&](const irt::model_id id) {
+            return irt::get_dyn<irt::counter>(pj.sim.models.get(id)).last_value;
+        };
+
+        pj.sim.limits.set_bound(irt::time_domain::zero,
+                                irt::time_domain::from_real(1.0));
+        expect(fatal(pj.sim.initialize().has_value()));
+
+        // The copy of the constant 1 is a new source of the sum; the constant
+        // 2 disconnected from one counter leaves the sum of both counters.
+        const auto one = irt::get_dyn<irt::constant>(
+                           pj.sim.models.get(constants[0]))
+                               .value == 1.0
+                           ? constants[0]
+                           : constants[1];
+        const auto two = one == constants[0] ? constants[1] : constants[0];
+
+        irt::command_queue queue;
+        expect(queue.push(irt::command{
+          .type = irt::command_type::copy_model,
+          .data{ .copy_model{ .tn_id = tn_a, .mdl_id = one } } }));
+        expect(queue.push(
+          irt::command{ .type = irt::command_type::free_connection,
+                        .data{ .free_connection{ .tn_id      = tn_a,
+                                                 .mdl_src_id = two,
+                                                 .mdl_dst_id = counters[1],
+                                                 .port_src   = 0,
+                                                 .port_dst   = 0 } } }));
+        expect(fatal(pj.apply_commands(queue).has_value()));
+        expect(eq(pj.sim.sum_ports[0].count, 3u));
+
+        auto st = irt::status{ irt::success() };
+        do {
+            st = pj.sim.run();
+        } while (st and not pj.sim.current_time_expired());
+        expect(fatal(st.has_value()));
+
+        expect(eq(value(counters[0]), 2.0));
+        expect(eq(value(counters[1]), 2.0));
+    };
+
     "sum-ports-connect-every-end-once"_test = [] {
         // Returns the number of qss3_sum_4, the number of connections they
         // receive and the number of counters each receiving one connection.
