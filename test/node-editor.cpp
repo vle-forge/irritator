@@ -254,6 +254,9 @@ int main()
         auto* ctx      = ImGui::CreateContext();
         auto& io       = ImGui::GetIO();
         io.IniFilename = nullptr;
+        // On Apple, ImGui swaps Ctrl and Cmd: the test sends the Ctrl of the
+        // other systems.
+        io.ConfigMacOSXBehaviors = false;
         io.DisplaySize = ImVec2(1920.f, 1080.f);
         io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures |
                            ImGuiBackendFlags_RendererHasVtxOffset;
