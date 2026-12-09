@@ -51,8 +51,9 @@ bool editor::begin_canvas(const char* str_id, const u32 node_count) noexcept
     }
 
     if (ImGui::IsItemHovered() and io.MouseWheel != 0.f) {
-        const auto zoom = std::clamp(
-          m_camera.zoom * (1.f + io.MouseWheel * 0.1f), min_zoom, max_zoom);
+        const auto zoom = std::clamp(m_camera.zoom *
+                                       (1.f + io.MouseWheel * 0.1f),
+                                     lowest_zoom(), max_zoom);
         m_camera.zoom_at(m_canvas.min, io.MousePos, zoom);
     }
 

@@ -282,6 +282,18 @@ int main()
         expect(lt(again.vertices, 4 * 641 * 361 + 50000)) << again.vertices;
         expect(n < 20000u or again_hidden);
 
+        // The fit shows the whole graph, even under the smallest zoom.
+        {
+            irt::node_editor::editor fit;
+            fit.min_zoom = 0.5f;
+            (void)draw_frame(fit, g);
+            const auto top_left     = fit.to_world(ImVec2(0.f, 0.f));
+            const auto bottom_right = fit.to_world(io.DisplaySize);
+            expect(le(top_left.x, 0.f) and le(top_left.y, 0.f));
+            expect(ge(bottom_right.x, g.positions[n - 1u].x));
+            expect(ge(bottom_right.y, g.positions[n - 1u].y));
+        }
+
         // At zoom 1, the cost depends on the visible nodes only.
         expect(gt(zoomed.vertices, 0));
         expect(lt(zoomed.vertices, 200000)) << zoomed.vertices;

@@ -118,7 +118,7 @@ public:
     void request_fit() noexcept { m_fit_requested = true; }
 
     /// Centers the next frame on the world point @a world at the zoom @a zoom,
-    /// clamped to [min_zoom, max_zoom].
+    /// clamped to the zoom limits.
     void look_at(const ImVec2 world, const float zoom) noexcept
     {
         m_look_at       = look_at_request{ world, zoom };
@@ -172,6 +172,9 @@ public:
     /// No link can be created or deleted, the nodes can be moved.
     bool read_only = false;
 
+    /// The smallest zoom of the wheel. A graph larger than the canvas at this
+    /// zoom lowers it to the zoom of the last fit: the whole graph stays
+    /// reachable.
     float min_zoom = 0.05f;
 
     /// Over one, the widgets of the nodes keep their size: only the views of
@@ -365,6 +368,14 @@ private:
 
     std::optional<look_at_request> m_look_at;
 
+    /// The zoom showing the whole graph at the last fit.
+    float m_fit_zoom = 1.f;
+
+    float lowest_zoom() const noexcept
+    {
+        return std::min(min_zoom, m_fit_zoom);
+    }
+
     bool m_fit_requested      = true;
     bool m_background_hovered = false;
     bool m_minimap_hovered    = false;
@@ -398,7 +409,8 @@ events editor::show(const char* str_id, A& adapter) noexcept
         }
 
         if (m_look_at) {
-            m_camera.zoom = std::clamp(m_look_at->zoom, min_zoom, max_zoom);
+            m_camera.zoom        = std::clamp(m_look_at->zoom, lowest_zoom(),
+                                              max_zoom);
             m_camera.scrolling.x = (m_canvas.max.x - m_canvas.min.x) * 0.5f -
                                    m_look_at->world.x * m_camera.zoom;
             m_camera.scrolling.y = (m_canvas.max.y - m_canvas.min.y) * 0.5f -
@@ -486,8 +498,8 @@ void editor::fit(A& adapter) noexcept
     const auto canvas_w = m_canvas.max.x - m_canvas.min.x;
     const auto canvas_h = m_canvas.max.y - m_canvas.min.y;
 
-    m_camera.zoom = std::clamp(std::min(canvas_w / w, canvas_h / h) * 0.9f,
-                               min_zoom, max_zoom);
+    m_fit_zoom           = std::min(canvas_w / w, canvas_h / h) * 0.9f;
+    m_camera.zoom        = std::clamp(m_fit_zoom, lowest_zoom(), max_zoom);
     m_camera.scrolling.x = canvas_w * 0.5f -
                            (r.min.x + w * 0.5f) * m_camera.zoom;
     m_camera.scrolling.y = canvas_h * 0.5f -
