@@ -2309,21 +2309,40 @@ struct sum_input {
     u32     port  = 0; ///< The index of its @c sum_port.
 };
 
-/// An input port of a model that receives the sum of the last messages of its
-/// sources (@c sum_inputs from @c first to @c first + @c count) in place of
-/// these messages. It replaces a chain of sum models feeding the port: a
-/// coupled model "sums then model" is a model whose state keeps the sums.
+/// An input port that receives the sum of a @c sum_port.
+struct sum_destination {
+    model_id mdl  = undefined<model_id>();
+    i8       port = 0;
+};
+
+/// The sum of the last messages of its sources (@c sum_inputs from @c first to
+/// @c first + @c count), sent in one message by step to its destinations
+/// (@c sum_destinations from @c first_destination) in place of these messages.
+/// It replaces a chain of sum models: a coupled model "sums then models" is a
+/// model whose state keeps the sums.
+///
+/// Above @c incremental_threshold sources, a message updates @c total by its
+/// difference with the last message of its source, and @c total is recomputed
+/// from the sources every @c count updates: the cost of a message does not
+/// depend on the number of sources and the rounding errors do not accumulate.
 struct sum_port {
-    static constexpr u32 no_delivery = UINT32_MAX;
+    static constexpr u32 incremental_threshold = 64;
 
-    model_id mdl   = undefined<model_id>();
-    i8       port  = 0;
-    u32      first = 0;
-    u32      count = 0;
+    u32 first             = 0;
+    u32 count             = 0;
+    u32 first_destination = 0;
+    u32 destinations      = 0;
 
-    /// The delivery of the sum in the current step, @c no_delivery outside a
-    /// step.
-    u32 delivery = no_delivery;
+    message total   = {}; ///< The sum at @c total_t, incremental mode only.
+    time    total_t = time_domain::zero;
+    u32     updates = 0; ///< The updates of @c total since its computation.
+
+    bool active = false; ///< A source sent a message in the current step.
+
+    constexpr bool is_incremental() const noexcept
+    {
+        return count > incremental_threshold;
+    }
 };
 
 /** Stores a list of @c node to make connection between models. Each output port
@@ -2686,8 +2705,9 @@ public:
     vector<parameter>      parameters;
     vector<observer_id>    immediate_observers;
 
-    vector<sum_input> sum_inputs;
-    vector<sum_port>  sum_ports;
+    vector<sum_input>       sum_inputs;
+    vector<sum_port>        sum_ports;
+    vector<sum_destination> sum_destinations;
 
     /// The sum ports that received a message in the current step.
     vector<u32> active_sum_ports;
@@ -2880,18 +2900,29 @@ public:
     status connect(output_port_id& port, const node& n) noexcept;
     status connect_node(output_port& port, const node& n) noexcept;
 
-    /// Makes the input port @a port_dst of @a dst a sum port of @a sources
-    /// sources, connected by @c connect_sum(). The port receives one message
-    /// by step: the sum of the last messages of the sources, as a third order
-    /// QSS polynomial (value, slope, derivative).
+    /// Allocates a sum port of @a sources sources, connected by
+    /// @c connect_sum(), and without destination. Its destinations receive one
+    /// message by step: the sum of the last messages of the sources, as a
+    /// third order QSS polynomial (value, slope, derivative).
     ///
     /// @return The identifier of the sum port.
+    expected<u32> alloc_sum_port(u32 sources) noexcept;
+
+    /// Adds the input port @a port_dst of @a dst to the destinations of the
+    /// sum port @a sum. The destinations of a sum port are added before the
+    /// allocation of the next sum port.
+    status add_sum_destination(u32          sum,
+                               const model& dst,
+                               int          port_dst) noexcept;
+
+    /// A sum port of @a sources sources with the destination @a port_dst of
+    /// @a dst.
     expected<u32> alloc_sum_port(const model& dst,
                                  int          port_dst,
                                  u32          sources) noexcept;
 
     /// Connects the output port @a port_src of @a src as the source number
-    /// @a source of the sum port @a sum.
+    /// @a source of the sum port @a sum, after its first destination.
     status connect_sum(model& src, int port_src, u32 sum, u32 source) noexcept;
 
     template<typename Function, typename... Args>
@@ -11044,6 +11075,7 @@ inline simulation::simulation(const simulation& other) noexcept
   , immediate_observers(other.immediate_observers)
   , sum_inputs(other.sum_inputs)
   , sum_ports(other.sum_ports)
+  , sum_destinations(other.sum_destinations)
   , active_sum_ports(other.active_sum_ports.capacity(), reserve_tag)
   , models(other.models)
   , hsms(other.hsms)
@@ -11071,6 +11103,7 @@ inline simulation::simulation(simulation&& other) noexcept
   , immediate_observers(std::move(other.immediate_observers))
   , sum_inputs(std::move(other.sum_inputs))
   , sum_ports(std::move(other.sum_ports))
+  , sum_destinations(std::move(other.sum_destinations))
   , active_sum_ports(std::move(other.active_sum_ports))
   , models(std::move(other.models))
   , hsms(std::move(other.hsms))
@@ -11105,6 +11138,7 @@ inline simulation& simulation::operator=(simulation&& other) noexcept
     immediate_observers    = std::move(other.immediate_observers);
     sum_inputs             = std::move(other.sum_inputs);
     sum_ports              = std::move(other.sum_ports);
+    sum_destinations       = std::move(other.sum_destinations);
     active_sum_ports       = std::move(other.active_sum_ports);
     models                 = std::move(other.models);
     hsms                   = std::move(other.hsms);
@@ -11139,6 +11173,7 @@ inline simulation& simulation::operator=(const simulation& other) noexcept
     immediate_observers = other.immediate_observers;
     sum_inputs          = other.sum_inputs;
     sum_ports           = other.sum_ports;
+    sum_destinations    = other.sum_destinations;
     active_sum_ports.clear();
     models              = other.models;
     hsms                = other.hsms;
@@ -11215,6 +11250,7 @@ inline void simulation::destroy() noexcept
     immediate_observers.destroy();
     sum_inputs.destroy();
     sum_ports.destroy();
+    sum_destinations.destroy();
     active_sum_ports.destroy();
 
     models.destroy();
@@ -11256,7 +11292,7 @@ inline void simulation::clean() noexcept
     immediate_observers.clear();
 
     for (const auto p : active_sum_ports)
-        sum_ports[p].delivery = sum_port::no_delivery;
+        sum_ports[p].active = false;
     active_sum_ports.clear();
 
     dated_messages.clear();
@@ -11279,6 +11315,7 @@ inline void simulation::clear() noexcept
     dated_messages.clear();
     sum_inputs.clear();
     sum_ports.clear();
+    sum_destinations.clear();
 }
 
 constexpr inline auto get_interpolate_type(const dynamics_type type) noexcept

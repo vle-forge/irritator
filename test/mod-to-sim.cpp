@@ -2280,10 +2280,11 @@ int main()
 
             const auto [sums, sum_inputs, fed] = count(pj);
             if (native) {
-                // A sum port for each counter, fed by the two constants.
+                // One sum port for both counters, fed by the two constants.
                 expect(eq(sums, 0));
-                expect(eq(pj.sim.sum_ports.size(), 2u));
-                expect(eq(pj.sim.sum_inputs.size(), 4u));
+                expect(eq(pj.sim.sum_ports.size(), 1u));
+                expect(eq(pj.sim.sum_inputs.size(), 2u));
+                expect(eq(pj.sim.sum_destinations.size(), 2u));
             } else {
                 expect(eq(sums, 1));
                 expect(eq(sum_inputs, 2));

@@ -289,24 +289,25 @@ public:
         return success();
     }
 
-    /** Each destination gets a sum port of the simulation: no sum model, and
-     * the sum reaches the destination in the step of the messages. */
+    /** One sum port of the simulation for all the destinations: no sum
+     * model, and the sum reaches the destinations in the step of the
+     * messages. */
     static status connect_native_sources(
       simulation&                 sim,
       std::span<const sum_source> sources,
       std::span<const sum_source> destinations) noexcept
     {
-        for (const auto& d : destinations) {
-            const auto sum = sim.alloc_sum_port(
-              sim.models.get(d.src.mdl), d.src.port,
-              static_cast<u32>(sources.size()));
-            if (not sum)
-                return sum.error();
+        const auto sum = sim.alloc_sum_port(static_cast<u32>(sources.size()));
+        if (not sum)
+            return sum.error();
 
-            for (u32 i = 0; i < sources.size(); ++i)
-                irt_check(sim.connect_sum(sim.models.get(sources[i].src.mdl),
-                                          sources[i].src.port, *sum, i));
-        }
+        for (const auto& d : destinations)
+            irt_check(sim.add_sum_destination(*sum, sim.models.get(d.src.mdl),
+                                              d.src.port));
+
+        for (u32 i = 0; i < sources.size(); ++i)
+            irt_check(sim.connect_sum(sim.models.get(sources[i].src.mdl),
+                                      sources[i].src.port, *sum, i));
 
         return success();
     }

@@ -1363,6 +1363,146 @@ ut::suite<"irt::simulation scheduler"> scheduler_suite = [] {
         expect(value_of(again, again_z) == value_of(native, native_z));
     };
 
+    "a large sum port updates its sum and feeds several destinations"_test =
+      [] {
+          // 100 lines x0 + slope * t, above the threshold of the incremental
+          // sum, integrated by two integrators: z(t) = sum (x0 t + slope
+          // t^2 / 2).
+          constexpr int n = 100;
+          static_assert(n > sum_port::incremental_threshold);
+
+          const auto x0    = [](const int i) { return 0.25 * (i % 7) - 0.5; };
+          const auto slope = [](const int i) { return 0.1 * (i % 5) - 0.2; };
+
+          const auto build = [&](simulation& sim, const bool native) {
+              expect(sim.grow_models_to(4 * n) >> ut::fatal);
+              auto& z1 = sim.alloc<qss3_integrator>();
+              auto& z2 = sim.alloc<qss3_integrator>();
+              for (auto* z : { &z1, &z2 })
+                  sim.parameters[get_index(sim.get_id(*z))]
+                    .clear()
+                    .set_integrator(0.0, 0.001);
+
+              // The chain: n / 3 qss3_sum_4, each with three sources and the
+              // next one.
+              vector<qss3_sum_4*> chain;
+              u32                 sum_port = 0;
+              if (native) {
+                  auto ret = sim.alloc_sum_port(n);
+                  expect(ret.has_value() >> ut::fatal);
+                  sum_port = *ret;
+                  expect(sim.add_sum_destination(sum_port, get_model(z1), 0)
+                           .has_value() >>
+                         ut::fatal);
+                  expect(sim.add_sum_destination(sum_port, get_model(z2), 0)
+                           .has_value() >>
+                         ut::fatal);
+              } else {
+                  for (int i = 0; i < n; i += 3)
+                      chain.emplace_back(&sim.alloc<qss3_sum_4>());
+                  for (auto* z : { &z1, &z2 })
+                      expect(
+                        sim.connect_dynamics(*chain[0], 0, *z, 0).has_value() >>
+                        ut::fatal);
+                  for (std::size_t c = 1; c < chain.size(); ++c)
+                      expect(
+                        sim.connect_dynamics(*chain[c], 0, *chain[c - 1], 3)
+                          .has_value() >>
+                        ut::fatal);
+              }
+
+              for (int i = 0; i < n; ++i) {
+                  auto& cst   = sim.alloc<irt::constant>();
+                  auto& integ = sim.alloc<qss3_integrator>();
+                  sim.parameters[get_index(sim.get_id(cst))]
+                    .clear()
+                    .set_constant(slope(i));
+                  sim.parameters[get_index(sim.get_id(integ))]
+                    .clear()
+                    .set_integrator(x0(i), 0.001);
+                  expect(sim.connect_dynamics(cst, 0, integ, 0).has_value() >>
+                         ut::fatal);
+
+                  const auto
+                    ret = native
+                            ? sim.connect_sum(get_model(integ), 0, sum_port,
+                                              static_cast<u32>(i))
+                            : sim.connect_dynamics(
+                                integ, 0,
+                                *chain[static_cast<std::size_t>(i / 3)], i % 3);
+                  expect(ret.has_value() >> ut::fatal);
+              }
+
+              sim.limits.set_bound(0_t, 5_t);
+              return std::array{ sim.get_id(z1), sim.get_id(z2) };
+          };
+
+          const auto run_to_end = [](simulation& sim) {
+              while (not sim.current_time_expired())
+                  if (not run_steps(sim, 1))
+                      return false;
+              return true;
+          };
+
+          const auto value_of = [](const simulation& sim, const model_id id) {
+              const auto& mdl = sim.models.get(id);
+              return get_dyn<qss3_integrator>(mdl)
+                .observation(sim.current_time(), sim.current_time() - mdl.tl)
+                .value;
+          };
+
+          double exact = 0.0;
+          for (int i = 0; i < n; ++i)
+              exact += x0(i) * 5.0 + slope(i) * 12.5;
+
+          simulation chain;
+          const auto chain_z = build(chain, false);
+          expect(start(chain) >> ut::fatal);
+          expect(run_to_end(chain) >> ut::fatal);
+
+          simulation native;
+          const auto native_z = build(native, true);
+          expect(start(native) >> ut::fatal);
+          expect(run_to_end(native) >> ut::fatal);
+
+          for (int k = 0; k < 2; ++k) {
+              expect(std::abs(value_of(chain, chain_z[k]) - exact) < 1e-2);
+              expect(std::abs(value_of(native, native_z[k]) - exact) < 1e-2);
+          }
+          expect(value_of(native, native_z[0]) ==
+                 value_of(native, native_z[1]));
+
+          // The incremental sum stays the sum of the last messages.
+          const auto& sp = native.sum_ports[0];
+          expect(sp.is_incremental());
+          message recomputed{};
+          for (u32 i = sp.first; i != sp.first + sp.count; ++i) {
+              const auto& in = native.sum_inputs[i];
+              const auto  e  = time_domain::to_real(sp.total_t - in.t);
+              recomputed[0] += in.value[0] + in.value[1] * e +
+                               in.value[2] * e * e;
+              recomputed[1] += in.value[1] + 2 * in.value[2] * e;
+              recomputed[2] += in.value[2];
+          }
+          for (int k = 0; k < 3; ++k)
+              expect(std::abs(sp.total[k] - recomputed[k]) < 1e-12);
+
+          // The sum, its date and its number of updates are in the snapshot:
+          // the simulation goes on as if it was not stopped.
+          simulation again;
+          build(again, true);
+          expect(start(again) >> ut::fatal);
+          expect(run_steps(again, 100) >> ut::fatal);
+          const auto snap = snapshot(again);
+          expect(not snap.empty() >> ut::fatal);
+          expect(run_to_end(again) >> ut::fatal);
+          const auto end = dump(again);
+
+          expect(load_snapshot(again, snap) >> ut::fatal);
+          expect(run_to_end(again) >> ut::fatal);
+          expect(same(dump(again), end, "large sum port after a snapshot"));
+      };
+
     "a null time advance runs at the same date without the scheduler"_test =
       [] {
           simulation sim;
