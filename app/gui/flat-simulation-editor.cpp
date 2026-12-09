@@ -50,20 +50,17 @@ struct flat_simulation_editor::graph {
 
     std::string_view title(const u32 node) const noexcept
     {
-        const auto* m = mdl(node);
-        return m ? dynamics_type_names[ordinal(m->type)] : "?";
+        return dynamics_type_names[ordinal(ed.nodes[node].type)];
     }
 
     u32 input_count(const u32 node) const noexcept
     {
-        const auto* m = mdl(node);
-        return m ? input_port_count(*m) : 0u;
+        return ed.nodes[node].inputs;
     }
 
     u32 output_count(const u32 node) const noexcept
     {
-        const auto* m = mdl(node);
-        return m ? output_port_count(*m) : 0u;
+        return ed.nodes[node].outputs;
     }
 
     std::string_view input_name(const u32 node, const u32 port) const noexcept
@@ -79,6 +76,11 @@ struct flat_simulation_editor::graph {
     }
 
     void content(const u32 /*node*/) const noexcept {}
+
+    u32 link_count() const noexcept
+    {
+        return static_cast<u32>(ed.links.size());
+    }
 
     template<typename Fn>
     void for_each_link(Fn&& fn) const noexcept
@@ -122,8 +124,13 @@ void flat_simulation_editor::build_graph(const project_editor& pj_ed,
                                  ? d.tn_colors[tn_id]
                                  : ImGui::GetColorU32(ImGuiCol_TitleBg);
 
-            indices[idx] = static_cast<u32>(nodes.size());
-            nodes.push_back(node{ .mdl = ch.mdl, .color = color });
+            const auto& mdl = sim.models.get(ch.mdl);
+            indices[idx]    = static_cast<u32>(nodes.size());
+            nodes.push_back(node{ .mdl     = ch.mdl,
+                                  .color   = color,
+                                  .type    = mdl.type,
+                                  .inputs  = input_port_count(mdl),
+                                  .outputs = output_port_count(mdl) });
             positions.push_back(ImVec2(center.x - MW2, center.y - MH2));
         }
 
@@ -277,7 +284,10 @@ static void shift_tn_and_models(auto&            data,
     data.tn_centers[pj.tree_nodes.get_id(tn)].y += shift_y;
 
     if (tn.tree.get_child()) {
-        vector<const tree_node*> stack(max_component_stack_size, reserve_tag);
+        // One stack for all the calls: a layout shifts every child of a large
+        // graph.
+        thread_local vector<const tree_node*> stack;
+        stack.clear();
         stack.emplace_back(tn.tree.get_child());
 
         while (not stack.empty()) {
@@ -454,34 +464,8 @@ static auto max_point_in_vh_lines(const graph_component& g,
     std::ranges::sort(hlines);
     std::ranges::sort(vlines);
 
-    {
-        auto it = hlines.begin();
-        while (it != hlines.end()) {
-            auto next = it + 1;
-            if (next == hlines.end())
-                break;
-
-            if (*next - *it < cx)
-                hlines.erase(next);
-            else
-                ++it;
-        }
-    }
-
-    {
-        auto it = vlines.begin();
-        while (it != vlines.end()) {
-            auto next = it + 1;
-            if (next == vlines.end())
-                break;
-            if (*next - *it < cy)
-                vlines.erase(next);
-            else
-                ++it;
-        }
-    }
-
-    return { .hpoints = hlines.size(), .vpoints = vlines.size() };
+    return { .hpoints = node_editor::count_separated(hlines, cx),
+             .vpoints = node_editor::count_separated(vlines, cy) };
 }
 
 struct graph_layout_node {
@@ -803,6 +787,11 @@ void flat_simulation_editor::rebuild(application&    app,
 
 void flat_simulation_editor::display_status() noexcept
 {
-    ImGui::TextFormat("models: {} connections: {}", nodes.size(), links.size());
+    if (editor.links_hidden())
+        ImGui::TextFormat("models: {} connections: {} (hidden, zoom in)",
+                          nodes.size(), links.size());
+    else
+        ImGui::TextFormat("models: {} connections: {}", nodes.size(),
+                          links.size());
 }
 }

@@ -885,10 +885,15 @@ private:
         vector<ImVec2> cache_positions;
     };
 
-    /// A model of the simulation and the color of its tree node.
+    /// A model of the simulation, the color of its tree node and what the view
+    /// reads at each frame: reading the models of a large simulation at each
+    /// frame misses the cache.
     struct node {
-        model_id mdl   = undefined<model_id>();
-        ImU32    color = 0;
+        model_id      mdl     = undefined<model_id>();
+        ImU32         color   = 0;
+        dynamics_type type    = dynamics_type::constant;
+        u32           inputs  = 0;
+        u32           outputs = 0;
     };
 
     struct link {

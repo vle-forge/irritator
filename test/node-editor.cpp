@@ -2,14 +2,22 @@
 // Version 1.0. (See accompanying file LICENSE_1_0.txt or copy at
 // http://www.boost.org/LICENSE_1_0.txt)
 
+#include "node-editor.hpp"
 #include "node-editor-geometry.hpp"
 #include "projection-3d.hpp"
 
 #include <boost/ut.hpp>
 
+#include <imgui.h>
+
 #include <array>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <numbers>
 #include <span>
+#include <string_view>
 
 struct v2 {
     float x = 0.f;
@@ -18,6 +26,109 @@ struct v2 {
 
 using rect_v2   = irt::node_editor::rect<v2>;
 using camera_v2 = irt::node_editor::camera<v2>;
+
+/// A grid of nodes, each linked to its right, bottom and bottom-right
+/// neighbours, as the cells of a leaf with their ports.
+struct bench_graph {
+    struct link {
+        irt::u32 out_node;
+        irt::u32 out_port;
+        irt::u32 in_node;
+        irt::u32 in_port;
+    };
+
+    irt::vector<ImVec2> positions;
+    irt::vector<link>   links;
+
+    explicit bench_graph(const irt::u32 n) noexcept
+    {
+        const auto columns = static_cast<irt::u32>(
+          std::ceil(std::sqrt(static_cast<double>(n))));
+
+        positions.reserve(n);
+        for (irt::u32 i = 0; i != n; ++i)
+            positions.emplace_back(static_cast<float>(i % columns) * 300.f,
+                                   static_cast<float>(i / columns) * 200.f);
+
+        links.reserve(3u * n);
+        for (irt::u32 i = 0; i != n; ++i) {
+            if ((i + 1u) % columns != 0u and i + 1u < n)
+                links.push_back(link{ i, 0u, i + 1u, 0u });
+            if (i + columns < n)
+                links.push_back(link{ i, 1u, i + columns, 1u });
+            if ((i + 1u) % columns != 0u and i + columns + 1u < n)
+                links.push_back(link{ i, 0u, i + columns + 1u, 2u });
+        }
+    }
+
+    irt::u32 node_count() const noexcept
+    {
+        return static_cast<irt::u32>(positions.size());
+    }
+
+    ImVec2& position(const irt::u32 node) noexcept { return positions[node]; }
+
+    std::string_view title(const irt::u32 /*node*/) const noexcept
+    {
+        return "qss3_integrator";
+    }
+
+    irt::u32 input_count(const irt::u32 /*node*/) const noexcept { return 3u; }
+    irt::u32 output_count(const irt::u32 /*node*/) const noexcept { return 2u; }
+
+    std::string_view input_name(const irt::u32 /*node*/,
+                                const irt::u32 /*port*/) const noexcept
+    {
+        return "x";
+    }
+
+    std::string_view output_name(const irt::u32 /*node*/,
+                                 const irt::u32 /*port*/) const noexcept
+    {
+        return "y";
+    }
+
+    void content(const irt::u32 /*node*/) const noexcept {}
+
+    irt::u32 link_count() const noexcept
+    {
+        return static_cast<irt::u32>(links.size());
+    }
+
+    template<typename Fn>
+    void for_each_link(Fn&& fn) const noexcept
+    {
+        for (const auto& l : links)
+            fn(l.out_node, l.out_port, l.in_node, l.in_port);
+    }
+};
+
+struct frame_result {
+    double milliseconds = 0.0;
+    int    vertices     = 0;
+};
+
+/// One frame of ImGui without a window: the time until the draw lists are
+/// ready for the GPU.
+static frame_result draw_frame(irt::node_editor::editor& ed,
+                               bench_graph&              g) noexcept
+{
+    auto& io     = ImGui::GetIO();
+    io.DeltaTime = 1.f / 60.f;
+
+    const auto start = std::chrono::steady_clock::now();
+    ImGui::NewFrame();
+    ImGui::SetNextWindowPos(ImVec2(0.f, 0.f));
+    ImGui::SetNextWindowSize(io.DisplaySize);
+    ImGui::Begin("bench", nullptr, ImGuiWindowFlags_NoDecoration);
+    (void)ed.show("graph", g);
+    ImGui::End();
+    ImGui::Render();
+    const auto end = std::chrono::steady_clock::now();
+
+    return { std::chrono::duration<double, std::milli>(end - start).count(),
+             ImGui::GetDrawData()->TotalVtxCount };
+}
 
 int main()
 {
@@ -81,6 +192,18 @@ int main()
         expect(lt(std::abs(before.x - after.x), 1e-4f));
         expect(lt(std::abs(before.y - after.y), 1e-4f));
     };
+    "layout: the separated values"_test = [] {
+        expect(eq(count_separated(std::span<const float>{}, 1.f), 0u));
+
+        const std::array<float, 7> values{
+            0.f, 0.5f, 0.9f, 1.f, 1.2f, 5.f, 5.5f
+        };
+        // Kept: 0, 1 (1 - 0 >= 1), 5.
+        expect(eq(count_separated(values, 1.f), 3u));
+        expect(eq(count_separated(values, 0.f), 7u));
+        expect(eq(count_separated(values, 10.f), 1u));
+    };
+
     "layout: the grid"_test = [] {
         expect(eq(grid_columns(0u), 1u));
         expect(eq(grid_columns(1u), 1u));
@@ -119,6 +242,51 @@ int main()
                 const auto dy = centers[a].y - centers[b].y;
                 expect(gt(std::sqrt(dx * dx + dy * dy), 50.f));
             }
+    };
+
+    "editor: the cost of a frame"_test = [] {
+        // IRT_NODE_EDITOR_NODES=1250000 measures a leaf of 12 mm2.
+        auto n = 20000u;
+        if (const auto* env = std::getenv("IRT_NODE_EDITOR_NODES"))
+            n = static_cast<irt::u32>(std::strtoul(env, nullptr, 10));
+
+        IMGUI_CHECKVERSION();
+        auto* ctx      = ImGui::CreateContext();
+        auto& io       = ImGui::GetIO();
+        io.IniFilename = nullptr;
+        io.DisplaySize = ImVec2(1920.f, 1080.f);
+        io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures |
+                           ImGuiBackendFlags_RendererHasVtxOffset;
+        io.Fonts->AddFontDefault();
+
+        bench_graph              g(n);
+        irt::node_editor::editor ed;
+        ed.read_only = true;
+        ed.min_zoom  = 0.001f;
+
+        const auto all          = draw_frame(ed, g);
+        const auto again        = draw_frame(ed, g);
+        const auto again_hidden = ed.links_hidden();
+        ed.look_at(g.positions[n / 2u], 1.f);
+        const auto zoomed = draw_frame(ed, g);
+        expect(not ed.links_hidden());
+
+        std::printf("node editor, %u nodes, %zu links: all %.1f ms then %.1f "
+                    "ms (%d vertices), zoom 1 %.1f ms (%d vertices)\n",
+                    n, static_cast<std::size_t>(g.links.size()),
+                    all.milliseconds, again.milliseconds, again.vertices,
+                    zoomed.milliseconds, zoomed.vertices);
+
+        // The whole graph: one rectangle by pixel cell at most and no link.
+        expect(gt(again.vertices, 0));
+        expect(lt(again.vertices, 4 * 641 * 361 + 50000)) << again.vertices;
+        expect(n < 20000u or again_hidden);
+
+        // At zoom 1, the cost depends on the visible nodes only.
+        expect(gt(zoomed.vertices, 0));
+        expect(lt(zoomed.vertices, 200000)) << zoomed.vertices;
+
+        ImGui::DestroyContext(ctx);
     };
 
     "projection: null angles keep the points"_test = [] {
