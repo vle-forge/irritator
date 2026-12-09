@@ -2865,40 +2865,60 @@ struct json_reader {
                modeling_connect_input(gen, *port, dst_id, *dst_port);
     }
 
+    /// A pack with a component path links a port of this component, a pack
+    /// without links the port named @c child-port of every child.
+    bool read_pack_connection(const rapidjson::Value& val,
+                              const file_access&      files,
+                              const component_access& ids,
+                              component&              compo,
+                              const bool              is_input) noexcept
+    {
+        auto_stack s(this, "component pack connection");
+
+        connection_pack pack;
+
+        const bool by_component = val.HasMember("component-type") or
+                                  val.HasMember("path");
+        if (by_component and
+            not read_component_path(val, files, ids, pack.child_component))
+            return false;
+
+        if (auto it = val.FindMember("port"); it != val.MemberEnd()) {
+            if (read_temp_string(it->value))
+                pack.parent_port = is_input ? compo.get_x(temp_string_sv())
+                                            : compo.get_y(temp_string_sv());
+            else
+                return error("bad pack connection port");
+        }
+
+        if (auto it = val.FindMember("child-port"); it != val.MemberEnd()) {
+            if (not read_temp_string(it->value))
+                return error("bad pack connection child-port");
+
+            if (by_component) {
+                const auto& child = ids.components[pack.child_component];
+                pack.child_port   = is_input ? child.get_x(temp_string_sv())
+                                             : child.get_y(temp_string_sv());
+            } else {
+                if (temp_string_sv().empty() or
+                    not pack.child_port_name.can_assign(temp_string_sv()))
+                    return error("bad pack connection child-port");
+                pack.child_port_name = temp_string_sv();
+            }
+        }
+
+        (is_input ? compo.input_connection_pack : compo.output_connection_pack)
+          .push_back(pack);
+
+        return true;
+    }
+
     bool read_input_pack_connection(const rapidjson::Value& val,
                                     const file_access&      files,
                                     const component_access& ids,
                                     component&              compo) noexcept
     {
-        auto_stack s(this, "component input pack connection");
-
-        auto child      = undefined<component_id>();
-        auto port       = undefined<port_id>();
-        auto child_port = undefined<port_id>();
-
-        if (not read_component_path(val, files, ids, child))
-            return false;
-
-        if (auto it = val.FindMember("port"); it != val.MemberEnd()) {
-            if (read_temp_string(it->value))
-                port = compo.get_x(temp_string_sv());
-            else
-                return error("bad input pack connection port");
-        }
-
-        if (auto it = val.FindMember("child-port"); it != val.MemberEnd()) {
-            if (read_temp_string(it->value))
-                child_port = ids.components[child].get_x(temp_string_sv());
-            else
-                return error("bad input pack connection child-port");
-        }
-
-        compo.input_connection_pack.push_back(
-          connection_pack{ .parent_port     = port,
-                           .child_port      = child_port,
-                           .child_component = child });
-
-        return true;
+        return read_pack_connection(val, files, ids, compo, true);
     }
 
     bool read_output_pack_connection(const rapidjson::Value& val,
@@ -2906,35 +2926,7 @@ struct json_reader {
                                      const component_access& ids,
                                      component&              compo) noexcept
     {
-        auto_stack s(this, "component output pack connection");
-
-        auto child      = undefined<component_id>();
-        auto port       = undefined<port_id>();
-        auto child_port = undefined<port_id>();
-
-        if (not read_component_path(val, files, ids, child))
-            return false;
-
-        if (auto it = val.FindMember("port"); it != val.MemberEnd()) {
-            if (read_temp_string(it->value))
-                port = compo.get_y(temp_string_sv());
-            else
-                return error("bad output pack connection port");
-        }
-
-        if (auto it = val.FindMember("child-port"); it != val.MemberEnd()) {
-            if (read_temp_string(it->value))
-                child_port = ids.components[child].get_y(temp_string_sv());
-            else
-                return error("bad output pack connection child-port");
-        }
-
-        compo.output_connection_pack.push_back(
-          connection_pack{ .parent_port     = port,
-                           .child_port      = child_port,
-                           .child_component = child });
-
-        return true;
+        return read_pack_connection(val, files, ids, compo, false);
     }
 
     bool dispatch_connection_type(const rapidjson::Value& val,
@@ -6534,46 +6526,59 @@ struct json_writer {
     //}
 
     template<typename Writer>
+    void write_connection_pack(const file_access&      files,
+                               const component_access& ids,
+                               const component&        compo,
+                               const connection_pack&  con,
+                               const bool              is_input,
+                               Writer&                 w) noexcept
+    {
+        const auto& ports = is_input ? compo.x : compo.y;
+        if (not ports.exists(con.parent_port))
+            return;
+
+        const bool by_component = is_defined(con.child_component);
+        if (by_component) {
+            if (not ids.exists(con.child_component))
+                return;
+
+            const auto& child       = ids.components[con.child_component];
+            const auto& child_ports = is_input ? child.x : child.y;
+            if (not child_ports.exists(con.child_port))
+                return;
+        } else if (con.child_port_name.empty()) {
+            return;
+        }
+
+        w.StartObject();
+        w.Key("type");
+        w.String(is_input ? "input-pack" : "output-pack");
+        w.Key("port");
+        w.String(ports.template get<port_str>(con.parent_port).c_str());
+        w.Key("child-port");
+        if (by_component) {
+            const auto& child = ids.components[con.child_component];
+            w.String((is_input ? child.x : child.y)
+                       .template get<port_str>(con.child_port)
+                       .c_str());
+            write_child_component(files, ids, con.child_component, w);
+        } else {
+            w.String(con.child_port_name.c_str());
+        }
+        w.EndObject();
+    }
+
+    template<typename Writer>
     void write_connection_packs(const file_access&      files,
                                 const component_access& ids,
                                 const component&        compo,
                                 Writer&                 w) noexcept
     {
-        for (const auto& con : compo.input_connection_pack) {
-            if (compo.x.exists(con.parent_port) and
-                ids.exists(con.child_component) and
-                ids.components[con.child_component].x.exists(con.child_port)) {
-                w.StartObject();
-                w.Key("type");
-                w.String("input-pack");
-                w.Key("port");
-                w.String(compo.x.get<port_str>(con.parent_port).c_str());
-                write_child_component(files, ids, con.child_component, w);
-                w.String("child-port");
-                w.String(ids.components[con.child_component]
-                           .x.template get<port_str>(con.child_port)
-                           .c_str());
-                w.EndObject();
-            }
-        }
+        for (const auto& con : compo.input_connection_pack)
+            write_connection_pack(files, ids, compo, con, true, w);
 
-        for (const auto& con : compo.output_connection_pack) {
-            if (compo.y.exists(con.parent_port) and
-                ids.exists(con.child_component) and
-                ids.components[con.child_component].y.exists(con.child_port)) {
-                w.StartObject();
-                w.Key("type");
-                w.String("output-pack");
-                w.Key("port");
-                w.String(compo.y.get<port_str>(con.parent_port).c_str());
-                write_child_component(files, ids, con.child_component, w);
-                w.String("child-port");
-                w.String(ids.components[con.child_component]
-                           .y.template get<port_str>(con.child_port)
-                           .c_str());
-                w.EndObject();
-            }
-        }
+        for (const auto& con : compo.output_connection_pack)
+            write_connection_pack(files, ids, compo, con, false, w);
     }
 
     template<typename Writer>
