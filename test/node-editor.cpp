@@ -414,6 +414,17 @@ int main()
         expect(lt(std::abs(r[2] - 2.f), 1e-5f));
     };
 
+    "projection: the inverse returns the point"_test = [] {
+        irt::projection_3d p;
+        p.update_matrices({ 0.3f, -1.2f, 2.5f }, { 1.f, 2.f, 3.f });
+
+        const auto r = p.compute(4.f, -2.f, 7.f);
+        const auto q = p.inverse(r[0], r[1], r[2]);
+        expect(lt(std::abs(q[0] - 4.f), 1e-5f));
+        expect(lt(std::abs(q[1] + 2.f), 1e-5f));
+        expect(lt(std::abs(q[2] - 7.f), 1e-5f));
+    };
+
     "projection: the rotation keeps the distances"_test = [] {
         irt::projection_3d p;
         p.update_matrices({ 0.3f, -1.2f, 2.5f }, { 1.f, 2.f, 3.f });

@@ -506,6 +506,11 @@ private:
     vector<ImVec2>        m_positions;
     vector<graph_node_id> m_position_ids;
 
+    /// The view rotates the 3D positions of the vertices: a moved vertex
+    /// keeps its depth.
+    projection_3d m_proj;
+    bool          m_rotating = false;
+
     ImVec2 distance{ 15.f, 15.f };
 
     std::atomic_flag task_is_running; // Allow only one task to build a new

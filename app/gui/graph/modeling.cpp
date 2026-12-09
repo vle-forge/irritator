@@ -57,9 +57,12 @@ struct graph_component_editor_data::view {
         const auto idx = get_index(id(node));
 
         if (ed.m_position_ids[idx] != id(node)) {
+            const auto& p    = data.g.node_positions[idx];
+            const auto  half = data.g.node_areas[idx] / 2.f;
+            const auto  r = ed.m_proj.compute(p[0] + half, p[1] + half, p[2]);
+
             ed.m_position_ids[idx] = id(node);
-            ed.m_positions[idx]    = ImVec2(data.g.node_positions[idx][0],
-                                            data.g.node_positions[idx][1]);
+            ed.m_positions[idx]    = ImVec2(r[0] - half, r[1] - half);
         }
 
         return ed.m_positions[idx];
@@ -113,6 +116,33 @@ struct graph_component_editor_data::view {
         }
     }
 };
+
+/// The center of the bounding box of the vertices: the rotation keeps the
+/// graph in place in the canvas.
+static projection_3d::vec3 rotation_center(const graph& g) noexcept
+{
+    constexpr auto inf = std::numeric_limits<float>::infinity();
+    std::array     min{ inf, inf, inf };
+    std::array     max{ -inf, -inf, -inf };
+
+    for (const auto id : g.nodes) {
+        const auto  i    = get_index(id);
+        const auto& p    = g.node_positions[i];
+        const auto  half = g.node_areas[i] / 2.f;
+
+        for (int axis = 0; axis < 3; ++axis) {
+            const auto c = axis < 2 ? p[axis] + half : p[axis];
+            min[axis]    = std::min(min[axis], c);
+            max[axis]    = std::max(max[axis], c);
+        }
+    }
+
+    if (g.nodes.empty())
+        return { 0.f, 0.f, 0.f };
+
+    return { (min[0] + max[0]) / 2.f, (min[1] + max[1]) / 2.f,
+             (min[2] + max[2]) / 2.f };
+}
 
 void graph_component_editor_data::build_graph(
   const graph_component& data) noexcept
@@ -173,9 +203,34 @@ bool graph_component_editor_data::show_graph(application& app,
     for (const auto i : m_editor.selected_links())
         selected_edges.emplace_back(m_edges[i]);
 
+    // A right drag on the background rotates the graph and a right click
+    // without drag opens the menu.
     if (m_editor.is_background_hovered() and
-        ImGui::IsMouseClicked(ImGuiMouseButton_Right))
-        ImGui::OpenPopup("Canvas-Context");
+        ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
+        m_rotating = true;
+        m_proj.update_matrices(m_proj.angles(), rotation_center(data.g));
+        std::ranges::fill(m_position_ids, undefined<graph_node_id>());
+    }
+
+    if (m_rotating) {
+        if (ImGui::IsMouseDragging(ImGuiMouseButton_Right)) {
+            const auto& io     = ImGui::GetIO();
+            auto        angles = m_proj.angles();
+            angles[0] += io.MouseDelta.y * 0.01f;
+            angles[1] += io.MouseDelta.x * 0.01f;
+            m_proj.update_matrices(angles, m_proj.center());
+            std::ranges::fill(m_position_ids, undefined<graph_node_id>());
+            m_editor.positions_changed();
+        }
+
+        if (ImGui::IsMouseReleased(ImGuiMouseButton_Right)) {
+            // The delta is null below the drag threshold of ImGui.
+            const auto delta = ImGui::GetMouseDragDelta(ImGuiMouseButton_Right);
+            if (delta.x == 0.f and delta.y == 0.f)
+                ImGui::OpenPopup("Canvas-Context");
+            m_rotating = false;
+        }
+    }
 
     if (ImGui::BeginPopup("Canvas-Context")) {
         const auto click = m_editor.to_world(
@@ -184,8 +239,10 @@ bool graph_component_editor_data::show_graph(application& app,
         if (ImGui::BeginMenu("Actions")) {
             if (ImGui::MenuItem("New node")) {
                 if (auto id = data.g.alloc_node(); id.has_value()) {
-                    data.g.node_positions[get_index(*id)] = { click.x, click.y,
-                                                              0.f };
+                    // The new vertex lies in the plane of the screen through
+                    // the center of the rotation.
+                    data.g.node_positions[get_index(*id)] = m_proj.inverse(
+                      click.x, click.y, m_proj.center()[2]);
                     ++update;
                 } else {
                     log(
@@ -246,8 +303,16 @@ bool graph_component_editor_data::show_graph(application& app,
             ImGui::EndMenu();
         }
 
+        if (ImGui::MenuItem("Reset rotation")) {
+            m_proj.update_matrices({ 0.f, 0.f, 0.f }, m_proj.center());
+            std::ranges::fill(m_position_ids, undefined<graph_node_id>());
+            m_editor.positions_changed();
+            m_editor.request_fit();
+        }
+
         ImGui::MenuItem("Show minimap", "", &m_editor.show_minimap);
         ImGui::TextDisabled("Shift + drag a node: new edge");
+        ImGui::TextDisabled("Right drag: rotate the graph");
 
         ImGui::EndPopup();
     }
@@ -287,8 +352,20 @@ bool graph_component_editor_data::show_graph(application& app,
         for (const auto id : m_nodes) {
             const auto idx = get_index(id);
             if (m_position_ids[idx] == id) {
-                data.g.node_positions[idx][0] = m_positions[idx].x;
-                data.g.node_positions[idx][1] = m_positions[idx].y;
+                // The vertex moves in the plane of the screen: it keeps its
+                // depth in the rotated view.
+                auto&      p    = data.g.node_positions[idx];
+                const auto half = data.g.node_areas[idx] / 2.f;
+                const auto r = m_proj.compute(p[0] + half, p[1] + half, p[2]);
+
+                // The vertices left in place keep their exact positions.
+                if (r[0] - half == m_positions[idx].x and
+                    r[1] - half == m_positions[idx].y)
+                    continue;
+
+                const auto q = m_proj.inverse(m_positions[idx].x + half,
+                                              m_positions[idx].y + half, r[2]);
+                p            = { q[0] - half, q[1] - half, q[2] };
             }
         }
         ++update;
