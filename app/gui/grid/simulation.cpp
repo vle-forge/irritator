@@ -49,6 +49,8 @@ static bool display_grid_simulation(application&            app,
                            ImGuiButtonFlags_MouseButtonLeft |
                              ImGuiButtonFlags_MouseButtonMiddle |
                              ImGuiButtonFlags_MouseButtonRight);
+    // The wheel zooms the canvas: the parent windows must not scroll.
+    (void)ImGui::SetItemKeyOwner(ImGuiKey_MouseWheelY);
 
     const bool is_hovered = ImGui::IsItemHovered();
     const bool is_active  = ImGui::IsItemActive();
