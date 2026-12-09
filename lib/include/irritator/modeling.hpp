@@ -829,17 +829,21 @@ public:
       vector<name_str>&                             cache_names) const noexcept;
 };
 
-/// A connection pack makes a link between a X or Y port of a component to a
-/// pair of component identifier and port identifier in the children component.
+/// A connection pack links a X or Y port of a component to a port of all its
+/// children (grid, graph or generic children) of the component
+/// @c child_component, or, without @c child_component, to the port named
+/// @c child_port_name of all its children that have one.
 struct connection_pack {
     /// The input or output port.
     port_id parent_port = undefined<port_id>();
 
-    /// The component identifier to be search in component children (grid,
-    /// graph, generic children vectors).
+    /// The port of @c child_component.
     port_id child_port = undefined<port_id>();
 
-    /// The port identifier in the component @a component.
+    /// The name of the port of the children for a pack without
+    /// @c child_component.
+    port_str child_port_name;
+
     component_id child_component = undefined<component_id>();
 
     void clear() noexcept
@@ -847,6 +851,7 @@ struct connection_pack {
         parent_port     = undefined<port_id>();
         child_port      = undefined<port_id>();
         child_component = undefined<component_id>();
+        child_port_name.clear();
     }
 
     auto operator<=>(const connection_pack&) const noexcept = default;

@@ -234,27 +234,38 @@ static bool show_connection_pack(const component_access&  ids,
     auto  u           = 0;
 
     while (it != pack.end()) {
+        const bool by_name = is_undefined(it->child_component);
+
         if (not port_x_or_y.exists(it->parent_port) or
-            not ids.exists(it->child_component) or
-            not port_getter_fn(ids.components[it->child_component])
-                  .exists(it->child_port)) {
+            (by_name and it->child_port_name.empty()) or
+            (not by_name and
+             (not ids.exists(it->child_component) or
+              not port_getter_fn(ids.components[it->child_component])
+                    .exists(it->child_port)))) {
             it = pack.erase(it);
             ++u;
         } else {
-            const auto& child  = ids.components[it->child_component];
-            auto        to_del = false;
+            auto to_del = false;
 
             ImGui::PushID(push_id++);
             if (ImGui::Button("-"))
                 to_del = true;
             ImGui::SameLine();
-            ImGui::TextFormat(
-              "x: {} to component {} port {}",
-              port_x_or_y.template get<port_str>(it->parent_port).sv(),
-              child.name.sv(),
-              port_getter_fn(child)
-                .template get<port_str>(it->child_port)
-                .sv());
+            if (by_name) {
+                ImGui::TextFormat(
+                  "{} to the port {} of every child",
+                  port_x_or_y.template get<port_str>(it->parent_port).sv(),
+                  it->child_port_name.sv());
+            } else {
+                const auto& child = ids.components[it->child_component];
+                ImGui::TextFormat(
+                  "{} to component {} port {}",
+                  port_x_or_y.template get<port_str>(it->parent_port).sv(),
+                  child.name.sv(),
+                  port_getter_fn(child)
+                    .template get<port_str>(it->child_port)
+                    .sv());
+            }
 
             if (to_del) {
                 it = pack.erase(it);
@@ -1828,6 +1839,27 @@ static bool show_output_ports(component& compo) noexcept
     return u > 0;
 }
 
+/// Adds a pack to the port named @c con.child_port_name of every child.
+static bool show_pack_by_port_name(connection_pack&         con,
+                                   vector<connection_pack>& packs) noexcept
+{
+    ImGui::InputSmallString("or the port of every child", con.child_port_name);
+    ImGui::SameLine();
+    if (not ImGui::Button("add") or con.child_port_name.empty())
+        return false;
+
+    const auto pack = connection_pack{
+        .parent_port     = con.parent_port,
+        .child_port_name = con.child_port_name,
+        .child_component = undefined<component_id>()
+    };
+    if (std::ranges::none_of(packs, [&](const auto& c) { return c == pack; }))
+        packs.push_back(pack);
+
+    con.clear();
+    return true;
+}
+
 static bool show_input_connection_packs(const component_access& ids,
                                         component_editor::tab&  tab) noexcept
 {
@@ -1857,13 +1889,20 @@ static bool show_input_connection_packs(const component_access& ids,
 
             if (is_defined(con.child_component) and
                 is_defined(con.child_port) and is_defined(con.parent_port) and
-                std::ranges::none_of(tab.compo.input_connection_pack,
-                                     [&](const auto& c) { return con == c; })) {
+                std::ranges::none_of(
+                  tab.compo.input_connection_pack, [&](const auto& c) {
+                      return c.parent_port == con.parent_port and
+                             c.child_component == con.child_component and
+                             c.child_port == con.child_port;
+                  })) {
+                con.child_port_name.clear();
                 tab.compo.input_connection_pack.push_back(con);
                 con.clear();
                 ++u;
             }
         });
+
+        u += show_pack_by_port_name(con, tab.compo.input_connection_pack);
     } else {
         con.clear();
     }
@@ -1899,13 +1938,20 @@ static bool show_output_connection_packs(const component_access& ids,
 
             if (is_defined(con.child_component) and
                 is_defined(con.child_port) and is_defined(con.parent_port) and
-                std::ranges::none_of(tab.compo.output_connection_pack,
-                                     [&](const auto& c) { return con == c; })) {
+                std::ranges::none_of(
+                  tab.compo.output_connection_pack, [&](const auto& c) {
+                      return c.parent_port == con.parent_port and
+                             c.child_component == con.child_component and
+                             c.child_port == con.child_port;
+                  })) {
+                con.child_port_name.clear();
                 tab.compo.output_connection_pack.push_back(con);
                 con.clear();
                 ++u;
             }
         });
+
+        u += show_pack_by_port_name(con, tab.compo.output_connection_pack);
     } else {
         con.clear();
     }

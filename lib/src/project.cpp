@@ -1425,78 +1425,99 @@ static void get_input_models(vector<model_port>&          inputs,
     }
 }
 
-static void get_input_pack_models(
-  vector<model_port>&                                   inputs,
-  const project_to_simulation&                          sc,
-  const component_access&                               ids,
-  const tree_node&                                      tn,
-  const component&                                      compo,
-  const port_id                                         p,
-  const data_array<generic_component::child, child_id>& children) noexcept
-{
-    for (const auto& con : compo.input_connection_pack) {
-        if (con.parent_port != p)
-            continue;
+static void get_output_models(vector<model_port>&          outputs,
+                              const project_to_simulation& sc,
+                              const component_access&      ids,
+                              const tree_node&             tn,
+                              const port_id                p) noexcept;
 
-        for (const auto& c : children) {
-            if (c.type == child_type::component and
-                c.id.compo_id == con.child_component) {
-                const auto idx = get_index(children.get_id(c));
-                if (not tn.children[idx].is_tree_node())
-                    continue;
-                get_input_models(inputs, sc, ids, *tn.children[idx].tn,
-                                 con.child_port);
-            }
-        }
-    }
+static component_id child_component_of(
+  const generic_component::child& c) noexcept
+{
+    return c.type == child_type::component ? c.id.compo_id
+                                           : undefined<component_id>();
 }
 
-static void get_input_pack_models(
-  vector<model_port>&                                 inputs,
-  const project_to_simulation&                        sc,
-  const component_access&                             ids,
-  const tree_node&                                    tn,
-  const component&                                    compo,
-  const port_id                                       p,
-  const data_array<graph_component::child, child_id>& children) noexcept
+static component_id child_component_of(const graph_component::child& c) noexcept
 {
-    for (const auto& con : compo.input_connection_pack) {
-        if (con.parent_port != p)
-            continue;
-
-        for (const auto& c : children) {
-            if (c.compo_id == con.child_component) {
-                const auto idx = get_index(children.get_id(c));
-                if (not tn.children[idx].is_tree_node())
-                    continue;
-                get_input_models(inputs, sc, ids, *tn.children[idx].tn,
-                                 con.child_port);
-            }
-        }
-    }
+    return c.compo_id;
 }
 
-static void get_input_pack_models(
-  vector<model_port>&                                inputs,
-  const project_to_simulation&                       sc,
-  const component_access&                            ids,
-  const tree_node&                                   tn,
-  const component&                                   compo,
-  const port_id                                      p,
-  const data_array<grid_component::child, child_id>& children) noexcept
+static component_id child_component_of(const grid_component::child& c) noexcept
 {
-    for (const auto& con : compo.input_connection_pack) {
+    return c.compo_id;
+}
+
+/// The port of the child component @a child linked by the pack @a con: its
+/// port for a pack of this component, its port named @c child_port_name for a
+/// pack without component.
+template<bool IsInput>
+static port_id pack_port(const component_access& ids,
+                         const connection_pack&  con,
+                         const component_id      child) noexcept
+{
+    if (is_defined(con.child_component))
+        return child == con.child_component ? con.child_port
+                                            : undefined<port_id>();
+
+    if (not ids.exists(child))
+        return undefined<port_id>();
+
+    const auto& compo = ids.components[child];
+    return IsInput ? compo.get_x(con.child_port_name.sv())
+                   : compo.get_y(con.child_port_name.sv());
+}
+
+template<bool IsInput, typename Children>
+static void get_pack_models(vector<model_port>&              models,
+                            const project_to_simulation&     sc,
+                            const component_access&          ids,
+                            const tree_node&                 tn,
+                            std::span<const connection_pack> packs,
+                            const port_id                    p,
+                            const Children&                  children) noexcept
+{
+    // A graph has thousands of children of a few components: the port of each
+    // component is searched once.
+    struct resolved {
+        component_id compo;
+        port_id      port;
+    };
+    std::array<resolved, 16> cache{};
+
+    for (const auto& con : packs) {
         if (con.parent_port != p)
             continue;
 
+        std::size_t cached = 0;
         for (const auto& c : children) {
-            if (c.compo_id == con.child_component) {
-                const auto idx = get_index(children.get_id(c));
-                if (not tn.children[idx].is_tree_node())
-                    continue;
-                get_input_models(inputs, sc, ids, *tn.children[idx].tn,
-                                 con.child_port);
+            const auto child = child_component_of(c);
+            if (is_undefined(child))
+                continue;
+
+            auto port = undefined<port_id>();
+            auto it   = std::find_if(
+              cache.begin(), cache.begin() + cached,
+              [&](const resolved& r) noexcept { return r.compo == child; });
+            if (it != cache.begin() + cached) {
+                port = it->port;
+            } else {
+                port = pack_port<IsInput>(ids, con, child);
+                if (cached < cache.size())
+                    cache[cached++] = { child, port };
             }
+
+            if (is_undefined(port))
+                continue;
+
+            const auto idx = get_index(children.get_id(c));
+            if (not tn.children[idx].is_tree_node())
+                continue;
+
+            if constexpr (IsInput)
+                get_input_models(models, sc, ids, *tn.children[idx].tn, port);
+            else
+                get_output_models(models, sc, ids, *tn.children[idx].tn, port);
         }
     }
 }
@@ -1516,7 +1537,8 @@ static void get_input_models(vector<model_port>&          inputs,
     case component_type::generic: {
         if (auto* g = ids.generic_components.try_to_get(compo.id.generic_id)) {
             get_input_models(inputs, sc, ids, tn, *g, p);
-            get_input_pack_models(inputs, sc, ids, tn, compo, p, g->children);
+            get_pack_models<true>(inputs, sc, ids, tn,
+                                  compo.input_connection_pack, p, g->children);
         }
     } break;
 
@@ -1525,7 +1547,9 @@ static void get_input_models(vector<model_port>&          inputs,
             const auto* gcache = sc.graph_caches.get(compo.id.graph_id);
             fatal::ensure(gcache);
             get_input_models(inputs, sc, ids, tn, *g, *gcache, p);
-            get_input_pack_models(inputs, sc, ids, tn, compo, p, gcache->cache);
+            get_pack_models<true>(inputs, sc, ids, tn,
+                                  compo.input_connection_pack, p,
+                                  gcache->cache);
         }
 
     } break;
@@ -1535,7 +1559,9 @@ static void get_input_models(vector<model_port>&          inputs,
             const auto* gcache = sc.grid_caches.get(compo.id.grid_id);
             fatal::ensure(gcache);
             get_input_models(inputs, sc, ids, tn, *g, *gcache, p);
-            get_input_pack_models(inputs, sc, ids, tn, compo, p, gcache->cache);
+            get_pack_models<true>(inputs, sc, ids, tn,
+                                  compo.input_connection_pack, p,
+                                  gcache->cache);
         }
     } break;
 
@@ -1622,82 +1648,6 @@ static void get_output_models(vector<model_port>&          outputs,
     }
 }
 
-static void get_output_pack_models(
-  vector<model_port>&                                   outputs,
-  const project_to_simulation&                          sc,
-  const component_access&                               ids,
-  const tree_node&                                      tn,
-  const component&                                      compo,
-  const port_id                                         p,
-  const data_array<generic_component::child, child_id>& children) noexcept
-{
-    for (const auto& con : compo.output_connection_pack) {
-        if (con.parent_port != p)
-            continue;
-
-        for (const auto& c : children) {
-            if (c.type == child_type::component and
-                c.id.compo_id == con.child_component) {
-                const auto idx = get_index(children.get_id(c));
-                if (not tn.children[idx].is_tree_node())
-                    continue;
-                get_output_models(outputs, sc, ids, *tn.children[idx].tn,
-                                  con.child_port);
-            }
-        }
-    }
-}
-
-static void get_output_pack_models(
-  vector<model_port>&                                 outputs,
-  const project_to_simulation&                        sc,
-  const component_access&                             ids,
-  const tree_node&                                    tn,
-  const component&                                    compo,
-  const port_id                                       p,
-  const data_array<graph_component::child, child_id>& children) noexcept
-{
-    for (const auto& con : compo.output_connection_pack) {
-        if (con.parent_port != p)
-            continue;
-
-        for (const auto& c : children) {
-            if (c.compo_id == con.child_component) {
-                const auto idx = get_index(children.get_id(c));
-                if (not tn.children[idx].is_tree_node())
-                    continue;
-                get_output_models(outputs, sc, ids, *tn.children[idx].tn,
-                                  con.child_port);
-            }
-        }
-    }
-}
-
-static void get_output_pack_models(
-  vector<model_port>&                                outputs,
-  const project_to_simulation&                       sc,
-  const component_access&                            ids,
-  const tree_node&                                   tn,
-  const component&                                   compo,
-  const port_id                                      p,
-  const data_array<grid_component::child, child_id>& children) noexcept
-{
-    for (const auto& con : compo.output_connection_pack) {
-        if (con.parent_port != p)
-            continue;
-
-        for (const auto& c : children) {
-            if (c.compo_id == con.child_component) {
-                const auto idx = get_index(children.get_id(c));
-                if (not tn.children[idx].is_tree_node())
-                    continue;
-                get_output_models(outputs, sc, ids, *tn.children[idx].tn,
-                                  con.child_port);
-            }
-        }
-    }
-}
-
 static void get_output_models(vector<model_port>&          outputs,
                               const project_to_simulation& sc,
                               const component_access&      ids,
@@ -1713,7 +1663,9 @@ static void get_output_models(vector<model_port>&          outputs,
     case component_type::generic: {
         if (auto* g = ids.generic_components.try_to_get(compo.id.generic_id)) {
             get_output_models(outputs, sc, ids, tn, *g, p);
-            get_output_pack_models(outputs, sc, ids, tn, compo, p, g->children);
+            get_pack_models<false>(outputs, sc, ids, tn,
+                                   compo.output_connection_pack, p,
+                                   g->children);
         }
     } break;
 
@@ -1722,7 +1674,8 @@ static void get_output_models(vector<model_port>&          outputs,
             const auto* gcache = sc.graph_caches.get(compo.id.graph_id);
             fatal::ensure(gcache);
             get_output_models(outputs, sc, ids, tn, *g, *gcache, p);
-            get_output_pack_models(outputs, sc, ids, tn, compo, p,
+            get_pack_models<false>(outputs, sc, ids, tn,
+                                   compo.output_connection_pack, p,
                                    gcache->cache);
         }
     } break;
@@ -1732,7 +1685,8 @@ static void get_output_models(vector<model_port>&          outputs,
             const auto* gcache = sc.grid_caches.get(compo.id.grid_id);
             fatal::ensure(gcache);
             get_output_models(outputs, sc, ids, tn, *g, *gcache, p);
-            get_output_pack_models(outputs, sc, ids, tn, compo, p,
+            get_pack_models<false>(outputs, sc, ids, tn,
+                                   compo.output_connection_pack, p,
                                    gcache->cache);
         }
     } break;

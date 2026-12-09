@@ -950,6 +950,180 @@ int main()
                   static_cast<irt::u32>(irt::external_source_chunk_size)));
     };
 
+    "pack-by-port-name"_test = [] {
+        irt::modeling     mod;
+        irt::project      pj;
+        irt::component_id top_id{ 0 }, cells_id{ 0 }, a_id{ 0 };
+
+        mod.ids.write([&](auto& ids) {
+            // Three kinds of children: "in" and "out", "out" only, neither.
+            const auto make_cell = [&](const bool in, const char* out) {
+                const auto id  = ids.alloc_generic_component();
+                auto&      c   = ids.components[id];
+                auto&      g   = ids.generic_components.get(c.id.generic_id);
+                auto&      cst = g.alloc(irt::dynamics_type::constant);
+                expect(!!g.connect_output(c.get_or_add_y(out), cst,
+                                          irt::connection::port{ .model = 0 }));
+                if (in) {
+                    auto& cnt = g.alloc(irt::dynamics_type::counter);
+                    expect(
+                      !!g.connect_input(c.get_or_add_x("in"), cnt,
+                                        irt::connection::port{ .model = 0 }));
+                }
+                return id;
+            };
+            const auto a = make_cell(true, "out");
+            a_id         = a;
+            const auto b = make_cell(false, "out");
+            const auto c = make_cell(false, "other");
+
+            cells_id    = ids.alloc_generic_component();
+            auto& cells = ids.components[cells_id];
+            auto& gc    = ids.generic_components.get(cells.id.generic_id);
+            gc.alloc(a);
+            gc.alloc(a);
+            gc.alloc(b);
+            gc.alloc(c);
+
+            const auto dead = cells.get_or_add_y("dead");
+            const auto go   = cells.get_or_add_x("go");
+            cells.output_connection_pack.push_back(irt::connection_pack{
+              .parent_port     = dead,
+              .child_port_name = "out",
+              .child_component = irt::undefined<irt::component_id>() });
+            cells.input_connection_pack.push_back(irt::connection_pack{
+              .parent_port     = go,
+              .child_port_name = "in",
+              .child_component = irt::undefined<irt::component_id>() });
+
+            top_id   = ids.alloc_generic_component();
+            auto& t  = ids.components[top_id];
+            auto& gt = ids.generic_components.get(t.id.generic_id);
+            auto& h  = gt.alloc(cells_id);
+            auto& k  = gt.alloc(irt::dynamics_type::counter);
+            auto& q  = gt.alloc(irt::dynamics_type::constant);
+            expect(!!gt.connect(h, irt::connection::port{ .compo = dead }, k,
+                                irt::connection::port{ .model = 0 }));
+            expect(!!gt.connect(q, irt::connection::port{ .model = 0 }, h,
+                                irt::connection::port{ .compo = go }));
+        });
+
+        mod.ids.read([&](const auto& ids, auto) {
+            mod.files.read(
+              [&](const auto& fs, auto) { expect(!!pj.set(ids, fs, top_id)); });
+        });
+
+        pj.sim.limits.set_bound(irt::time_domain::zero,
+                                irt::time_domain::from_real(1.0));
+        expect(fatal(pj.sim.initialize().has_value()));
+        auto st = irt::status{ irt::success() };
+        do {
+            st = pj.sim.run();
+        } while (st and not pj.sim.current_time_expired());
+        expect(fatal(st.has_value()));
+
+        // The counter of the top receives the 3 "out" ports, each of the 2
+        // children with an "in" port receives the constant of the top.
+        std::vector<irt::i64> events;
+        for (const auto& mdl : pj.sim.models)
+            if (mdl.type == irt::dynamics_type::counter)
+                events.push_back(irt::get_dyn<irt::counter>(mdl).event_number);
+        std::ranges::sort(events);
+        expect(events == std::vector<irt::i64>{ 1, 1, 3 });
+
+        // The same pack in a graph and a grid: the counter receives every
+        // child.
+        for (const auto type :
+             { irt::component_type::graph, irt::component_type::grid }) {
+            irt::project      pj2;
+            irt::component_id top2_id{ 0 };
+
+            mod.ids.write([&](auto& ids) {
+                const auto cell     = a_id;
+                auto       compo_id = irt::undefined<irt::component_id>();
+                if (type == irt::component_type::graph) {
+                    compo_id = ids.alloc_graph_component();
+                    auto& g  = ids.graph_components.get(
+                      ids.components[compo_id].id.graph_id);
+                    g.g_type   = irt::graph_component::graph_type::scale_free;
+                    g.scale    = irt::graph_component::scale_free_param{};
+                    g.scale.id = cell;
+                    g.scale.nodes = 25;
+                    expect(fatal(g.g
+                                   .init_scale_free_graph(g.scale.alpha,
+                                                          g.scale.beta, cell,
+                                                          g.scale.nodes, g.rng)
+                                   .has_value()));
+                } else {
+                    compo_id = ids.alloc_grid_component();
+                    ids.grid_components.get(ids.components[compo_id].id.grid_id)
+                      .resize(3, 4, cell);
+                }
+
+                auto&      compo = ids.components[compo_id];
+                const auto sum   = compo.get_or_add_y("sum");
+                compo.output_connection_pack.push_back(irt::connection_pack{
+                  .parent_port     = sum,
+                  .child_port_name = "out",
+                  .child_component = irt::undefined<irt::component_id>() });
+
+                top2_id  = ids.alloc_generic_component();
+                auto& t  = ids.components[top2_id];
+                auto& gt = ids.generic_components.get(t.id.generic_id);
+                auto& h  = gt.alloc(compo_id);
+                auto& k  = gt.alloc(irt::dynamics_type::counter);
+                expect(!!gt.connect(h, irt::connection::port{ .compo = sum }, k,
+                                    irt::connection::port{ .model = 0 }));
+            });
+
+            mod.ids.read([&](const auto& ids, auto) {
+                mod.files.read([&](const auto& fs, auto) {
+                    expect(!!pj2.set(ids, fs, top2_id));
+                });
+            });
+
+            pj2.sim.limits.set_bound(irt::time_domain::zero,
+                                     irt::time_domain::from_real(1.0));
+            expect(fatal(pj2.sim.initialize().has_value()));
+            do {
+                st = pj2.sim.run();
+            } while (st and not pj2.sim.current_time_expired());
+            expect(fatal(st.has_value()));
+
+            irt::i64 constants = 0, received = -1;
+            for (const auto& mdl : pj2.sim.models) {
+                constants += mdl.type == irt::dynamics_type::constant;
+                if (mdl.type == irt::dynamics_type::counter and
+                    irt::get_dyn<irt::counter>(mdl).event_number > 0)
+                    received = irt::get_dyn<irt::counter>(mdl).event_number;
+            }
+            expect(eq(constants, type == irt::component_type::grid ? 12 : 25));
+            expect(eq(received, constants));
+        }
+
+        // A pack by name survives a round trip.
+        irt::component_id alone_id{ 0 };
+        mod.ids.write([&](auto& ids) {
+            alone_id = ids.alloc_generic_component();
+            auto& c  = ids.components[alone_id];
+            c.output_connection_pack.push_back(irt::connection_pack{
+              .parent_port     = c.get_or_add_y("dead"),
+              .child_port_name = "out",
+              .child_component = irt::undefined<irt::component_id>() });
+        });
+        const auto first = json_save_component(mod, alone_id);
+        const auto read  = json_load_component(
+          mod, std::string_view(first.data(), first.size()));
+        expect(fatal(read.has_value()));
+        mod.ids.read([&](const auto& ids, auto) {
+            const auto& packs = ids.components[*read].output_connection_pack;
+            expect(fatal(eq(packs.size(), 1u)));
+            expect(packs.front().child_port_name == "out");
+            expect(irt::is_undefined(packs.front().child_component));
+        });
+        expect(same_buffers(first, json_save_component(mod, *read)));
+    };
+
     "easy"_test = [] {
         irt::modeling     mod;
         irt::project      pj;
@@ -2839,6 +3013,7 @@ int main()
                 cg.output_connection_pack.push_back(
                   irt::connection_pack{ .parent_port     = cg_output_port_id,
                                         .child_port      = p_out,
+                                        .child_port_name = {},
                                         .child_component = compo_id });
             });
 
@@ -3269,6 +3444,7 @@ int main()
             cg.output_connection_pack.push_back(
               irt::connection_pack{ .parent_port     = p_cg_m_out,
                                     .child_port      = p_m_out,
+                                    .child_port_name = {},
                                     .child_component = compo_id });
         });
 
