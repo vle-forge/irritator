@@ -12,6 +12,7 @@
 #include <imgui.h>
 
 #include <chrono>
+#include <limits>
 #include <optional>
 #include <span>
 #include <string_view>
@@ -167,7 +168,11 @@ public:
 
     /// To call when the adapter moves nodes itself: the minimap of a large
     /// graph is computed again only then.
-    void positions_changed() noexcept { m_minimap_dirty = true; }
+    void positions_changed() noexcept
+    {
+        m_minimap_dirty = true;
+        m_index_dirty   = true;
+    }
 
     /// No link can be created or deleted, the nodes can be moved.
     bool read_only = false;
@@ -272,6 +277,17 @@ private:
                          adapter.output_count(node));
     }
 
+    template<graph_adapter A>
+    bool is_visible(A& adapter, const u32 node) const noexcept
+    {
+        const auto p = m_camera.to_screen(m_canvas.min, adapter.position(node));
+        const auto size = extent(adapter, node);
+
+        return overlaps(rect<ImVec2>{ p, ImVec2(p.x + size.x * m_camera.zoom,
+                                                p.y + size.y * m_camera.zoom) },
+                        m_canvas);
+    }
+
     /// The screen center of a node.
     template<graph_adapter A>
     ImVec2 center(A& adapter, const u32 node) const noexcept
@@ -341,6 +357,53 @@ private:
     bool                 m_minimap_dirty = true;
     bool                 m_links_hidden  = false;
 
+    // A grid over the world of a large read-only graph: a zoomed frame visits
+    // the nodes and links of the cells around the viewport instead of the
+    // whole graph. The nodes are stored by the cell of their top-left corner,
+    // the links by the cell of their output node; the long links are tested
+    // at each frame.
+    struct link_ends {
+        u32 out_node;
+        u32 out_port;
+        u32 in_node;
+        u32 in_port;
+    };
+
+    struct cell_range {
+        u32 x0, y0, x1, y1;
+    };
+
+    static constexpr u32   index_min_nodes  = 4096;
+    static constexpr float index_long_cells = 8.f;
+    static constexpr float link_tangent     = 50.f;
+    rect<ImVec2>           m_index_world;
+    float                  m_index_cell    = 1.f;
+    u32                    m_index_columns = 0;
+    u32                    m_index_rows    = 0;
+    ImVec2                 m_index_extent;
+    float                  m_index_reach      = 0.f;
+    u32                    m_index_node_count = 0;
+    u32                    m_index_link_count = 0;
+    vector<u32>            m_index_node_start;
+    vector<u32>            m_index_nodes;
+    vector<u32>            m_index_link_start;
+    vector<u32>            m_index_links;
+    vector<u32>            m_long_links;
+    vector<link_ends>      m_link_ends;
+    vector<u32>            m_candidate_links;
+    bool                   m_index_dirty = true;
+    bool                   m_index_used  = false;
+
+    template<graph_adapter A>
+    void build_index(A& adapter) noexcept;
+
+    /// The cells of the world rectangle [@a min, @a max], clamped to the grid.
+    cell_range index_cells(ImVec2 min, ImVec2 max) const noexcept;
+
+    /// @return true if the nodes and links of the viewport come from the index.
+    template<graph_adapter A>
+    bool query_index(A& adapter) noexcept;
+
     enum class placement : u8 { none, grid, force };
 
     placement m_placement        = placement::none;
@@ -390,12 +453,12 @@ events editor::show(const char* str_id, A& adapter) noexcept
     if (begin_canvas(str_id, adapter.node_count())) {
         if (m_placement == placement::grid) {
             grid_layout(adapter);
-            m_minimap_dirty = true;
+            positions_changed();
             m_placement     = placement::none;
             m_fit_requested = true;
             ev.nodes_moved  = true;
         } else if (m_placement == placement::force) {
-            m_minimap_dirty = true;
+            positions_changed();
             if (force_layout(adapter)) {
                 m_placement    = placement::none;
                 ev.nodes_moved = true;
@@ -422,18 +485,11 @@ events editor::show(const char* str_id, A& adapter) noexcept
 
         const auto node_count = adapter.node_count();
         m_visible.clear();
-        const auto viewport = m_canvas;
-        for (u32 i = 0; i != node_count; ++i) {
-            const auto p    = m_camera.to_screen(m_canvas.min,
-                                                 adapter.position(i));
-            const auto size = extent(adapter, i);
-            const auto r    = rect<ImVec2>{ p,
-                                            ImVec2(p.x + size.x * m_camera.zoom,
-                                                   p.y + size.y * m_camera.zoom) };
-
-            if (overlaps(r, viewport))
-                m_visible.push_back(i);
-        }
+        m_index_used = query_index(adapter);
+        if (not m_index_used)
+            for (u32 i = 0; i != node_count; ++i)
+                if (is_visible(adapter, i))
+                    m_visible.push_back(i);
 
         m_links_hidden = false;
         if constexpr (requires { adapter.link_count(); }) {
@@ -619,14 +675,13 @@ void editor::draw_links(A& adapter) noexcept
     const auto mouse    = ImGui::GetIO().MousePos;
     const auto tangent  = 50.f * m_camera.zoom;
     const auto directed = is_directed(adapter);
-    u32        link     = 0;
 
     m_hovered_link.reset();
     m_hovered_link_distance = 6.f;
 
-    adapter.for_each_link([&](const u32 out_node, const u32 out_port,
-                              const u32 in_node, const u32 in_port) noexcept {
-        const auto index    = link++;
+    const auto draw = [&](const u32 index, const u32 out_node,
+                          const u32 out_port, const u32 in_node,
+                          const u32 in_port) noexcept {
         const auto selected = std::ranges::find(m_selected_links, index) !=
                               m_selected_links.end();
         const auto out_size = compact_size(adapter, out_node);
@@ -697,7 +752,186 @@ void editor::draw_links(A& adapter) noexcept
                 m_hovered_link          = index;
             }
         }
+    };
+
+    if (m_index_used) {
+        for (const auto index : m_candidate_links) {
+            const auto& l = m_link_ends[index];
+            draw(index, l.out_node, l.out_port, l.in_node, l.in_port);
+        }
+    } else {
+        u32 link = 0;
+        adapter.for_each_link([&](const u32 out_node, const u32 out_port,
+                                  const u32 in_node,
+                                  const u32 in_port) noexcept {
+            draw(link++, out_node, out_port, in_node, in_port);
+        });
+    }
+}
+
+template<graph_adapter A>
+void editor::build_index(A& adapter) noexcept
+{
+    const auto n = adapter.node_count();
+
+    m_index_dirty      = false;
+    m_index_node_count = n;
+    m_index_extent     = ImVec2(0.f, 0.f);
+
+    constexpr auto inf   = std::numeric_limits<float>::infinity();
+    auto           world = rect<ImVec2>{ ImVec2(inf, inf), ImVec2(-inf, -inf) };
+    for (u32 i = 0; i != n; ++i) {
+        const auto p   = adapter.position(i);
+        const auto e   = extent(adapter, i);
+        world.min      = ImVec2(std::min(world.min.x, p.x),
+                                std::min(world.min.y, p.y));
+        world.max      = ImVec2(std::max(world.max.x, p.x),
+                                std::max(world.max.y, p.y));
+        m_index_extent = ImVec2(std::max(m_index_extent.x, e.x),
+                                std::max(m_index_extent.y, e.y));
+    }
+
+    // About four nodes by cell on a uniform graph.
+    const auto w      = std::max(world.max.x - world.min.x, 1.f);
+    const auto h      = std::max(world.max.y - world.min.y, 1.f);
+    const auto target = std::max(static_cast<float>(n) / 4.f, 1.f);
+    m_index_cell      = std::max(std::sqrt(w * h / target), 1.f);
+    m_index_columns = static_cast<u32>(std::min(w / m_index_cell, 4096.f)) + 1u;
+    m_index_rows    = static_cast<u32>(std::min(h / m_index_cell, 4096.f)) + 1u;
+    m_index_cell    = std::max(w / static_cast<float>(m_index_columns),
+                               h / static_cast<float>(m_index_rows));
+    m_index_world   = world;
+
+    const auto cells   = m_index_columns * m_index_rows;
+    const auto cell_of = [&](const u32 node) noexcept {
+        const auto p = adapter.position(node);
+        const auto c = index_cells(p, p);
+        return c.y0 * m_index_columns + c.x0;
+    };
+
+    // Two counting sorts: the cells keep their items contiguous.
+    const auto bucket = [&](vector<u32>& start, vector<u32>& items,
+                            const u32 count, auto&& cell_of_item) noexcept {
+        start.resize(cells + 1u);
+        std::ranges::fill(start, 0u);
+        for (u32 i = 0; i != count; ++i)
+            if (const auto c = cell_of_item(i); c < cells)
+                ++start[c + 1u];
+        for (u32 c = 0; c != cells; ++c)
+            start[c + 1u] += start[c];
+
+        items.resize(start[cells]);
+        for (u32 i = 0; i != count; ++i)
+            if (const auto c = cell_of_item(i); c < cells)
+                items[start[c]++] = i;
+        for (u32 c = cells; c != 0u; --c)
+            start[c] = start[c - 1u];
+        start[0] = 0u;
+    };
+
+    bucket(m_index_node_start, m_index_nodes, n, cell_of);
+
+    m_link_ends.clear();
+    adapter.for_each_link([&](const u32 out_node, const u32 out_port,
+                              const u32 in_node, const u32 in_port) noexcept {
+        m_link_ends.push_back(
+          link_ends{ out_node, out_port, in_node, in_port });
     });
+    m_index_link_count = static_cast<u32>(m_link_ends.size());
+
+    const auto long_distance = index_long_cells * m_index_cell;
+    const auto distance      = [&](const link_ends& l) noexcept {
+        const auto a = adapter.position(l.out_node);
+        const auto b = adapter.position(l.in_node);
+        return std::max(std::abs(a.x - b.x), std::abs(a.y - b.y));
+    };
+
+    m_long_links.clear();
+    m_index_reach = 0.f;
+    for (u32 i = 0; i != m_index_link_count; ++i) {
+        if (const auto d = distance(m_link_ends[i]); d > long_distance)
+            m_long_links.push_back(i);
+        else
+            m_index_reach = std::max(m_index_reach, d);
+    }
+
+    bucket(m_index_link_start, m_index_links, m_index_link_count,
+           [&](const u32 i) noexcept {
+               const auto& l = m_link_ends[i];
+               return distance(l) > long_distance ? cells : cell_of(l.out_node);
+           });
+}
+
+template<graph_adapter A>
+bool editor::query_index(A& adapter) noexcept
+{
+    const auto n = adapter.node_count();
+    if (not read_only or n < index_min_nodes)
+        return false;
+
+    if constexpr (requires { adapter.link_count(); }) {
+        if (adapter.link_count() != m_index_link_count)
+            m_index_dirty = true;
+    }
+
+    if (m_index_dirty or n != m_index_node_count) {
+        // A drag moves the nodes at each frame: the index is built once at its
+        // end.
+        if (m_drag == drag_type::nodes)
+            return false;
+
+        build_index(adapter);
+    }
+
+    const auto view_min = to_world(m_canvas.min);
+    const auto view_max = to_world(m_canvas.max);
+
+    // A node is stored by its top-left corner: the nodes starting up to one
+    // extent before the viewport may overlap it.
+    const auto nodes = index_cells(
+      ImVec2(view_min.x - m_index_extent.x, view_min.y - m_index_extent.y),
+      view_max);
+
+    // Over a quarter of the grid, the sort of the visible nodes would cost
+    // more than the walk of the whole graph.
+    const auto area = static_cast<u64>(nodes.x1 - nodes.x0 + 1u) *
+                      (nodes.y1 - nodes.y0 + 1u);
+    if (area * 4u > static_cast<u64>(m_index_columns) * m_index_rows)
+        return false;
+
+    for (auto y = nodes.y0; y <= nodes.y1; ++y)
+        for (auto x = nodes.x0; x <= nodes.x1; ++x) {
+            const auto c = y * m_index_columns + x;
+            for (auto i = m_index_node_start[c]; i != m_index_node_start[c + 1];
+                 ++i)
+                if (is_visible(adapter, m_index_nodes[i]))
+                    m_visible.push_back(m_index_nodes[i]);
+        }
+
+    // The drawing order of the nodes stays the order of the graph.
+    std::ranges::sort(m_visible);
+
+    // A short link stays in the rectangle of its two nodes, widened by the
+    // tangents of its curve.
+    const auto margin_x = m_index_reach + m_index_extent.x + link_tangent;
+    const auto margin_y = m_index_reach + m_index_extent.y;
+    const auto links    = index_cells(
+      ImVec2(view_min.x - margin_x, view_min.y - margin_y),
+      ImVec2(view_max.x + margin_x, view_max.y + margin_y));
+
+    m_candidate_links.clear();
+    for (auto y = links.y0; y <= links.y1; ++y)
+        for (auto x = links.x0; x <= links.x1; ++x) {
+            const auto c = y * m_index_columns + x;
+            for (auto i = m_index_link_start[c]; i != m_index_link_start[c + 1];
+                 ++i)
+                m_candidate_links.push_back(m_index_links[i]);
+        }
+
+    for (const auto l : m_long_links)
+        m_candidate_links.push_back(l);
+
+    return true;
 }
 
 template<graph_adapter A>
@@ -893,6 +1127,12 @@ void editor::draw_node(A& adapter, const u32 node) noexcept
         auto& cache = m_cache[node];
         cache.width = std::max(width, content.x) + 2.f * m_layout.padding;
         cache.content_height = content.y;
+
+        // A node larger than the largest of the index may overlap the
+        // viewport from a cell outside the query.
+        const auto grown = node_size(node, inputs, outputs);
+        if (grown.x > m_index_extent.x or grown.y > m_index_extent.y)
+            m_index_dirty = true;
     }
 
     if (m_mouse_enabled and contains(rect<ImVec2>{ p, q }, mouse))
@@ -977,7 +1217,7 @@ void editor::handle_mouse(A& adapter, events& ev) noexcept
             }
             m_drag_moved = m_drag_moved or dx != 0.f or dy != 0.f;
             if (dx != 0.f or dy != 0.f)
-                m_minimap_dirty = true;
+                positions_changed();
         } else {
             ev.nodes_moved = ev.nodes_moved or m_drag_moved;
             m_drag         = drag_type::none;
