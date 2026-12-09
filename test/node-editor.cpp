@@ -294,6 +294,33 @@ int main()
             expect(ge(bottom_right.y, g.positions[n - 1u].y));
         }
 
+        // A wheel tick zooms by 10 %, and Ctrl doubles the zoom.
+        {
+            irt::node_editor::editor wheel;
+            wheel.min_zoom = 0.5f;
+            (void)draw_frame(wheel, g);
+            const auto world_width = [&]() {
+                return wheel.to_world(io.DisplaySize).x -
+                       wheel.to_world(ImVec2(0.f, 0.f)).x;
+            };
+
+            io.AddMousePosEvent(io.DisplaySize.x / 2.f, io.DisplaySize.y / 2.f);
+            (void)draw_frame(wheel, g);
+            const auto fit_width = world_width();
+
+            io.AddMouseWheelEvent(0.f, 1.f);
+            (void)draw_frame(wheel, g);
+            const auto tick_width = world_width();
+            expect(lt(std::abs(fit_width / tick_width - 1.1f), 1e-3f));
+
+            io.AddKeyEvent(ImGuiMod_Ctrl, true);
+            io.AddMouseWheelEvent(0.f, 1.f);
+            (void)draw_frame(wheel, g);
+            io.AddKeyEvent(ImGuiMod_Ctrl, false);
+            (void)draw_frame(wheel, g);
+            expect(lt(std::abs(tick_width / world_width() - 2.f), 1e-3f));
+        }
+
         // At zoom 1, the cost depends on the visible nodes only.
         expect(gt(zoomed.vertices, 0));
         expect(lt(zoomed.vertices, 200000)) << zoomed.vertices;

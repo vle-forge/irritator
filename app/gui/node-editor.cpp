@@ -51,8 +51,11 @@ bool editor::begin_canvas(const char* str_id, const u32 node_count) noexcept
     }
 
     if (ImGui::IsItemHovered() and io.MouseWheel != 0.f) {
+        // Ctrl doubles the zoom per tick to cross the many decades between
+        // the fit of a large graph and a readable node.
+        const auto step = io.KeyCtrl ? 2.f : 1.1f;
         const auto zoom = std::clamp(m_camera.zoom *
-                                       (1.f + io.MouseWheel * 0.1f),
+                                       std::pow(step, io.MouseWheel),
                                      lowest_zoom(), max_zoom);
         m_camera.zoom_at(m_canvas.min, io.MousePos, zoom);
     }
