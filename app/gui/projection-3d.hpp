@@ -57,6 +57,23 @@ public:
         };
     }
 
+    /** @return The point @c p such that @c compute(p) is (x, y, z): the
+     * rotation is orthogonal, its inverse is its transpose. */
+    constexpr vec3 inverse(const float x,
+                           const float y,
+                           const float z) const noexcept
+    {
+        const auto dx = x - m_center[0];
+        const auto dy = y - m_center[1];
+        const auto dz = z - m_center[2];
+
+        return vec3{
+            m_center[0] + m_rot[0] * dx + m_rot[3] * dy + m_rot[6] * dz,
+            m_center[1] + m_rot[1] * dx + m_rot[4] * dy + m_rot[7] * dz,
+            m_center[2] + m_rot[2] * dx + m_rot[5] * dy + m_rot[8] * dz
+        };
+    }
+
     constexpr vec3 angles() const noexcept { return m_angles; }
     constexpr vec3 center() const noexcept { return m_center; }
 
