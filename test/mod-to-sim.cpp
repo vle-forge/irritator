@@ -3839,6 +3839,168 @@ int main()
         expect(eq(constant_value(loaded), 5.0));
     };
 
+    "project: only the changed parameters are saved, by name"_test = [] {
+        const auto temp_path = irt::temp_directory{ "changed-param"sv };
+        expect(fatal(temp_path.success()));
+
+        irt::modeling mod;
+
+        const auto dir_id = mod.files.write([&](auto& fs) {
+            const auto reg_id                   = fs.alloc_registred("temp", 0);
+            fs.registred_paths.get(reg_id).path = temp_path.sv();
+
+            const auto dir_id             = fs.alloc_dir(reg_id);
+            fs.dir_paths.get(dir_id).path = "param";
+            fs.create_directories(reg_id);
+            fs.create_directories(dir_id);
+            return dir_id;
+        });
+
+        const auto compo_id = mod.ids.write([&](auto& ids) {
+            const auto compo_id = ids.alloc_generic_component();
+            auto&      compo    = ids.components[compo_id];
+            auto&      gen = ids.generic_components.get(compo.id.generic_id);
+
+            for (const auto name : { "a"sv, "b"sv }) {
+                auto& c = gen.alloc(irt::dynamics_type::qss3_integrator);
+                c.flags.set(irt::child_flags::configurable);
+                c.flags.set(irt::child_flags::observable);
+                gen.children_names[gen.children.get_id(c)] = name;
+                gen.children_parameters[gen.children.get_id(c)].set_integrator(
+                  1.0, 0.01);
+            }
+
+            auto& k = gen.alloc(irt::dynamics_type::constant);
+            k.flags = irt::child_flags::configurable;
+            gen.children_names[gen.children.get_id(k)] = "k";
+            gen.children_parameters[gen.children.get_id(k)].set_constant(1.0,
+                                                                         0.0);
+
+            mod.files.write([&](auto& fs) {
+                ids.component_file_paths[compo_id].file = fs.alloc_file(
+                  dir_id, "param.irt", irt::file_type::component_file);
+            });
+            return compo_id;
+        });
+
+        irt::project pj;
+        mod.ids.read([&](const auto& ids, auto) {
+            mod.files.read([&](const auto& fs, auto) {
+                expect(fatal(mod.save(ids, fs, compo_id).has_value()));
+                expect(fatal(pj.set(ids, fs, compo_id).has_value()));
+            });
+        });
+
+        auto* tn = pj.tree_nodes.try_to_get(pj.tn_head());
+        expect(fatal(tn != nullptr));
+        const auto param = [&](const std::string_view name) {
+            const auto* id = tn->parameters_ids.get(name);
+            expect(fatal(id != nullptr));
+            return *id;
+        };
+
+        for (const auto name : { "a"sv, "b"sv, "k"sv })
+            expect(not pj.is_parameter_changed(param(name)));
+
+        auto& a = pj.parameters.get<irt::parameter>(param("a"));
+        a.reals[irt::qss_integrator_tag::dQ] = 0.5;
+        expect(pj.is_parameter_changed(param("a")));
+        a.reals[irt::qss_integrator_tag::dQ] = 0.01;
+        expect(not pj.is_parameter_changed(param("a")));
+        a.reals[irt::qss_integrator_tag::dQ] = 0.5;
+        pj.apply_parameter(param("a"));
+
+        pj.parameters.get<irt::parameter>(param("k")).set_constant(5.0, 0.0);
+        pj.apply_parameter(param("k"));
+
+        // A plot observer of b: its color is the shortest decimal of the float
+        // and its type, line by default, is not written.
+        expect(fatal(pj.variable_observers.can_alloc(1) or
+                     pj.variable_observers.grow<2, 1>()));
+        auto& vobs = pj.alloc_variable_observer();
+        vobs.push_back(pj.tn_head(),
+                       tn->unique_id_to_model_id.get("b"sv)->mdl_id,
+                       irt::color{ 0.9f, 0.1f, 1.0f, 0.0f });
+
+        irt::vector<char> buffer;
+        mod.files.read([&](const auto& files, auto) {
+            mod.ids.read([&](const auto& ids, auto) {
+                auto ret = irt::save_project(pj, files, ids);
+                expect(fatal(ret.has_value()));
+                buffer = std::move(*ret);
+            });
+        });
+
+        const auto text = std::string_view(buffer.data(), buffer.size());
+        expect(text.find(R"("access":["a"])"sv) != std::string_view::npos);
+        expect(text.find(R"("access":["b"])"sv) == std::string_view::npos or
+               text.find(R"("access":["b"])"sv) > text.find("observations"));
+        expect(text.find(R"("dQ":0.5)"sv) != std::string_view::npos);
+        expect(text.find(R"("access":["k"],"parameter")"sv) !=
+               std::string_view::npos);
+        expect(text.find(R"("color":[0.9,0.1,1.0,0.0])"sv) !=
+               std::string_view::npos);
+        expect(text.find(R"("type":"line")"sv) == std::string_view::npos);
+
+        irt::project loaded;
+        mod.files.read([&](const auto& files, auto) {
+            mod.ids.read([&](const auto& ids, auto) {
+                expect(fatal(irt::load_project(loaded, files, ids,
+                                               std::span<const char>(
+                                                 buffer.data(), buffer.size()))
+                               .has_value()));
+            });
+        });
+
+        const auto* ltn = loaded.tree_nodes.try_to_get(loaded.tn_head());
+        expect(fatal(ltn != nullptr));
+        const auto value = [&](const std::string_view name, const int i) {
+            const auto* id = ltn->parameters_ids.get(name);
+            expect(fatal(id != nullptr));
+            return loaded.parameters.get<irt::parameter>(*id).reals[i];
+        };
+        expect(eq(value("a", irt::qss_integrator_tag::dQ), 0.5));
+        expect(eq(value("a", irt::qss_integrator_tag::X), 1.0));
+        expect(eq(value("b", irt::qss_integrator_tag::dQ), 0.01));
+        expect(eq(value("k", irt::constant_tag::value), 5.0));
+        expect(loaded.is_parameter_changed(*ltn->parameters_ids.get("a"sv)));
+        expect(
+          not loaded.is_parameter_changed(*ltn->parameters_ids.get("b"sv)));
+
+        expect(fatal(eq(loaded.variable_observers.size(), 1u)));
+        const auto& lv = *loaded.variable_observers.begin();
+        for (const auto id : lv.subs) {
+            expect(lv.subs.get<irt::color>(id) ==
+                   irt::color{ 0.9f, 0.1f, 1.0f, 0.0f });
+            expect(lv.subs.get<irt::plot_type_options>(id) ==
+                   irt::plot_type_options::line);
+        }
+
+        // The former format, reals and integers of every parameter, still
+        // reads.
+        const auto old = std::string(text).replace(
+          text.find(R"("parameters":{"global":[)"sv),
+          std::string_view(R"("parameters":{"global":[)").size(),
+          R"("parameters":{"global":[{"name":"b","access":["b"],"parameter":{"real":[2.0,0.25,0.0,0.0],"integer":[0,0,0,0]}},)");
+        irt::project former;
+        mod.files.read([&](const auto& files, auto) {
+            mod.ids.read([&](const auto& ids, auto) {
+                expect(fatal(irt::load_project(
+                               former, files, ids,
+                               std::span<const char>(old.data(), old.size()))
+                               .has_value()));
+            });
+        });
+        const auto* ftn = former.tree_nodes.try_to_get(former.tn_head());
+        expect(fatal(ftn != nullptr));
+        const auto* fb = ftn->parameters_ids.get("b"sv);
+        expect(fatal(fb != nullptr));
+        expect(eq(former.parameters.get<irt::parameter>(*fb)
+                    .reals[irt::qss_integrator_tag::dQ],
+                  0.25));
+        expect(former.is_parameter_changed(*fb));
+    };
+
     "project: the observation files of a complete run"_test = [] {
         const auto temp_path = irt::temp_directory{ "obs-files"sv };
         expect(fatal(temp_path.success()));

@@ -45,6 +45,19 @@ static constexpr std::string_view grid_neighborhood_names[] = { "four",
 static constexpr std::string_view plot_type_option_names[] = { "none", "line",
                                                                "dash" };
 
+/// The global parameters of a project are in the space of the simulation: the
+/// identifiers of components, sources and the ports of the constants differ
+/// from the modeling, so these dynamics keep their raw reals and integers.
+static constexpr bool is_parameter_written_by_name(
+  const dynamics_type type) noexcept
+{
+    return type != dynamics_type::constant and
+           type != dynamics_type::hsm_wrapper and
+           type != dynamics_type::simulation_wrapper and
+           type != dynamics_type::generator and
+           type != dynamics_type::logical_memory;
+}
+
 enum class connection_type : u8 {
     internal,
     input,
@@ -4462,8 +4475,46 @@ struct json_reader {
         tn_ids[idx]    = tn_id;
         mdl_ids[idx]   = mdl_id;
         params[idx]    = p;
+
+        auto& built = pj().parameters.get<project::built_parameter>(id).value;
+        if (pj().sim.models.exists(mdl_id))
+            built = pj().sim.parameters[get_index(mdl_id)];
+        else
+            built = p;
+
         pj().apply_parameter(id);
 
+        return true;
+    }
+
+    /// The named values of @c val replace the ones of the parameter built for
+    /// the model @c mdl_id.
+    bool read_global_parameter_dynamics(const rapidjson::Value&   val,
+                                        const tree_node_id        tn_id,
+                                        const model_id            mdl_id,
+                                        std::optional<parameter>& out) noexcept
+    {
+        auto_stack s(this, "project global parameter dynamics");
+
+        const auto* mdl = pj().sim.models.try_to_get(mdl_id);
+        if (not mdl)
+            return error("unknown model");
+
+        if (not is_parameter_written_by_name(mdl->type))
+            return error("dynamics without named parameters");
+
+        const auto id = pj().get_parameter(tn_id, mdl_id);
+        parameter
+          p = is_defined(id)
+                ? pj().parameters.get<project::built_parameter>(id).value
+                : pj().sim.parameters[get_index(mdl_id)];
+
+        if (not dispatch(mdl->type, [&]<typename Tag>(const Tag tag) noexcept {
+                return read_dynamics(val, tag, p);
+            }))
+            return false;
+
+        out = p;
         return true;
     }
 
@@ -4475,6 +4526,7 @@ struct json_reader {
         std::optional<tree_node_id> tn_id_opt;
         std::optional<model_id>     mdl_id_opt;
         std::optional<parameter>    parameter_opt;
+        const rapidjson::Value*     dynamics = nullptr;
 
         return for_each_member(
                  val,
@@ -4499,10 +4551,16 @@ struct json_reader {
                          return true;
                      }
 
+                     if ("dynamics"sv == name)
+                         dynamics = &value;
+
                      return true;
                  }) and
                require(name_opt, "name") and require(tn_id_opt, "access") and
                require(mdl_id_opt, "access") and
+               (dynamics == nullptr or
+                read_global_parameter_dynamics(*dynamics, *tn_id_opt,
+                                               *mdl_id_opt, parameter_opt)) and
                require(parameter_opt, "parameter") and
                global_parameter_init(*tn_id_opt, *mdl_id_opt, name_opt->sv(),
                                      *parameter_opt);
@@ -7576,11 +7634,22 @@ struct json_writer {
     template<typename Writer>
     void write_color(Writer& w, const color& c) noexcept
     {
+        // The shortest decimal of the float, 0.9 and not 0.8999999761581421,
+        // reads back as the same float. The readers want a double: 1.0 and
+        // not 1.
         w.StartArray();
-        w.Double(c[0]);
-        w.Double(c[1]);
-        w.Double(c[2]);
-        w.Double(c[3]);
+        for (int i = 0; i < 4; ++i) {
+            char       buffer[32];
+            const auto ret = fmt::format_to_n(buffer, sizeof(buffer) - 2, "{}",
+                                              static_cast<float>(c[i]));
+            auto       len = static_cast<std::size_t>(ret.out - buffer);
+            if (std::string_view(buffer, len).find_first_of(".e") ==
+                std::string_view::npos) {
+                buffer[len++] = '.';
+                buffer[len++] = '0';
+            }
+            w.RawValue(buffer, len, rapidjson::kNumberType);
+        }
         w.EndArray();
     }
 
@@ -7598,12 +7667,15 @@ struct json_writer {
     constexpr static std::array<float, 4> color_white{ 1.f, 1.f, 1.f, 0.f };
 
     template<typename Writer>
-    void do_project_save_parameters(Writer& w, const project& pj) noexcept
+    void do_project_save_parameters(Writer&                 w,
+                                    const project&          pj,
+                                    const file_access&      files,
+                                    const component_access& ids) noexcept
     {
         w.Key("parameters");
 
         w.StartObject();
-        do_project_save_global_parameters(w, pj);
+        do_project_save_global_parameters(w, pj, files, ids);
         w.EndObject();
     }
 
@@ -7648,8 +7720,10 @@ struct json_writer {
                 w.Key("color");
                 write_color(w, col);
 
-                w.Key("type");
-                w.String(plot_type_option_names[ordinal(opt)].data());
+                if (opt != plot_type_options::line) {
+                    w.Key("type");
+                    w.String(plot_type_option_names[ordinal(opt)].data());
+                }
                 w.EndObject();
             }
 
@@ -7795,8 +7869,10 @@ struct json_writer {
     }
 
     template<typename Writer>
-    void do_project_save_global_parameters(Writer&        w,
-                                           const project& pj) noexcept
+    void do_project_save_global_parameters(Writer&                 w,
+                                           const project&          pj,
+                                           const file_access&      files,
+                                           const component_access& ids) noexcept
     {
         w.Key("global");
         w.StartArray();
@@ -7807,6 +7883,9 @@ struct json_writer {
         auto& params  = pj.parameters.get<parameter>();
 
         for (const auto id : pj.parameters) {
+            if (not pj.is_parameter_changed(id))
+                continue;
+
             w.StartObject();
             w.Key("name");
             w.String(names[id].begin(), rapidjson::SizeType(names[id].size()));
@@ -7816,8 +7895,19 @@ struct json_writer {
             pj.build_unique_id_path(tn_ids[id], mdl_ids[id], path);
             write_project_unique_id_path(w, path);
 
-            w.Key("parameter");
-            write_parameter(w, params[id]);
+            const auto* mdl = pj.sim.models.try_to_get(mdl_ids[id]);
+            const auto* tn  = pj.tree_nodes.try_to_get(tn_ids[id]);
+            if (mdl and tn and ids.exists(tn->id) and
+                is_parameter_written_by_name(mdl->type)) {
+                w.Key("dynamics");
+                dispatch(mdl->type, [&]<typename Tag>(const Tag tag) noexcept {
+                    write(w, files, ids, tag, ids.components[tn->id],
+                          params[id]);
+                });
+            } else {
+                w.Key("parameter");
+                write_parameter(w, params[id]);
+            }
 
             w.EndObject();
         }
@@ -7893,7 +7983,7 @@ struct json_writer {
         w.Double(time_domain::to_real(pj.sim.limits.end()));
 
         do_project_save_component(w, ids, compo, *reg, *dir, *fil);
-        do_project_save_parameters(w, pj);
+        do_project_save_parameters(w, pj, files, ids);
         do_project_save_observations(w, pj);
         w.EndObject();
 
