@@ -294,6 +294,43 @@ int main()
             expect(ge(bottom_right.y, g.positions[n - 1u].y));
         }
 
+        // The wheel over the canvas zooms without scrolling the window.
+        {
+            irt::node_editor::editor zoom;
+            zoom.min_zoom = 0.5f;
+            auto scroll   = -1.f;
+
+            const auto frame = [&]() noexcept {
+                ImGui::NewFrame();
+                ImGui::SetNextWindowPos(ImVec2(0.f, 0.f));
+                ImGui::SetNextWindowSize(io.DisplaySize);
+                ImGui::Begin("scrolled", nullptr,
+                             ImGuiWindowFlags_NoDecoration);
+                if (ImGui::BeginChild("canvas", ImVec2(0.f, 600.f)))
+                    (void)zoom.show("graph", g);
+                ImGui::EndChild();
+                ImGui::Dummy(ImVec2(10.f, 5000.f));
+                scroll = ImGui::GetScrollY();
+                ImGui::End();
+                ImGui::Render();
+            };
+
+            // Zoomed in first: the wheel down then zooms out and would
+            // scroll the window down.
+            io.AddMousePosEvent(400.f, 300.f);
+            frame();
+            frame();
+            io.AddMouseWheelEvent(0.f, 1.f);
+            frame();
+            frame();
+            const auto before = zoom.to_world(ImVec2(0.f, 0.f));
+            io.AddMouseWheelEvent(0.f, -1.f);
+            frame();
+            frame();
+            expect(eq(scroll, 0.f));
+            expect(neq(zoom.to_world(ImVec2(0.f, 0.f)).x, before.x));
+        }
+
         // The index of a read-only graph draws the same nodes and links as
         // the walk of the whole graph.
         {

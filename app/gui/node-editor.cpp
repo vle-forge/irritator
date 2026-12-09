@@ -44,6 +44,9 @@ bool editor::begin_canvas(const char* str_id, const u32 node_count) noexcept
                              ImGuiButtonFlags_MouseButtonMiddle);
     m_mouse_enabled = ImGui::IsItemHovered() or ImGui::IsItemActive();
 
+    // The wheel zooms the canvas: the parent windows must not scroll.
+    (void)ImGui::SetItemKeyOwner(ImGuiKey_MouseWheelY);
+
     const auto& io = ImGui::GetIO();
     if (ImGui::IsItemActive() and ImGui::IsMouseDown(ImGuiMouseButton_Middle)) {
         m_camera.scrolling.x += io.MouseDelta.x;
