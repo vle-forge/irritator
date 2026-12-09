@@ -63,7 +63,7 @@ bool editor::begin_canvas(const char* str_id, const u32 node_count) noexcept
     if (m_cache.size() != node_count) {
         m_cache.resize(node_count);
         m_node_selected.resize(node_count, u8{ 0 });
-        m_minimap_dirty = true;
+        positions_changed();
     }
 
     m_hovered_node.reset();
@@ -278,7 +278,22 @@ void editor::reset() noexcept
     m_cache.clear();
     m_node_selected.clear();
     m_drag          = drag_type::none;
-    m_minimap_dirty = true;
+    positions_changed();
+}
+
+editor::cell_range editor::index_cells(const ImVec2 min,
+                                       const ImVec2 max) const noexcept
+{
+    const auto to_cell = [&](const float v, const u32 count) noexcept {
+        const auto c = std::floor(v / m_index_cell);
+        return static_cast<u32>(
+          std::clamp(c, 0.f, static_cast<float>(count - 1u)));
+    };
+
+    return cell_range{ to_cell(min.x - m_index_world.min.x, m_index_columns),
+                       to_cell(min.y - m_index_world.min.y, m_index_rows),
+                       to_cell(max.x - m_index_world.min.x, m_index_columns),
+                       to_cell(max.y - m_index_world.min.y, m_index_rows) };
 }
 
 bool editor::mark_cell(const ImVec2 p) noexcept
