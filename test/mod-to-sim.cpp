@@ -802,7 +802,7 @@ static wrapper_result run_wrapper(const wrapper_setup& s) noexcept
     for (const auto& mdl : pj.sim.models) {
         if (mdl.type == irt::dynamics_type::counter) {
             const auto& cpt = irt::get_dyn<irt::counter>(mdl);
-            ret.events      = cpt.event_number;
+            ret.events      = static_cast<long>(cpt.event_number);
             ret.last_value  = cpt.last_value;
         }
     }
@@ -1671,10 +1671,10 @@ int main()
         expect(pj.get_tn_id(path) == pj.tn_head());
         expect(pj.get_tn_id(irt::unique_id_path{}) == pj.tn_head());
 
-        const auto* cell = pj.tree_nodes.try_to_get(pj.tn_head())
-                             ->tree.get_child()
-                             ->tree.get_sibling();
-        const auto cell_id = pj.tree_nodes.get_id(*cell);
+        const auto* cell    = pj.tree_nodes.try_to_get(pj.tn_head())
+                                ->tree.get_child()
+                                ->tree.get_sibling();
+        const auto  cell_id = pj.tree_nodes.get_id(*cell);
         pj.build_unique_id_path(cell_id, path);
         expect(eq(path.size(), 2u));
         expect(pj.get_tn_id(path) == cell_id);
@@ -4960,8 +4960,8 @@ int main()
             const auto top = mod.ids.write([&](auto& ids) {
                 const auto hsm_id  = ids.alloc_hsm_component();
                 auto&      machine = ids.hsm_components
-                                  .get(ids.components[hsm_id].id.hsm_id)
-                                  .machine;
+                                       .get(ids.components[hsm_id].id.hsm_id)
+                                       .machine;
                 expect(!!machine.set_state(0u, hsm_t::invalid_state_id, 1u));
                 expect(!!machine.set_state(1u, 0u));
                 machine.states[1u].enter_action.set_affect(

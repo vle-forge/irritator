@@ -1273,10 +1273,11 @@ ut::suite<"irt::simulation scheduler"> scheduler_suite = [] {
     "a sum port receives the sum of its sources as a sum model does"_test = [] {
         // Three lines integrated twice: x' = sum of (x0 + slope * t), by a
         // qss3_sum_4 or by a sum port.
-        constexpr double x0[]    = { 1.0, 2.0, 3.0 };
-        constexpr double slope[] = { 1.0, -2.0, 0.5 };
 
         const auto build = [&](simulation& sim, const bool native) {
+            constexpr double x0[]    = { 1.0, 2.0, 3.0 };
+            constexpr double slope[] = { 1.0, -2.0, 0.5 };
+
             expect(sim.grow_models_to(16) >> ut::fatal);
             auto& z = sim.alloc<qss3_integrator>();
             sim.parameters[get_index(sim.get_id(z))].clear().set_integrator(
