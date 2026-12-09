@@ -91,10 +91,39 @@ void simulation::deallocate(model_id id) noexcept
     models.free(*mdl);
 }
 
-expected<u32> simulation::alloc_sum_port(const model& dst,
-                                         const int    port_dst,
-                                         const u32    sources) noexcept
+expected<u32> simulation::alloc_sum_port(const u32 sources) noexcept
 {
+    const auto first = sum_inputs.size();
+    const auto id    = sum_ports.size();
+
+    if (std::cmp_greater(first + sources, node::no_sum) or
+        std::cmp_greater_equal(id, node::no_sum))
+        return make_error(simulation_errc::connection_container_full);
+
+    if (not sum_inputs.resize(first + sources) or
+        not sum_ports.emplace_back(sum_port{
+          .first             = static_cast<u32>(first),
+          .count             = sources,
+          .first_destination = static_cast<u32>(sum_destinations.size()) }))
+        return make_error(simulation_errc::connection_container_full);
+
+    for (auto i = first, e = sum_inputs.size(); i != e; ++i)
+        sum_inputs[i].port = static_cast<u32>(id);
+
+    return static_cast<u32>(id);
+}
+
+status simulation::add_sum_destination(const u32    sum,
+                                       const model& dst,
+                                       const int    port_dst) noexcept
+{
+    if (std::cmp_greater_equal(sum, sum_ports.size()))
+        return make_error(simulation_errc::connection_incompatible);
+
+    auto& sp = sum_ports[sum];
+    if (sp.first_destination + sp.destinations != sum_destinations.size())
+        return make_error(simulation_errc::connection_incompatible);
+
     const auto valid_port = dispatch(
       dst, [&]<typename Dynamics>(const Dynamics& dyn) {
           if constexpr (has_input_port<Dynamics>)
@@ -106,24 +135,26 @@ expected<u32> simulation::alloc_sum_port(const model& dst,
     if (not valid_port)
         return make_error(simulation_errc::input_port_error);
 
-    const auto first = sum_inputs.size();
-    const auto id    = sum_ports.size();
-
-    if (std::cmp_greater(first + sources, node::no_sum) or
-        std::cmp_greater_equal(id, node::no_sum))
+    if (not sum_destinations.emplace_back(sum_destination{
+          .mdl = models.get_id(dst), .port = static_cast<i8>(port_dst) }))
         return make_error(simulation_errc::connection_container_full);
 
-    if (not sum_inputs.resize(first + sources) or
-        not sum_ports.emplace_back(sum_port{ .mdl   = models.get_id(dst),
-                                             .port  = static_cast<i8>(port_dst),
-                                             .first = static_cast<u32>(first),
-                                             .count = sources }))
-        return make_error(simulation_errc::connection_container_full);
+    ++sp.destinations;
+    return success();
+}
 
-    for (auto i = first, e = sum_inputs.size(); i != e; ++i)
-        sum_inputs[i].port = static_cast<u32>(id);
+expected<u32> simulation::alloc_sum_port(const model& dst,
+                                         const int    port_dst,
+                                         const u32    sources) noexcept
+{
+    auto sum = alloc_sum_port(sources);
+    if (not sum)
+        return sum.error();
 
-    return static_cast<u32>(id);
+    if (auto ret = add_sum_destination(*sum, dst, port_dst); not ret)
+        return ret.error();
+
+    return *sum;
 }
 
 status simulation::connect_sum(model&    src,
@@ -132,16 +163,22 @@ status simulation::connect_sum(model&    src,
                                const u32 source) noexcept
 {
     if (std::cmp_greater_equal(sum, sum_ports.size()) or
-        source >= sum_ports[sum].count)
+        source >= sum_ports[sum].count or sum_ports[sum].destinations == 0)
         return make_error(simulation_errc::connection_incompatible);
 
-    const auto& sp  = sum_ports[sum];
-    auto*       dst = models.try_to_get(sp.mdl);
-    if (not dst)
-        return make_error(simulation_errc::connection_incompatible);
+    const auto& sp           = sum_ports[sum];
+    const auto  destinations = std::span(
+      sum_destinations.data() + sp.first_destination, sp.destinations);
 
-    if (not is_ports_compatible(src, port_src, *dst, sp.port))
-        return make_error(simulation_errc::connection_incompatible);
+    for (const auto& d : destinations) {
+        auto* dst = models.try_to_get(d.mdl);
+        if (not dst or not is_ports_compatible(src, port_src, *dst, d.port))
+            return make_error(simulation_errc::connection_incompatible);
+    }
+
+    // The node names the first destination: the connection stays valid while
+    // this model lives.
+    const auto& first = destinations.front();
 
     return dispatch(src, [&]<typename Dynamics>(Dynamics& dyn) -> status {
         if constexpr (has_output_port<Dynamics>) {
@@ -149,7 +186,7 @@ status simulation::connect_sum(model&    src,
                 return make_error(simulation_errc::connection_incompatible);
 
             return connect(dyn.y[port_src],
-                           node(sp.mdl, sp.port, sp.first + source));
+                           node(first.mdl, first.port, sp.first + source));
         }
 
         return make_error(simulation_errc::connection_incompatible);
@@ -293,6 +330,13 @@ status simulation::initialize() noexcept
         in.t     = limits.begin();
     }
 
+    for (auto& sp : sum_ports) {
+        sp.total   = message{};
+        sp.total_t = limits.begin();
+        sp.updates = 0;
+        sp.active  = false;
+    }
+
     for (auto& mdl : models)
         irt_check(make_initialize(mdl, t));
 
@@ -380,6 +424,12 @@ static message sum_of_inputs(const std::span<const sum_input> inputs,
     return sum;
 }
 
+/// The third order polynomial @a m advanced by @a e.
+static message advance_polynomial(const message& m, const real e) noexcept
+{
+    return { m[0] + m[1] * e + m[2] * e * e, m[1] + 2 * m[2] * e, m[2] };
+}
+
 status simulation::run() noexcept
 {
     debug::ensure(time_domain::is_finite(t.load()));
@@ -425,83 +475,105 @@ status simulation::run() noexcept
     deliveries.clear();
     bool full = false;
 
+    const auto deliver = [&](model& mdl, const model_id mdl_id, const int port,
+                             const u32 msg) noexcept {
+        dispatch(mdl, [&]<typename Dynamics>(Dynamics& dyn) {
+            if constexpr (has_input_port<Dynamics>) {
+                auto& x = dyn.x[port];
+
+                // The ports of a model are reset by its transition: the first
+                // message of the step for a model not imminent. An imminent
+                // model has tn equal to t. The receiver stays in the
+                // scheduler: the pop of this step is done and make_transition
+                // moves its node only once.
+                if (x.capacity == 0 and mdl.tn != t and
+                    std::ranges::all_of(
+                      dyn.x, [](const auto& p) { return p.capacity == 0; })) {
+                    debug::ensure(mdl.handle != invalid_heap_handle);
+
+                    if (not transitions.push(mdl.type, mdl_id))
+                        full = true;
+                }
+
+                x.capacity += 1u;
+                x.position = 0u;
+                x.size     = 0u;
+
+                // Written field by field: a temporary delivery written in two
+                // stores then copied by one 16 bytes load defeats the store
+                // forwarding of the processor.
+                if (auto* d = deliveries.emplace_back(); d) {
+                    d->port    = &x;
+                    d->message = msg;
+                } else {
+                    full = true;
+                }
+            }
+        });
+    };
+
+    const auto receive_sum_input = [&](const u32      input,
+                                       const message& msg) noexcept {
+        auto& in = sum_inputs[input];
+        auto& sp = sum_ports[in.port];
+
+        if (sp.is_incremental()) {
+            const auto previous = advance_polynomial(
+              in.value, time_domain::to_real(t - in.t));
+            sp.total   = advance_polynomial(sp.total,
+                                            time_domain::to_real(t - sp.total_t));
+            sp.total_t = t;
+            for (int k = 0; k < 3; ++k)
+                sp.total[k] += msg[k] - previous[k];
+            ++sp.updates;
+        }
+
+        in.value = msg;
+        in.t     = t;
+
+        if (not sp.active) {
+            sp.active = true;
+            if (not active_sum_ports.emplace_back(in.port))
+                full = true;
+        }
+    };
+
     for (u32 i = 0, e = static_cast<u32>(active_output_ports.size()); i != e;
          ++i) {
         auto* y = output_ports.try_to_get(active_output_ports[i]);
         if (not y)
             continue;
 
-        y->for_each(
-          models, nodes, [&](model& mdl, const node& n) {
-              dispatch(mdl, [&]<typename Dynamics>(Dynamics& dyn) {
-                  if constexpr (has_input_port<Dynamics>) {
-                      const auto mdl_id = n.model;
-                      auto&      x      = dyn.x[n.port_index];
-
-                      // A sum port keeps the message of the source and
-                      // receives one message by step: its sum, computed once
-                      // all the messages of the step are delivered.
-                      if (n.sum != node::no_sum) {
-                          auto& in = sum_inputs[n.sum];
-                          in.value = active_output_messages[i];
-                          in.t     = t;
-
-                          auto& sp = sum_ports[in.port];
-                          if (sp.delivery != sum_port::no_delivery)
-                              return;
-
-                          if (not active_sum_ports.emplace_back(in.port)) {
-                              full = true;
-                              return;
-                          }
-                          sp.delivery = static_cast<u32>(deliveries.size());
-                      }
-
-                      // The ports of a model are reset by its transition: the
-                      // first message of the step for a model not imminent. An
-                      // imminent model has tn equal to t. The receiver stays
-                      // in the scheduler: the pop of this step is done and
-                      // make_transition moves its node only once.
-                      if (x.capacity == 0 and mdl.tn != t and
-                          std::ranges::all_of(dyn.x, [](const auto& p) {
-                              return p.capacity == 0;
-                          })) {
-                          debug::ensure(mdl.handle != invalid_heap_handle);
-
-                          if (not transitions.push(mdl.type, mdl_id))
-                              full = true;
-                      }
-
-                      x.capacity += 1u;
-                      x.position = 0u;
-                      x.size     = 0u;
-
-                      // Written field by field: a temporary delivery written in
-                      // two stores then copied by one 16 bytes load defeats the
-                      // store forwarding of the processor.
-                      if (auto* d = deliveries.emplace_back(); d) {
-                          d->port    = &x;
-                          d->message = i;
-                      } else {
-                          full = true;
-                      }
-                  }
-              });
-          });
+        y->for_each(models, nodes, [&](model& mdl, const node& n) {
+            if (n.sum == node::no_sum)
+                deliver(mdl, n.model, n.port_index, i);
+            else
+                receive_sum_input(n.sum, active_output_messages[i]);
+        });
     }
 
+    // The sums are computed once all the messages of the step are received.
     for (const auto p : active_sum_ports) {
-        auto& sp = sum_ports[p];
+        auto& sp  = sum_ports[p];
+        sp.active = false;
 
-        if (std::cmp_greater_equal(sp.delivery, deliveries.size()) or
-            not active_output_messages.emplace_back(sum_of_inputs(
-              std::span(sum_inputs.data() + sp.first, sp.count), t)))
+        const auto inputs = std::span(sum_inputs.data() + sp.first, sp.count);
+        if (sp.is_incremental() and sp.updates >= sp.count) {
+            sp.total   = sum_of_inputs(inputs, t);
+            sp.updates = 0;
+        }
+
+        if (not active_output_messages.emplace_back(
+              sp.is_incremental() ? sp.total : sum_of_inputs(inputs, t))) {
             full = true;
-        else
-            deliveries[sp.delivery].message = static_cast<u32>(
-              active_output_messages.size() - 1);
+            continue;
+        }
 
-        sp.delivery = sum_port::no_delivery;
+        const auto msg = static_cast<u32>(active_output_messages.size() - 1);
+        for (const auto& d : std::span(
+               sum_destinations.data() + sp.first_destination, sp.destinations))
+            if (auto* dst = models.try_to_get(d.mdl))
+                deliver(*dst, d.mdl, d.port, msg);
     }
     active_sum_ports.clear();
 

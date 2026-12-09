@@ -87,6 +87,9 @@ template<>
 inline constexpr bool binary_no_raw<sum_port> = true;
 
 template<>
+inline constexpr bool binary_no_raw<sum_destination> = true;
+
+template<>
 inline constexpr bool binary_no_raw<output_port> = true;
 
 template<>
@@ -410,10 +413,17 @@ void binary_serialize(Ar& ar, sum_input& in) noexcept
 template<typename Ar>
 void binary_serialize(Ar& ar, sum_port& p) noexcept
 {
-    ar(p.mdl, p.port, p.first, p.count);
+    ar(p.first, p.count, p.first_destination, p.destinations, p.total,
+       p.total_t, p.updates);
 
     if constexpr (Ar::is_reader)
-        p.delivery = sum_port::no_delivery;
+        p.active = false;
+}
+
+template<typename Ar>
+void binary_serialize(Ar& ar, sum_destination& d) noexcept
+{
+    ar(d.mdl, d.port);
 }
 
 template<typename Ar>
@@ -1621,14 +1631,20 @@ struct binary_access {
              ++i) {
             const auto& p = sim.sum_ports[i];
 
-            if (p.port < 0 or std::cmp_greater(u64{ p.first } + p.count,
-                                               sim.sum_inputs.size()))
+            if (std::cmp_greater(u64{ p.first } + p.count,
+                                 sim.sum_inputs.size()) or
+                std::cmp_greater(u64{ p.first_destination } + p.destinations,
+                                 sim.sum_destinations.size()))
                 return false;
 
             for (u32 j = p.first; j != p.first + p.count; ++j)
                 if (sim.sum_inputs[j].port != i)
                     return false;
         }
+
+        for (const auto& d : sim.sum_destinations)
+            if (d.port < 0)
+                return false;
 
         const auto node_ok = [&sim](const node& n) noexcept {
             return n.port_index >= 0 and
@@ -1840,7 +1856,7 @@ struct binary_access {
         }
 
         ar(sim.observers, sim.nodes, sim.output_ports, sim.dated_messages);
-        ar(sim.sum_inputs, sim.sum_ports);
+        ar(sim.sum_inputs, sim.sum_ports, sim.sum_destinations);
         io(ar, sim.sched.m_heap);
         ar(sim.zero_ta_models);
         ar(sim.message_buffer);
