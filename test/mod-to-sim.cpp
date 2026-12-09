@@ -2218,10 +2218,11 @@ int main()
             });
         };
 
-        {
+        for (const bool native : { false, true }) {
             // A.out (sum) -> B.in: one sum of the two constants feeds B.
             irt::modeling mod;
             irt::project  pj;
+            pj.native_sum_ports = native;
             build(mod, pj,
                   [](auto& gr, auto a_id, auto a_y, auto b_id, auto b_x, auto,
                      auto) {
@@ -2233,15 +2234,23 @@ int main()
                   });
 
             const auto [sums, sum_inputs, fed] = count(pj);
-            expect(eq(sums, 1));
-            expect(eq(sum_inputs, 2));
-            expect(eq(fed, 1));
+            if (native) {
+                expect(eq(sums, 0));
+                expect(eq(pj.sim.sum_ports.size(), 1u));
+                expect(eq(pj.sim.sum_inputs.size(), 2u));
+                expect(eq(pj.sim.sum_destinations.size(), 1u));
+            } else {
+                expect(eq(sums, 1));
+                expect(eq(sum_inputs, 2));
+                expect(eq(fed, 1));
+            }
         }
 
-        {
+        for (const bool native : { false, true }) {
             // A.out (sum) -> two counters: the constants enter the sum once.
             irt::modeling mod;
             irt::project  pj;
+            pj.native_sum_ports = native;
             build(
               mod, pj,
               [](auto& gr, auto a_id, auto a_y, auto, auto, auto, auto) {
@@ -2255,9 +2264,16 @@ int main()
               });
 
             const auto [sums, sum_inputs, fed] = count(pj);
-            expect(eq(sums, 1));
-            expect(eq(sum_inputs, 2));
-            expect(eq(fed, 2));
+            if (native) {
+                expect(eq(sums, 0));
+                expect(eq(pj.sim.sum_ports.size(), 1u));
+                expect(eq(pj.sim.sum_inputs.size(), 2u));
+                expect(eq(pj.sim.sum_destinations.size(), 2u));
+            } else {
+                expect(eq(sums, 1));
+                expect(eq(sum_inputs, 2));
+                expect(eq(fed, 2));
+            }
         }
 
         for (const bool native : { false, true }) {
@@ -3018,6 +3034,7 @@ int main()
                                         .child_component = compo_id });
             });
 
+            pj.native_sum_ports = false;
             mod.ids.read([&](const auto& ids, auto) {
                 mod.files.read([&](const auto& fs, auto) {
                     expect(!!pj.set(ids, fs, root_id));
@@ -3081,6 +3098,7 @@ int main()
                        irt::port_option::sum);
             });
 
+            pj.native_sum_ports = false;
             mod.ids.read([&](const auto& ids, auto) {
                 mod.files.read([&](const auto& fs, auto) {
                     expect(!!pj.set(ids, fs, root_id));
@@ -3124,6 +3142,21 @@ int main()
                           .mdl,
                         0),
                       1u));
+
+            // A sum port of the simulation: the 25 constants and the counter.
+            pj.native_sum_ports = true;
+            mod.ids.read([&](const auto& ids, auto) {
+                mod.files.read([&](const auto& fs, auto) {
+                    expect(!!pj.set(ids, fs, root_id));
+                });
+            });
+
+            expect(eq(pj.sim.models.ssize(), 5 * 5 * 2 + 1));
+            expect(eq(pj.sim.sum_ports.size(), 1u));
+            expect(eq(pj.sim.sum_inputs.size(), 25u));
+            expect(eq(pj.sim.sum_destinations.size(), 1u));
+            expect(eq(get_connection_number(pj.sim),
+                      9u * 4u + 4u * 2u + 12u * 3u + 25u));
         }
     };
 
