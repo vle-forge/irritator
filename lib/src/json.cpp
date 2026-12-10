@@ -74,6 +74,10 @@ struct json_reader {
 
     std::string_view m_path;
 
+    /// The registry of the file read: its references without registry are
+    /// searched there first.
+    registred_path_id m_reg = undefined<registred_path_id>();
+
     i64          temp_i64    = 0;
     u64          temp_u64    = 0;
     double       temp_double = 0.0;
@@ -1708,7 +1712,7 @@ struct json_reader {
     {
         auto_stack a(this, "try modeling copy component id");
 
-        const auto  file_id = files.find_file(reg, dir, file);
+        const auto  file_id = files.find_file(reg, dir, file, m_reg);
         const auto* f       = files.file_paths.try_to_get(file_id);
         if (not f)
             return error("unknown component file in {} / {} / {}", reg, dir,
@@ -3121,23 +3125,14 @@ struct json_reader {
           });
 
         if (read) {
-            const auto r_id = files.find_registred_path_by_name(reg_path.sv());
-            const auto dir_id  = is_defined(r_id)
-                                   ? files.find_directory_in_registry(
-                                       r_id, dir_path.sv())
-                                   : files.find_directory(dir_path.sv());
-            const auto file_id = files.find_file_in_directory(dir_id,
-                                                              file_path.sv());
-
-            if (not files.dir_paths.try_to_get(dir_id))
-                warning("graph-component: fail to found directory {}",
-                        dir_path.sv());
+            const auto file_id = files.find_file(reg_path.sv(), dir_path.sv(),
+                                                 file_path.sv(), m_reg);
 
             if (files.file_paths.try_to_get(file_id))
                 graph.dot.file = file_id;
             else
-                warning("graph-component: fail to found file {}",
-                        file_path.sv());
+                warning("graph-component: fail to found file {}/{}",
+                        dir_path.sv(), file_path.sv());
 
             return true;
         }
@@ -3679,13 +3674,7 @@ struct json_reader {
                      std::string_view      dir,
                      std::string_view      file) noexcept
     {
-        const auto r_id = files.find_registred_path_by_name(reg);
-        const auto d_id = is_defined(r_id)
-                            ? files.find_directory_in_registry(r_id, dir)
-                            : files.find_directory(dir);
-        const auto f_id = is_defined(d_id)
-                            ? files.find_file_in_directory(d_id, file)
-                            : undefined<file_path_id>();
+        const auto f_id = files.find_file(reg, dir, file, m_reg);
 
         if (is_defined(f_id)) {
             sim.file_id = f_id;
@@ -5086,6 +5075,7 @@ struct json_reader {
         ids.clear(compo_id);
         auto& compo = ids.components[compo_id];
         compo       = component{};
+        m_reg = files.registry_of(ids.component_file_paths[compo_id].file);
 
         const auto read = doc.IsObject() ? read_component(doc.GetObject(),
                                                           files, ids, compo_id)
@@ -5108,6 +5098,7 @@ struct json_reader {
                          const file_access&         files,
                          const component_access&    ids) noexcept
     {
+        m_reg = files.registry_of(pj().project_file);
         pj().clear();
         pj().sim.clear();
 
@@ -5163,6 +5154,27 @@ static status parse_json_data(std::span<const char>  buffer,
 //
 
 struct json_writer {
+    /// The registry of the file written: its references to the same registry
+    /// are written without registry, so that a directory of components keeps
+    /// its links when moved to another registry.
+    registred_path_id m_reg = undefined<registred_path_id>();
+
+    template<typename Writer>
+    void write_registry(Writer&                 w,
+                        const std::string_view  key,
+                        const file_access&      files,
+                        const registred_path_id id) const noexcept
+    {
+        if (id == m_reg)
+            return;
+
+        if (const auto* r = files.registred_paths.try_to_get(id)) {
+            w.Key(key.data(), static_cast<rapidjson::SizeType>(key.size()));
+            w.String(r->name.begin(),
+                     static_cast<rapidjson::SizeType>(r->name.size()));
+        }
+    }
+
     template<typename Writer>
     void write(Writer& writer,
                const file_access& /*files*/,
@@ -6488,14 +6500,12 @@ struct json_writer {
     }
 
     template<typename Writer>
-    void write_child_component_path(Writer&               w,
-                                    const registred_path& reg,
-                                    const dir_path&       dir,
-                                    const file_path&      file) noexcept
+    void write_child_component_path(Writer&            w,
+                                    const file_access& files,
+                                    const dir_path&    dir,
+                                    const file_path&   file) noexcept
     {
-        w.Key("path");
-        w.String(reg.name.begin(),
-                 static_cast<rapidjson::SizeType>(reg.name.size()));
+        write_registry(w, "path", files, dir.parent);
 
         w.Key("directory");
         w.String(dir.path.begin(),
@@ -6519,7 +6529,7 @@ struct json_writer {
                     debug::ensure(not d->path.empty());
                     debug::ensure(not f->path.empty());
 
-                    write_child_component_path(w, *r, *d, *f);
+                    write_child_component_path(w, files, *d, *f);
                 }
             }
         }
@@ -7014,19 +7024,12 @@ struct json_writer {
             w.String("dot-file");
             auto& p = g.dot;
 
-            registred_path* reg  = nullptr;
-            dir_path*       dir  = nullptr;
-            file_path*      file = nullptr;
+            dir_path*  dir  = nullptr;
+            file_path* file = nullptr;
 
             if (file = files.file_paths.try_to_get(p.file); file) {
                 if (dir = files.dir_paths.try_to_get(file->parent); dir) {
-                    if (reg = files.registred_paths.try_to_get(dir->parent);
-                        reg) {
-                        w.Key("path");
-                        w.String(
-                          reg->name.data(),
-                          static_cast<rapidjson::SizeType>(reg->name.size()));
-                    }
+                    write_registry(w, "path", files, dir->parent);
                     w.Key("dir");
                     w.String(
                       dir->path.begin(),
@@ -7038,7 +7041,8 @@ struct json_writer {
             }
 
             if (auto f = files.get_fs_path(p.file); f.has_value()) {
-                if (not write_dot_file(files, ids, g.g, *f)) {
+                if (not write_dot_file(files, ids, g.g, *f,
+                                       files.registry_of(p.file))) {
                     log(
                       log_level::error,
                       [](auto& m, const auto* dir, const auto* file) noexcept {
@@ -7270,12 +7274,7 @@ struct json_writer {
     {
         if (auto* file = files.file_paths.try_to_get(sim.file_id)) {
             if (auto* dir = files.dir_paths.try_to_get(file->parent)) {
-                if (auto* r = files.registred_paths.try_to_get(dir->parent)) {
-                    const auto view = r->name.sv();
-                    w.Key("path");
-                    w.String(view.data(),
-                             static_cast<rapidjson::SizeType>(view.size()));
-                }
+                write_registry(w, "path", files, dir->parent);
 
                 {
                     const auto view = dir->path.sv();
@@ -7503,6 +7502,8 @@ struct json_writer {
                            const component_id      compo_id,
                            const component&        compo) noexcept
     {
+        m_reg = files.registry_of(ids.component_file_paths[compo_id].file);
+
         w.StartObject();
 
         w.Key("name");
@@ -7916,12 +7917,11 @@ struct json_writer {
     }
 
     template<typename Writer>
-    void do_project_save_component(Writer& w,
-                                   const component_access& /*ids*/,
-                                   const component&      compo,
-                                   const registred_path& reg,
-                                   const dir_path&       dir,
-                                   const file_path&      file) noexcept
+    void do_project_save_component(Writer&            w,
+                                   const file_access& files,
+                                   const component&   compo,
+                                   const dir_path&    dir,
+                                   const file_path&   file) noexcept
     {
         w.Key("component-type");
         w.String(component_type_names[ordinal(compo.type)]);
@@ -7929,9 +7929,7 @@ struct json_writer {
         if (compo.type == component_type::none)
             return;
 
-        w.Key("component-path");
-        w.String(reg.name.c_str(),
-                 static_cast<rapidjson::SizeType>(reg.name.size()));
+        write_registry(w, "component-path", files, dir.parent);
 
         w.Key("component-directory");
         w.String(dir.path.c_str(),
@@ -7982,7 +7980,8 @@ struct json_writer {
         w.Key("end");
         w.Double(time_domain::to_real(pj.sim.limits.end()));
 
-        do_project_save_component(w, ids, compo, *reg, *dir, *fil);
+        m_reg = files.registry_of(pj.project_file);
+        do_project_save_component(w, files, compo, *dir, *fil);
         do_project_save_parameters(w, pj, files, ids);
         do_project_save_observations(w, pj);
         w.EndObject();

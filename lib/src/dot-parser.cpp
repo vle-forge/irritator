@@ -448,6 +448,7 @@ public:
 
     const file_access&      fs;
     const component_access& ids;
+    registred_path_id       from;
 
     strings_type strings;
 
@@ -469,10 +470,12 @@ public:
      */
     input_stream_buffer(const file_access&      fs_,
                         const component_access& ids_,
+                        const registred_path_id from_,
                         std::istream&           stream,
                         bool start_fill_tokens = true) noexcept
       : fs{ fs_ }
       , ids{ ids_ }
+      , from{ from_ }
       , strings{ 64 }
       , is{ stream }
     {
@@ -899,7 +902,8 @@ private:
     component_id search_component(const std::string_view str) noexcept
     {
         const auto  name_3  = split_colon(str);
-        const auto  file_id = fs.find_file(name_3.reg, name_3.dir, name_3.file);
+        const auto  file_id = fs.find_file(name_3.reg, name_3.dir, name_3.file,
+                                           from);
         const auto* fp      = fs.file_paths.try_to_get(file_id);
         if (not fp) {
             log(log_level::error, [&](auto& m) {
@@ -1352,25 +1356,27 @@ public:
 
 expected<graph> parse_dot_buffer(const file_access&      fs,
                                  const component_access& ids,
-                                 const std::string_view  buffer) noexcept
+                                 const std::string_view  buffer,
+                                 const registred_path_id from) noexcept
 {
     if (buffer.empty())
         return make_error(modeling_errc::dot_buffer_empty);
 
     istring_view_stream isvs{ buffer.data(), buffer.size() };
-    input_stream_buffer sb{ fs, ids, isvs };
+    input_stream_buffer sb{ fs, ids, from, isvs };
 
     return sb.parse();
 }
 
 expected<graph> parse_dot_file(const file_access&      fs,
                                const component_access& ids,
-                               const path&             p) noexcept
+                               const path&             p,
+                               const registred_path_id from) noexcept
 {
     const auto std_path = p.to_std_path();
 
     if (std::ifstream ifs{ std_path }; ifs) {
-        input_stream_buffer sb{ fs, ids, ifs };
+        input_stream_buffer sb{ fs, ids, from, ifs };
         return sb.parse();
     }
 
@@ -1769,14 +1775,18 @@ struct reg_dir_file {
     std::string_view r, d, f;
 };
 
+/// A component of the registry @c from is written `dir:file`, relative to the
+/// dot file.
 static std::optional<reg_dir_file> build_component_string(
   const file_access&         fs,
-  const component_file_path& file_path) noexcept
+  const component_file_path& file_path,
+  const registred_path_id    from) noexcept
 {
     if (const auto* f = fs.file_paths.try_to_get(file_path.file))
         if (const auto* d = fs.dir_paths.try_to_get(f->parent))
             if (const auto* r = fs.registred_paths.try_to_get(d->parent))
-                return reg_dir_file{ .r = r->name.sv(),
+                return reg_dir_file{ .r = d->parent == from ? std::string_view{}
+                                                            : r->name.sv(),
                                      .d = d->path.sv(),
                                      .f = f->path.sv() };
 
@@ -1787,6 +1797,7 @@ template<typename OutputIterator>
 expected<void> write_dot_stream(const file_access&      fs,
                                 const component_access& ids,
                                 const graph&            g,
+                                const registred_path_id from,
                                 OutputIterator          out) noexcept
 {
     if (g.flags[graph::option_flags::strict])
@@ -1819,9 +1830,12 @@ expected<void> write_dot_stream(const file_access&      fs,
         const auto compo_id = g.node_components[idx];
         if (ids.exists(compo_id)) {
             const auto& fp    = ids.component_file_paths[compo_id];
-            const auto  compo = build_component_string(fs, fp);
+            const auto  compo = build_component_string(fs, fp, from);
 
-            if (compo.has_value()) {
+            if (compo.has_value() and compo->r.empty()) {
+                out = fmt::format_to(out, ", component=\"{}:{}\"];\n", compo->d,
+                                     compo->f);
+            } else if (compo.has_value()) {
                 out = fmt::format_to(out, ", component=\"{}:{}:{}\"];\n",
                                      compo->r, compo->d, compo->f);
             } else {
@@ -1855,12 +1869,13 @@ expected<void> write_dot_stream(const file_access&      fs,
 expected<void> write_dot_file(const file_access&      fs,
                               const component_access& ids,
                               const graph&            graph,
-                              const path&             path) noexcept
+                              const path&             path,
+                              const registred_path_id from) noexcept
 {
     const auto std_path = path.to_std_path();
 
     if (std::ofstream ofs(std_path); ofs) {
-        return write_dot_stream(fs, ids, graph,
+        return write_dot_stream(fs, ids, graph, from,
                                 std::ostream_iterator<char>(ofs));
     } else {
         return make_error(modeling_errc::dot_file_unreachable);
@@ -1869,13 +1884,14 @@ expected<void> write_dot_file(const file_access&      fs,
 
 expected<vector<char>> write_dot_buffer(const file_access&      fs,
                                         const component_access& ids,
-                                        const graph&            graph) noexcept
+                                        const graph&            graph,
+                                        const registred_path_id from) noexcept
 {
     vector<char> buffer(4096, reserve_tag);
     if (buffer.capacity() < 4096)
         return make_error(modeling_errc::dot_memory_insufficient);
 
-    if (auto ret = write_dot_stream(fs, ids, graph,
+    if (auto ret = write_dot_stream(fs, ids, graph, from,
                                     std::back_insert_iterator(buffer));
         ret.has_value())
         return buffer;

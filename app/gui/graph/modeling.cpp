@@ -567,7 +567,8 @@ bool graph_component_editor_data::show_dot_file_menu(application& app) noexcept
                                 app.mod.ids.read(
                                   [&](const auto& ids, auto) noexcept {
                                       if (auto dot_graph = parse_dot_file(
-                                            fs, ids, *path)) {
+                                            fs, ids, *path,
+                                            fs.registry_of(m_graph.dot.file))) {
 
                                           new_graph.g   = std::move(*dot_graph);
                                           new_graph.dot = m_graph.dot;
@@ -616,7 +617,8 @@ void save_dot_file(application&       app,
                     return;
                 }
 
-                const auto ret = write_dot_file(fs, ids, *g, *file);
+                const auto ret = write_dot_file(fs, ids, *g, *file,
+                                                fs.registry_of(file_id));
                 if (ret.has_error()) {
                     log(log_level::error, [&](auto& m) {
                         format(m, "graph-editor: Fail to write file {}\n",

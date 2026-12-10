@@ -398,7 +398,8 @@ status modeling::fill_components() noexcept
                   const auto file_id = g.file;
 
                   if (const auto file = fs.get_fs_path(file_id)) {
-                      if (auto ret = parse_dot_file(fs, ids, *file);
+                      if (auto ret = parse_dot_file(fs, ids, *file,
+                                                    fs.registry_of(file_id));
                           ret.has_value()) {
                           g      = std::move(*ret);
                           g.file = file_id;
@@ -485,18 +486,41 @@ auto file_access::find_file_in_directory(const dir_path_id      id,
     return undefined<file_path_id>();
 }
 
-auto file_access::find_file(const std::string_view reg,
-                            const std::string_view dir,
-                            const std::string_view file) const noexcept
+auto file_access::find_file(const std::string_view  reg,
+                            const std::string_view  dir,
+                            const std::string_view  file,
+                            const registred_path_id from) const noexcept
   -> file_path_id
 {
-    const auto reg_id  = find_registred_path_by_name(reg);
-    const auto dir_id  = is_defined(reg_id)
-                           ? find_directory_in_registry(reg_id, dir)
-                           : find_directory(dir);
-    const auto file_id = find_file_in_directory(dir_id, file);
+    const auto find_in = [&](const registred_path_id r_id) noexcept {
+        return find_file_in_directory(find_directory_in_registry(r_id, dir),
+                                      file);
+    };
 
-    return file_paths.try_to_get(file_id) ? file_id : undefined<file_path_id>();
+    if (const auto reg_id = find_registred_path_by_name(reg);
+        is_defined(reg_id))
+        return find_in(reg_id);
+
+    if (const auto id = find_in(from); is_defined(id))
+        return id;
+
+    for (const auto r_id : recorded_paths)
+        if (r_id != from)
+            if (const auto id = find_in(r_id); is_defined(id))
+                return id;
+
+    return undefined<file_path_id>();
+}
+
+auto file_access::registry_of(const file_path_id id) const noexcept
+  -> registred_path_id
+{
+    if (const auto* f = file_paths.try_to_get(id))
+        if (const auto* d = dir_paths.try_to_get(f->parent))
+            if (registred_paths.try_to_get(d->parent))
+                return d->parent;
+
+    return undefined<registred_path_id>();
 }
 
 auto file_access::find_directory(std::string_view name) const noexcept
