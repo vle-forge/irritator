@@ -415,15 +415,12 @@ int main()
         fmt::print("------------------------------\n");
         fmt::print("dynamic number:          |{:5}\n",
                    irt::dynamics_type_size());
-        fmt::print("max dynamic size:        |{:5}\n",
-                   irt::max_size_in_bytes());
         fmt::print("------------------------------\n");
         fmt::print("model                    |{:5}\n", sizeof(irt::model));
         fmt::print("message                  |{:5}\n", sizeof(irt::message));
         fmt::print("observer                 |{:5}\n", sizeof(irt::observer));
         fmt::print("node                     |{:5}\n", sizeof(irt::node));
         fmt::print("parameter                |{:5}\n", sizeof(irt::parameter));
-        fmt::print("model size:              |{:5}\n", sizeof(irt::model));
     };
 
     "dynamics_type_name_round_trip"_test = [] {
