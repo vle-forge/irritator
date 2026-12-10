@@ -44,15 +44,19 @@ static irt::vector<char> json_save_component(irt::modeling&          mod,
     return out;
 }
 
+/// The component read gets the file @c file: its references without registry
+/// are searched in the registry of this file.
 static irt::expected<irt::component_id> json_load_component(
-  irt::modeling&         mod,
-  const std::string_view json)
+  irt::modeling&          mod,
+  const std::string_view  json,
+  const irt::file_path_id file = irt::undefined<irt::file_path_id>())
 {
     return mod.files.read(
       [&](const auto& files, auto) -> irt::expected<irt::component_id> {
           return mod.ids.write(
             [&](auto& ids) -> irt::expected<irt::component_id> {
                 const auto id = ids.alloc_generic_component();
+                ids.component_file_paths[id].file = file;
                 if (auto ret = irt::load_component(files, ids, id, json);
                     ret.has_error())
                     return ret.error();
@@ -355,7 +359,8 @@ static void simulation_component_tester(
 
         const auto first = json_save_component(mod, sim_compo);
         const auto read  = json_load_component(
-          mod, std::string_view(first.data(), first.size()));
+          mod, std::string_view(first.data(), first.size()),
+          simulation_component_file_id);
         expect(fatal(read.has_value()));
 
         mod.ids.write([&](auto& ids) {
@@ -384,7 +389,8 @@ static void simulation_component_tester(
 
         const auto first = json_save_component(mod, sim_compo);
         const auto read  = json_load_component(
-          mod, std::string_view(first.data(), first.size()));
+          mod, std::string_view(first.data(), first.size()),
+          simulation_component_file_id);
         expect(fatal(read.has_value()));
 
         mod.ids.read([&](const auto& ids, auto) {
@@ -409,7 +415,8 @@ static void simulation_component_tester(
 
         const auto with_r = json_save_component(mod, sim_compo);
         const auto read_r = json_load_component(
-          mod, std::string_view(with_r.data(), with_r.size()));
+          mod, std::string_view(with_r.data(), with_r.size()),
+          simulation_component_file_id);
         expect(fatal(read_r.has_value()));
 
         mod.ids.read([&](const auto& ids, auto) {

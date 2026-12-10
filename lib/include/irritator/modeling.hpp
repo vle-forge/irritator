@@ -1916,15 +1916,20 @@ struct file_access {
       const file_type        type = file_type::undefined_file) const noexcept;
 
     /**
-     * @brief find_file Search a @c file_path_id from strings.
-     * @param reg The dirname of the registred directory.
-     * @param dir The dirname of the directory path.
-     * @param file The filename of the file path.
-     * @return Founded @c file_path_id or @undefined<file_path_id>() otherwise.
+     * Search the file @c reg:dir:file. Without @c reg, or with an unknown
+     * one, the reference is relative: the registry @c from, the one of the
+     * file that holds the reference, is searched first, then the others by
+     * priority.
+     * @return Founded @c file_path_id or @c undefined<file_path_id>().
      */
-    file_path_id find_file(const std::string_view reg,
-                           const std::string_view dir,
-                           const std::string_view file) const noexcept;
+    file_path_id find_file(const std::string_view  reg,
+                           const std::string_view  dir,
+                           const std::string_view  file,
+                           const registred_path_id from =
+                             undefined<registred_path_id>()) const noexcept;
+
+    /// The registry that holds the file, or @c undefined<registred_path_id>().
+    registred_path_id registry_of(const file_path_id id) const noexcept;
 
     /// Search a directory name in the children directories of the @c
     /// registred_path lists.
