@@ -499,18 +499,20 @@ status simulation::make_transition(model& mdl, time t) noexcept
     });
 }
 
-status simulation::make_lambda(model& mdl) noexcept
+status simulation::make_lambda(model& mdl, const model_id id) noexcept
 {
-    if (m_watched_count > 0 and is_watched_index(get_index(models.get_id(mdl))))
+    if (m_watched_count > 0 and is_watched_index(get_index(id)))
         return make_watched_lambda(mdl);
 
-    return dispatch(mdl, [this]<typename Dynamics>(Dynamics& dyn) -> status {
-        if constexpr (has_lambda_function<Dynamics> and
-                      has_output_port<Dynamics>)
-            return dyn.lambda(*this);
-        else
-            return success();
-    });
+    const auto type = model_store::dynamics_of(id);
+    return dispatch(mdl, type,
+                    [this]<typename Dynamics>(Dynamics& dyn) -> status {
+                        if constexpr (has_lambda_function<Dynamics> and
+                                      has_output_port<Dynamics>)
+                            return dyn.lambda(*this);
+                        else
+                            return success();
+                    });
 }
 
 status simulation::finalize() noexcept
@@ -567,7 +569,7 @@ status simulation::run() noexcept
         if (auto* mdl = models.try_to_get(id); mdl) {
             if (not transitions.push(model_store::dynamics_of(id), id))
                 return make_error(simulation_errc::emitting_output_ports_full);
-            irt_check(make_lambda(*mdl));
+            irt_check(make_lambda(*mdl, id));
         }
     }
 
