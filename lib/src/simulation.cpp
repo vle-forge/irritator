@@ -482,6 +482,16 @@ status simulation::make_initialize(model& mdl, time t) noexcept
       });
 }
 
+status simulation::make_transition(model&              mdl,
+                                   const dynamics_type type,
+                                   time                t) noexcept
+{
+    return dispatch(mdl, type,
+                    [this, &mdl, t]<typename Dynamics>(Dynamics& dyn) {
+                        return this->make_transition(mdl, dyn, t);
+                    });
+}
+
 status simulation::make_transition(model& mdl, time t) noexcept
 {
     return dispatch(mdl, [this, &mdl, t]<typename Dynamics>(Dynamics& dyn) {
@@ -555,7 +565,7 @@ status simulation::run() noexcept
     active_output_messages.clear();
     for (const auto id : immediate_models) {
         if (auto* mdl = models.try_to_get(id); mdl) {
-            if (not transitions.push(mdl->type, id))
+            if (not transitions.push(model_store::dynamics_of(id), id))
                 return make_error(simulation_errc::emitting_output_ports_full);
             irt_check(make_lambda(*mdl));
         }
@@ -569,7 +579,8 @@ status simulation::run() noexcept
 
     const auto deliver = [&](model& mdl, const model_id mdl_id, const int port,
                              const u32 msg) noexcept {
-        dispatch(mdl, [&]<typename Dynamics>(Dynamics& dyn) {
+        const auto type = model_store::dynamics_of(mdl_id);
+        dispatch(mdl, type, [&]<typename Dynamics>(Dynamics& dyn) {
             if constexpr (has_input_port<Dynamics>) {
                 auto& x = dyn.x[port];
 
@@ -583,7 +594,7 @@ status simulation::run() noexcept
                       dyn.x, [](const auto& p) { return p.capacity == 0; })) {
                     debug::ensure(mdl.handle != invalid_heap_handle);
 
-                    if (not transitions.push(mdl.type, mdl_id))
+                    if (not transitions.push(type, mdl_id))
                         full = true;
                 }
 
@@ -696,7 +707,7 @@ status simulation::run() noexcept
 
     for (const auto type : transitions.types())
         for (const auto id : transitions.models(type))
-            irt_check(make_transition(models.get(id), t));
+            irt_check(make_transition(models.get(id), type, t));
 
     return success();
 }
