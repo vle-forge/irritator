@@ -3308,6 +3308,7 @@ public:
     status make_transition(model& mdl, Dynamics& dyn, time t) noexcept;
 
     status make_transition(model& mdl, time t) noexcept;
+    status make_transition(model& mdl, dynamics_type type, time t) noexcept;
 
     template<typename Dynamics>
     status make_finalize(Dynamics& dyn, observer* obs, time t) noexcept;
@@ -10394,6 +10395,21 @@ constexpr auto dispatch_model(Model& mdl, Function& f, Args&&... args) noexcept
     using T = dynamics_dispatch_table<Model, R, Function, Args...>;
 
     return T::table[ordinal(mdl.type)](mdl, f, std::forward<Args>(args)...);
+}
+
+/// Calls @a f with the dynamics of @a mdl, known to be of type @a type: the
+/// type taken from the @c model_id does not wait for the load of the model.
+template<typename Function, typename... Args>
+constexpr auto dispatch(model&        mdl,
+                        dynamics_type type,
+                        Function&&    f,
+                        Args&&... args) noexcept
+{
+    using R = std::invoke_result_t<Function&, qss1_integrator&, Args&&...>;
+    using T = dynamics_dispatch_table<model, R, Function, Args...>;
+
+    debug::ensure(mdl.type == type);
+    return T::table[ordinal(type)](mdl, f, std::forward<Args>(args)...);
 }
 
 template<typename Function, typename... Args>
