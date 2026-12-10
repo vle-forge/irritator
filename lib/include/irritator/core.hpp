@@ -10196,27 +10196,19 @@ consteval int type_list_size(type_list<Ts...>) noexcept
 static_assert(type_list_size(dynamics_list{}) == dynamics_type_size(),
               "dynamics_list and dynamics_type must have the same size");
 
-constexpr sz max_size_in_bytes() noexcept
-{
-    return []<typename... Ts>(type_list<Ts...>) {
-        return std::max({ sizeof(Ts)... });
-    }(dynamics_list{});
-}
-
 template<typename Dynamics>
 concept dynamics = type_list_index<Dynamics>(dynamics_list{}) >= 0;
 
-struct model {
+/// The head of a model: its dynamics follows in its slot of the @c
+/// model_store, see @c get_dyn.
+struct alignas(alignof(std::max_align_t)) model {
     time          tl     = time_domain::zero;
     time          tn     = time_domain::infinity;
     observer_id   obs_id = observer_id{ 0 };
     u32           handle = invalid_heap_handle;
     dynamics_type type   = dynamics_type::constant;
 
-    alignas(alignof(std::max_align_t)) std::byte dyn[max_size_in_bytes()];
-
-    // A model lives in a slot cut after its dynamics: a copy would read past
-    // the slot.
+    // A copy of the head would leave its dynamics behind.
     model() noexcept               = default;
     model(const model&)            = delete;
     model& operator=(const model&) = delete;
@@ -10224,6 +10216,32 @@ struct model {
 
 static_assert(std::is_standard_layout_v<model>,
               "model must be standard-layout");
+
+namespace detail {
+
+inline std::byte* dynamics_storage(model& mdl) noexcept
+{
+    return reinterpret_cast<std::byte*>(&mdl) + sizeof(model);
+}
+
+template<typename Dynamics>
+Dynamics* dynamics_after(model& mdl) noexcept
+{
+    static_assert(alignof(Dynamics) <= alignof(model),
+                  "Dynamics alignment too strict");
+    return std::launder(reinterpret_cast<Dynamics*>(dynamics_storage(mdl)));
+}
+
+template<typename Dynamics>
+const Dynamics* dynamics_after(const model& mdl) noexcept
+{
+    static_assert(alignof(Dynamics) <= alignof(model),
+                  "Dynamics alignment too strict");
+    return std::launder(reinterpret_cast<const Dynamics*>(
+      reinterpret_cast<const std::byte*>(&mdl) + sizeof(model)));
+}
+
+} // namespace detail
 
 template<dynamics Dynamics>
 static constexpr dynamics_type dynamics_typeof() noexcept
@@ -10378,7 +10396,7 @@ struct dynamics_dispatch_table {
                           sizeof...(Ts)>{ +[](Model& mdl, Function& f,
                                               Args&&... args) noexcept -> R {
             using D = std::conditional_t<std::is_const_v<Model>, const Ts, Ts>;
-            return std::invoke(f, *std::launder(reinterpret_cast<D*>(&mdl.dyn)),
+            return std::invoke(f, *detail::dynamics_after<D>(mdl),
                                std::forward<Args>(args)...);
         }... };
     }
@@ -10427,44 +10445,29 @@ constexpr auto dispatch(model& mdl, Function&& f, Args&&... args) noexcept
 template<dynamics Dynamics>
 Dynamics& get_dyn(model& mdl) noexcept
 {
-    static_assert(sizeof(Dynamics) <= max_size_in_bytes(),
-                  "Dynamics too large for model::dyn");
-    static_assert(alignof(Dynamics) <= alignof(std::max_align_t),
-                  "Dynamics alignment too strict");
     debug::ensure(dynamics_typeof<Dynamics>() == mdl.type);
-    return *std::launder(reinterpret_cast<Dynamics*>(&mdl.dyn));
-}
-
-template<dynamics Dynamics>
-constexpr model& get_model(Dynamics& d) noexcept
-{
-    static_assert(sizeof(Dynamics) <= max_size_in_bytes(),
-                  "Dynamics too large for model::dyn");
-    static_assert(alignof(Dynamics) <= alignof(std::max_align_t),
-                  "Dynamics alignment too strict");
-
-    return *std::launder(reinterpret_cast<model*>(reinterpret_cast<char*>(&d) -
-                                                  offsetof(model, dyn)));
+    return *detail::dynamics_after<Dynamics>(mdl);
 }
 
 template<dynamics Dynamics>
 const Dynamics& get_dyn(const model& mdl) noexcept
 {
-    static_assert(sizeof(Dynamics) <= max_size_in_bytes(),
-                  "Dynamics too large for model::dyn");
-
     debug::ensure(dynamics_typeof<Dynamics>() == mdl.type);
-    return *std::launder(reinterpret_cast<const Dynamics*>(&mdl.dyn));
+    return *detail::dynamics_after<Dynamics>(mdl);
 }
 
 template<dynamics Dynamics>
-constexpr const model& get_model(const Dynamics& d) noexcept
+model& get_model(Dynamics& d) noexcept
 {
-    static_assert(sizeof(Dynamics) <= max_size_in_bytes(),
-                  "Dynamics too large for model::dyn");
+    return *std::launder(reinterpret_cast<model*>(
+      reinterpret_cast<std::byte*>(&d) - sizeof(model)));
+}
 
+template<dynamics Dynamics>
+const model& get_model(const Dynamics& d) noexcept
+{
     return *std::launder(reinterpret_cast<const model*>(
-      reinterpret_cast<const char*>(&d) - offsetof(model, dyn)));
+      reinterpret_cast<const std::byte*>(&d) - sizeof(model)));
 }
 
 namespace detail {
@@ -10473,11 +10476,14 @@ template<typename... Ts>
 constexpr auto make_slot_sizes(type_list<Ts...>) noexcept
 {
     return std::array<u32, sizeof...(Ts)>{ static_cast<u32>(
-      (model_store::slot_head + offsetof(model, dyn) + sizeof(Ts) + 15u) / 16u *
+      (model_store::slot_head + sizeof(model) + sizeof(Ts) + 15u) / 16u *
       16u)... };
 }
 
 inline constexpr auto slot_sizes = make_slot_sizes(dynamics_list{});
+
+static_assert(model_store::slot_head % alignof(model) == 0,
+              "the model and its dynamics must stay aligned in a slot");
 
 static_assert(slot_sizes.size() <= model_store::type_count);
 static_assert(model_store::type_bits + model_store::place_bits +
@@ -12751,7 +12757,8 @@ Dynamics& simulation::alloc() noexcept
 
     parameters[models.get_id(mdl)].init_from(mdl.type);
 
-    std::construct_at(reinterpret_cast<Dynamics*>(&mdl.dyn));
+    std::construct_at(
+      reinterpret_cast<Dynamics*>(detail::dynamics_storage(mdl)));
     auto& dyn = get_dyn<Dynamics>(mdl);
 
     if constexpr (has_input_port<Dynamics>)
