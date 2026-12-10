@@ -566,7 +566,10 @@ status random_source::init(const u64      sim_seed,
     // The key of the philox generator mixes the seed of the simulation and the
     // stream number: the sources of a model get independent sequences.
     data.chunk_id[0] = sim_seed ^ (stream * 0x9E3779B97F4A7C15ULL);
-    data.chunk_id[1] = ordinal(mdl_id);
+    // The dense index, not the whole identifier, which also holds the slot
+    // of the model: the sequences do not depend on the storage. The constant
+    // keeps the sequences of the former identifiers, a key 1 over the index.
+    data.chunk_id[1] = (u64{ 1 } << 32) | static_cast<u64>(get_index(mdl_id));
     data.chunk_id[2] = 0u; // step
     data.chunk_id[3] = 0u; // index
     data.chunk_id[4] = 0u; // First random generator

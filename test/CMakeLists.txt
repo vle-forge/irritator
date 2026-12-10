@@ -75,6 +75,7 @@ irritator_add_test(test-dot-parser dot-parser-test.cpp)
 irritator_add_test(test-expected expected-tests.cpp)
 irritator_add_test(test-external-sources external-sources.cpp)
 irritator_add_test(test-memory-resource memory-resource.cpp)
+irritator_add_test(test-model-store model-store.cpp)
 irritator_add_test(test-mod-to-sim mod-to-sim.cpp)
 irritator_add_test(test-node-editor node-editor.cpp
   ${PROJECT_SOURCE_DIR}/../app/gui/node-editor.cpp

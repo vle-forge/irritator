@@ -1230,6 +1230,12 @@ void binary_serialize(Ar& ar, model& m) noexcept
     });
 }
 
+template<typename Ar>
+void binary_serialize(Ar& ar, model_store& store) noexcept
+{
+    store.serialize(ar);
+}
+
 /* * * * * * * * * *
  *
  * External sources: the definitions and the positions. The files are not

@@ -877,10 +877,9 @@ static auto make_tree_leaf(project_to_simulation&          sc,
         return make_error(project_errc::memory_error);
 
     const auto ch_idx     = get_index(ch_id);
-    auto&      new_mdl    = sc.pj.sim.models.alloc();
+    auto&      new_mdl    = sc.pj.sim.models.alloc(mdl_type);
     auto       new_mdl_id = sc.pj.sim.models.get_id(new_mdl);
 
-    new_mdl.type   = mdl_type;
     new_mdl.handle = invalid_heap_handle;
 
     irt_check(

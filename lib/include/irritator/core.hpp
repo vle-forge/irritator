@@ -26,6 +26,7 @@
 
 #include <cmath>
 #include <cstring>
+#include <new>
 
 namespace irt {
 
@@ -834,6 +835,7 @@ struct dated_message {
 struct parameter;
 struct model;
 class simulation;
+class model_store;
 class hierarchical_state_machine;
 struct source_data;
 class source;
@@ -845,6 +847,15 @@ enum class file_path_id : u32;
 enum class hsm_id : u32;
 enum class graph_id : u32;
 enum class model_id : u64;
+
+/// The dense index of a model: the low 28 bits of its identifier. The 4 bits
+/// above are the generation of its slot, see @c model_store.
+constexpr u32 get_index(const model_id id) noexcept
+{
+    return static_cast<u32>(static_cast<u64>(id) & 0x0fffffffu);
+}
+
+constexpr u32 g_get_index(const model_id id) noexcept { return get_index(id); }
 enum class dynamics_id : u64;
 enum class observer_id : u64;
 enum class block_node_id : u64;
@@ -2382,7 +2393,7 @@ struct output_port {
      * `(model*, const node&, args...)`: the model is @c nullptr for a node of
      * a sum port, which does not depend on a destination model. */
     template<typename Function, typename... Args>
-    void for_each(data_array<model, model_id>&           models,
+    void for_each(model_store&                           models,
                   data_array<block_node, block_node_id>& nodes,
                   Function&&                             fn,
                   Args&&... args) noexcept;
@@ -2678,6 +2689,198 @@ private:
     vector<dynamics_type>                              m_used;
 };
 
+/// The models stored by dynamics type: each type has its slots, of the exact
+/// size of its dynamics, in blocks of fixed size that never move, so a model
+/// keeps its address. A slot is the model identifier followed by the model,
+/// cut after its dynamics.
+///
+/// A @c model_id is, from the high bits: the type (8 bits), the place plus one
+/// among the slots of the type (24 bits), the generation of the slot (4 bits)
+/// and a dense index (28 bits). The address of a model is read in the small
+/// table of the blocks of its type. The dense index, returned by
+/// @c get_index, indexes the arrays by model (parameters, observers,
+/// interface). The generation changes at each free of the slot: an identifier
+/// kept after the free of its model is not valid for the next model of the
+/// slot, until the generation wraps.
+class model_store
+{
+public:
+    using identifier_type = model_id;
+    using value_type      = model;
+
+    static constexpr u32 slot_head = 16;
+    /// The slot head: the identifier of the model, then the generation of
+    /// the slot, kept when the slot is free.
+    static constexpr u32 generation_offset = 8;
+    static constexpr u32 type_bits         = 8;
+    static constexpr u32 place_bits        = 24;
+    static constexpr u32 generation_bits   = 4;
+    static constexpr u32 dense_bits        = 28;
+    static constexpr u32 max_places        = (1u << place_bits) - 2u;
+    static constexpr u32 max_dense         = (1u << dense_bits) - 1u;
+    static constexpr u32 type_count        = 1u << type_bits;
+
+    model_store() noexcept = default;
+    explicit model_store(std::integral auto capacity) noexcept
+    {
+        (void)reserve(capacity);
+    }
+    model_store(const model_store& other) noexcept;
+    model_store(model_store&& other) noexcept;
+    model_store& operator=(const model_store& other) noexcept;
+    model_store& operator=(model_store&& other) noexcept;
+    ~model_store() noexcept { destroy(); }
+
+    bool reserve(std::integral auto capacity) noexcept
+    {
+        if (std::cmp_less_equal(capacity, m_capacity))
+            return true;
+        if (std::cmp_greater(capacity, max_dense) or
+            not m_dense.resize(static_cast<sz>(capacity)))
+            return false;
+        m_capacity = static_cast<u32>(capacity);
+        return true;
+    }
+
+    bool can_alloc(std::integral auto nb) const noexcept
+    {
+        return std::cmp_less_equal(m_size + static_cast<u64>(nb), m_capacity);
+    }
+    bool can_alloc() const noexcept { return m_size < m_capacity; }
+
+    model& alloc(dynamics_type type) noexcept;
+    void   free(model& mdl) noexcept;
+    void   free(model_id id) noexcept;
+
+    model&       get(model_id id) noexcept { return *address(id); }
+    const model& get(model_id id) const noexcept { return *address(id); }
+    model*       try_to_get(model_id id) const noexcept;
+    model*       try_to_get_from_pos(std::integral auto index) const noexcept
+    {
+        return std::cmp_less(index, m_max_used)
+                 ? try_to_get(m_dense[static_cast<sz>(index)])
+                 : nullptr;
+    }
+    bool exists(model_id id) const noexcept { return try_to_get(id); }
+
+    model_id get_id(const model& mdl) const noexcept;
+    model_id get_id(const model* mdl) const noexcept { return get_id(*mdl); }
+
+    bool next(model*& mdl) noexcept;
+    bool next(const model*& mdl) const noexcept;
+
+    bool     empty() const noexcept { return m_size == 0; }
+    unsigned size() const noexcept { return m_size; }
+    int      ssize() const noexcept { return static_cast<int>(m_size); }
+    int      capacity() const noexcept { return static_cast<int>(m_capacity); }
+    int      max_used() const noexcept { return static_cast<int>(m_max_used); }
+
+    void clear() noexcept;
+    void destroy() noexcept;
+
+    template<bool is_const>
+    struct iterator_base {
+        using iterator_concept = std::forward_iterator_tag;
+        using difference_type  = std::ptrdiff_t;
+        using value_type = std::conditional_t<is_const, const model, model>;
+        using store_type = std::
+          conditional_t<is_const, const model_store, model_store>;
+
+        store_type* self = nullptr;
+        value_type* cur  = nullptr;
+
+        value_type&    operator*() const noexcept { return *cur; }
+        value_type*    operator->() const noexcept { return cur; }
+        iterator_base& operator++() noexcept
+        {
+            if (not self->next(cur))
+                cur = nullptr;
+            return *this;
+        }
+        iterator_base operator++(int) noexcept
+        {
+            auto ret = *this;
+            ++*this;
+            return ret;
+        }
+        bool operator==(const iterator_base& o) const noexcept
+        {
+            return cur == o.cur;
+        }
+    };
+
+    using iterator       = iterator_base<false>;
+    using const_iterator = iterator_base<true>;
+
+    iterator begin() noexcept
+    {
+        model* first = nullptr;
+        return iterator{ this, next(first) ? first : nullptr };
+    }
+    iterator       end() noexcept { return iterator{ this, nullptr }; }
+    const_iterator begin() const noexcept
+    {
+        const model* first = nullptr;
+        return const_iterator{ this, next(first) ? first : nullptr };
+    }
+    const_iterator end() const noexcept
+    {
+        return const_iterator{ this, nullptr };
+    }
+
+    static constexpr u32 type_of(model_id id) noexcept
+    {
+        return static_cast<u32>(static_cast<u64>(id) >> (64u - type_bits));
+    }
+    static constexpr u32 generation_of(model_id id) noexcept
+    {
+        return static_cast<u32>(static_cast<u64>(id) >> dense_bits) &
+               ((1u << generation_bits) - 1u);
+    }
+    static constexpr dynamics_type dynamics_of(model_id id) noexcept
+    {
+        return static_cast<dynamics_type>(type_of(id));
+    }
+    static constexpr u32 place_of(model_id id) noexcept
+    {
+        return static_cast<u32>((static_cast<u64>(id) >> 32) &
+                                ((1u << place_bits) - 1u)) -
+               1u;
+    }
+    static constexpr model_id make_id(u32 type,
+                                      u32 generation,
+                                      u32 place,
+                                      u32 dense) noexcept
+    {
+        return static_cast<model_id>(
+          (static_cast<u64>(type) << (64u - type_bits)) |
+          (static_cast<u64>(place + 1u) << 32) |
+          (static_cast<u64>(generation) << dense_bits) | dense);
+    }
+
+    /// Writes and reads the store: the dense array, the free lists and the
+    /// slots in use.
+    template<typename Ar>
+    void serialize(Ar& ar) noexcept;
+
+private:
+    model*     address(model_id id) const noexcept;
+    std::byte* slot(u32 type, u32 place) const noexcept;
+    bool       add_block(u32 type) noexcept;
+    bool       ensure_places(u32 type, u32 places) noexcept;
+    model&     construct(model_id id) noexcept;
+
+    std::array<vector<std::byte*>, type_count> m_blocks;
+    std::array<u32, type_count>                m_used{}; // places ever used
+    std::array<vector<u32>, type_count>        m_free_places;
+
+    vector<model_id> m_dense; // by dense index, undefined when free
+    vector<u32>      m_free_dense;
+    u32              m_capacity = 0;
+    u32              m_size     = 0;
+    u32              m_max_used = 0;
+};
+
 class simulation
 {
 public:
@@ -2713,7 +2916,7 @@ public:
     /// The sum ports that received a message in the current step.
     vector<u32> active_sum_ports;
 
-    data_array<model, model_id>                             models;
+    model_store                                             models;
     data_array<hierarchical_state_machine, hsm_id>          hsms;
     data_array<embedded_simulation, embedded_simulation_id> sims;
     data_array<memory_bank, memory_id>                      memories;
@@ -10010,6 +10213,12 @@ struct model {
     dynamics_type type   = dynamics_type::constant;
 
     alignas(alignof(std::max_align_t)) std::byte dyn[max_size_in_bytes()];
+
+    // A model lives in a slot cut after its dynamics: a copy would read past
+    // the slot.
+    model() noexcept               = default;
+    model(const model&)            = delete;
+    model& operator=(const model&) = delete;
 };
 
 static_assert(std::is_standard_layout_v<model>,
@@ -10240,6 +10449,434 @@ constexpr const model& get_model(const Dynamics& d) noexcept
 
     return *std::launder(reinterpret_cast<const model*>(
       reinterpret_cast<const char*>(&d) - offsetof(model, dyn)));
+}
+
+namespace detail {
+
+template<typename... Ts>
+constexpr auto make_slot_sizes(type_list<Ts...>) noexcept
+{
+    return std::array<u32, sizeof...(Ts)>{ static_cast<u32>(
+      (model_store::slot_head + offsetof(model, dyn) + sizeof(Ts) + 15u) / 16u *
+      16u)... };
+}
+
+inline constexpr auto slot_sizes = make_slot_sizes(dynamics_list{});
+
+static_assert(slot_sizes.size() <= model_store::type_count);
+static_assert(model_store::type_bits + model_store::place_bits +
+                model_store::generation_bits + model_store::dense_bits ==
+              64);
+
+/// The places of a block: a power of two, for a block of 128 KiB at most.
+inline constexpr auto block_shifts = [] {
+    std::array<u32, slot_sizes.size()> shifts{};
+    for (sz i = 0; i < slot_sizes.size(); ++i)
+        shifts[i] = static_cast<u32>(std::bit_width(131072u / slot_sizes[i])) -
+                    1u;
+    return shifts;
+}();
+
+inline constexpr std::align_val_t block_alignment{ 64 };
+
+inline sz block_bytes(const u32 type) noexcept
+{
+    return (sz{ 1 } << block_shifts[type]) * slot_sizes[type];
+}
+
+} // namespace detail
+
+inline std::byte* model_store::slot(const u32 type,
+                                    const u32 place) const noexcept
+{
+    const auto shift = detail::block_shifts[type];
+    const auto mask  = (1u << shift) - 1u;
+
+    return m_blocks[type][place >> shift] +
+           sz{ place & mask } * detail::slot_sizes[type];
+}
+
+inline model* model_store::address(const model_id id) const noexcept
+{
+    return std::launder(
+      reinterpret_cast<model*>(slot(type_of(id), place_of(id)) + slot_head));
+}
+
+inline bool model_store::add_block(const u32 type) noexcept
+{
+    auto* block = static_cast<std::byte*>(::operator new(
+      detail::block_bytes(type), detail::block_alignment, std::nothrow));
+    if (not block)
+        return false;
+
+    std::memset(block, 0, detail::block_bytes(type));
+    if (not m_blocks[type].emplace_back(block)) {
+        ::operator delete(block, detail::block_alignment);
+        return false;
+    }
+
+    return true;
+}
+
+inline bool model_store::ensure_places(const u32 type,
+                                       const u32 places) noexcept
+{
+    const auto blocks = (sz{ places } +
+                         (sz{ 1 } << detail::block_shifts[type]) - 1u) >>
+                        detail::block_shifts[type];
+
+    while (m_blocks[type].size() < blocks)
+        if (not add_block(type))
+            return false;
+
+    return true;
+}
+
+inline model& model_store::construct(const model_id id) noexcept
+{
+    const auto type       = type_of(id);
+    const auto generation = generation_of(id);
+    auto*      p          = slot(type, place_of(id));
+    std::memset(p, 0, detail::slot_sizes[type]);
+    std::memcpy(p, &id, sizeof(id));
+    std::memcpy(p + generation_offset, &generation, sizeof(generation));
+
+    // Default initialization: the bytes of model::dyn after the end of the
+    // slot are not touched.
+    auto* mdl = ::new (static_cast<void*>(p + slot_head)) model;
+    mdl->type = static_cast<dynamics_type>(type);
+    return *mdl;
+}
+
+inline model& model_store::alloc(const dynamics_type type) noexcept
+{
+    fatal::ensure(can_alloc(1));
+
+    const auto t = static_cast<u32>(ordinal(type));
+
+    u32 place;
+    if (not m_free_places[t].empty()) {
+        place = m_free_places[t].back();
+        m_free_places[t].pop_back();
+    } else {
+        fatal::ensure(m_used[t] < max_places);
+        place = m_used[t]++;
+        if ((place >> detail::block_shifts[t]) == m_blocks[t].size())
+            fatal::ensure(add_block(t));
+    }
+
+    u32 dense;
+    if (not m_free_dense.empty()) {
+        dense = m_free_dense.back();
+        m_free_dense.pop_back();
+    } else {
+        dense = m_max_used++;
+    }
+
+    u32 generation;
+    std::memcpy(&generation, slot(t, place) + generation_offset,
+                sizeof(generation));
+
+    const auto id  = make_id(t, generation, place, dense);
+    m_dense[dense] = id;
+    ++m_size;
+    return construct(id);
+}
+
+inline model* model_store::try_to_get(const model_id id) const noexcept
+{
+    if (is_undefined(id))
+        return nullptr;
+
+    // m_used covers every 8-bit type and stays zero for a type without
+    // slots: one test checks the type and the place.
+    const auto t     = type_of(id);
+    const auto place = place_of(id);
+    if (place >= m_used[t])
+        return nullptr;
+
+    const auto* p = slot(t, place);
+    model_id    stored;
+    std::memcpy(&stored, p, sizeof(stored));
+
+    return stored == id ? address(id) : nullptr;
+}
+
+inline model_id model_store::get_id(const model& mdl) const noexcept
+{
+    model_id id;
+    std::memcpy(&id, reinterpret_cast<const std::byte*>(&mdl) - slot_head,
+                sizeof(id));
+    return id;
+}
+
+inline void model_store::free(const model_id id) noexcept
+{
+    if (not try_to_get(id))
+        return;
+
+    const auto t     = type_of(id);
+    const auto place = place_of(id);
+    const auto dense = static_cast<u32>(get_index(id));
+    const auto none  = undefined<model_id>();
+
+    const auto next = (generation_of(id) + 1u) & ((1u << generation_bits) - 1u);
+    std::memcpy(slot(t, place), &none, sizeof(none));
+    std::memcpy(slot(t, place) + generation_offset, &next, sizeof(next));
+    m_free_places[t].push_back(place);
+    m_dense[dense] = none;
+    m_free_dense.push_back(dense);
+    --m_size;
+}
+
+inline void model_store::free(model& mdl) noexcept { free(get_id(mdl)); }
+
+inline bool model_store::next(model*& mdl) noexcept
+{
+    const model* c = mdl;
+    if (next(c)) {
+        mdl = const_cast<model*>(c);
+        return true;
+    }
+    return false;
+}
+
+inline bool model_store::next(const model*& mdl) const noexcept
+{
+    for (u32 i = mdl ? static_cast<u32>(get_index(get_id(*mdl))) + 1u : 0u;
+         i < m_max_used; ++i) {
+        if (is_defined(m_dense[i])) {
+            mdl = address(m_dense[i]);
+            return true;
+        }
+    }
+    return false;
+}
+
+inline void model_store::clear() noexcept
+{
+    for (u32 i = 0; i < m_max_used; ++i)
+        m_dense[i] = undefined<model_id>();
+
+    m_free_dense.clear();
+    for (u32 t = 0; t < type_count; ++t) {
+        m_used[t] = 0;
+        m_free_places[t].clear();
+    }
+
+    m_size     = 0;
+    m_max_used = 0;
+}
+
+inline void model_store::destroy() noexcept
+{
+    for (u32 t = 0; t < type_count; ++t) {
+        for (auto* block : m_blocks[t])
+            ::operator delete(block, detail::block_alignment);
+        m_blocks[t].destroy();
+        m_used[t] = 0;
+        m_free_places[t].destroy();
+    }
+
+    m_dense.destroy();
+    m_free_dense.destroy();
+    m_capacity = 0;
+    m_size     = 0;
+    m_max_used = 0;
+}
+
+inline model_store::model_store(const model_store& other) noexcept
+{
+    *this = other;
+}
+
+inline model_store::model_store(model_store&& other) noexcept
+{
+    *this = std::move(other);
+}
+
+inline model_store& model_store::operator=(const model_store& other) noexcept
+{
+    if (this == &other)
+        return *this;
+
+    clear();
+    (void)reserve(other.m_capacity);
+
+    for (u32 t = 0; t < type_count; ++t) {
+        m_free_places[t] = other.m_free_places[t];
+        m_used[t]        = other.m_used[t];
+
+        if (other.m_used[t] > 0) {
+            fatal::ensure(ensure_places(t, other.m_used[t]));
+
+            const auto per_block = u32{ 1 } << detail::block_shifts[t];
+            for (u32 first = 0; first < other.m_used[t]; first += per_block)
+                std::memcpy(slot(t, first), other.slot(t, first),
+                            sz{ std::min(per_block, other.m_used[t] - first) } *
+                              detail::slot_sizes[t]);
+        }
+    }
+
+    for (u32 i = 0; i < other.m_max_used; ++i)
+        m_dense[i] = other.m_dense[i];
+
+    m_free_dense = other.m_free_dense;
+    m_size       = other.m_size;
+    m_max_used   = other.m_max_used;
+
+    return *this;
+}
+
+inline model_store& model_store::operator=(model_store&& other) noexcept
+{
+    if (this == &other)
+        return *this;
+
+    destroy();
+
+    m_used = other.m_used;
+    for (u32 t = 0; t < type_count; ++t) {
+        m_blocks[t]      = std::move(other.m_blocks[t]);
+        m_free_places[t] = std::move(other.m_free_places[t]);
+    }
+    m_dense      = std::move(other.m_dense);
+    m_free_dense = std::move(other.m_free_dense);
+    m_capacity   = other.m_capacity;
+    m_size       = other.m_size;
+    m_max_used   = other.m_max_used;
+
+    other.m_used.fill(0);
+    other.m_capacity = 0;
+    other.m_size     = 0;
+    other.m_max_used = 0;
+
+    return *this;
+}
+
+template<typename Ar>
+void model_store::serialize(Ar& ar) noexcept
+{
+    const auto io_list = [&](vector<u32>& list) noexcept {
+        u32 n = static_cast<u32>(list.size());
+        ar(n);
+        if constexpr (Ar::is_reader) {
+            list.clear();
+            if (not ar.ok() or n > max_places) {
+                ar.fail();
+                return;
+            }
+            for (u32 i = 0; i < n and ar.ok(); ++i) {
+                u32 v = 0;
+                ar(v);
+                list.push_back(v);
+            }
+        } else {
+            for (auto v : list)
+                ar(v);
+        }
+    };
+
+    u32 capacity = m_capacity, max_used = m_max_used, size = m_size;
+    ar(capacity, max_used, size);
+
+    if constexpr (Ar::is_reader) {
+        clear();
+        // A corrupted capacity must not allocate the whole memory.
+        if (not ar.ok() or capacity > max_dense or max_used > capacity or
+            size > max_used or not reserve(capacity)) {
+            ar.fail();
+            return;
+        }
+    }
+
+    for (u32 i = 0; i < max_used and ar.ok(); ++i) {
+        auto id = m_dense[i];
+        ar(id);
+        m_dense[i] = id;
+    }
+
+    io_list(m_free_dense);
+
+    for (u32 t = 0; t < type_count and ar.ok(); ++t) {
+        ar(m_used[t]);
+        io_list(m_free_places[t]);
+    }
+
+    if constexpr (Ar::is_reader) {
+        if (not ar.ok())
+            return;
+
+        // Each place ever used is alive or free: the blocks are allocated
+        // only for counters that agree with the data read.
+        u64 alive = 0;
+        for (u32 t = 0; t < type_count; ++t) {
+            if (m_used[t] < m_free_places[t].size() or
+                (m_used[t] > 0 and t >= detail::slot_sizes.size())) {
+                ar.fail();
+                return;
+            }
+            for (const auto place : m_free_places[t]) {
+                if (place >= m_used[t]) {
+                    ar.fail();
+                    return;
+                }
+            }
+            alive += m_used[t] - m_free_places[t].size();
+        }
+
+        if (alive != size) {
+            ar.fail();
+            return;
+        }
+
+        for (u32 t = 0; t < type_count; ++t) {
+            if (m_used[t] > 0 and not ensure_places(t, m_used[t])) {
+                ar.fail();
+                return;
+            }
+        }
+
+        m_max_used = max_used;
+        m_size     = size;
+    }
+
+    // The generations of the free slots: the next identifiers are the ones
+    // of the original.
+    for (u32 t = 0; t < type_count and ar.ok(); ++t) {
+        for (const auto place : m_free_places[t]) {
+            auto* head       = slot(t, place) + generation_offset;
+            u32   generation = 0;
+            std::memcpy(&generation, head, sizeof(generation));
+            ar(generation);
+
+            if constexpr (Ar::is_reader) {
+                if (generation >= (1u << generation_bits)) {
+                    ar.fail();
+                    return;
+                }
+                std::memcpy(head, &generation, sizeof(generation));
+            }
+        }
+    }
+
+    for (u32 i = 0; i < max_used and ar.ok(); ++i) {
+        const auto id = m_dense[i];
+        if (is_undefined(id))
+            continue;
+
+        if constexpr (Ar::is_reader) {
+            const auto t = type_of(id);
+            if (t >= detail::slot_sizes.size() or place_of(id) >= m_used[t] or
+                get_index(id) != i) {
+                ar.fail();
+                return;
+            }
+            ar(construct(id));
+        } else {
+            ar(get(id));
+        }
+    }
 }
 
 // inline expected<message_id> get_input_port(model& src, int port_src)
@@ -12093,8 +12730,7 @@ Dynamics& simulation::alloc() noexcept
 {
     fatal::ensure(models.can_alloc(1));
 
-    auto& mdl  = models.alloc();
-    mdl.type   = dynamics_typeof<Dynamics>();
+    auto& mdl  = models.alloc(dynamics_typeof<Dynamics>());
     mdl.handle = invalid_heap_handle;
 
     parameters[models.get_id(mdl)].init_from(mdl.type);
@@ -12680,7 +13316,7 @@ inline constexpr void input_port::reset() noexcept
 // output-port implementation
 
 template<typename Function, typename... Args>
-void output_port::for_each(data_array<model, model_id>&           models,
+void output_port::for_each(model_store&                           models,
                            data_array<block_node, block_node_id>& nodes,
                            Function&&                             fn,
                            Args&&... args) noexcept
