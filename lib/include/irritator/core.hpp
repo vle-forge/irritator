@@ -3302,7 +3302,9 @@ public:
 
     status make_initialize(model& mdl, time t) noexcept;
 
-    status make_lambda(model& mdl) noexcept;
+    /// The lambda of the model @a id: its type is read from @a id, not from
+    /// @a mdl.
+    status make_lambda(model& mdl, model_id id) noexcept;
 
     template<typename Dynamics>
     status make_transition(model& mdl, Dynamics& dyn, time t) noexcept;
