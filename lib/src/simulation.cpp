@@ -705,8 +705,7 @@ model& simulation::clone(const model& mdl) noexcept
 {
     fatal::ensure(models.can_alloc(1));
 
-    auto& new_mdl  = models.alloc();
-    new_mdl.type   = mdl.type;
+    auto& new_mdl  = models.alloc(mdl.type);
     new_mdl.handle = invalid_heap_handle;
 
     dispatch(new_mdl, [&]<typename Dynamics>(Dynamics& dyn) -> void {
@@ -731,8 +730,7 @@ model& simulation::alloc(dynamics_type type) noexcept
 {
     fatal::ensure(models.can_alloc(1));
 
-    auto& mdl  = models.alloc();
-    mdl.type   = type;
+    auto& mdl  = models.alloc(type);
     mdl.handle = invalid_heap_handle;
 
     dispatch(mdl, []<typename Dynamics>(Dynamics& dyn) -> void {
