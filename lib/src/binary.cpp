@@ -1211,8 +1211,8 @@ void binary_serialize(Ar& ar, single_server_queue& d) noexcept
  * * * * * * * * * */
 
 /// A model: the time of the last and of the next event, the observer, the
-/// handle in the scheduler, the type, then the dynamics. Only the bytes of the
-/// dynamics are written, not the unused bytes of @c model::dyn.
+/// handle in the scheduler, the type, then the dynamics. Only the dynamics is
+/// written, not the padding of its slot.
 template<typename Ar>
 void binary_serialize(Ar& ar, model& m) noexcept
 {
@@ -1224,9 +1224,9 @@ void binary_serialize(Ar& ar, model& m) noexcept
 
     dispatch(m, [&]<typename Dynamics>(Dynamics& dyn) noexcept {
         if constexpr (Ar::is_reader)
-            std::construct_at(&dyn);
-
-        ar(dyn);
+            ar(construct_dyn<Dynamics>(m));
+        else
+            ar(dyn);
     });
 }
 

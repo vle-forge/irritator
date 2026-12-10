@@ -10456,6 +10456,17 @@ const Dynamics& get_dyn(const model& mdl) noexcept
     return *detail::dynamics_after<Dynamics>(mdl);
 }
 
+/// Starts the lifetime of the dynamics of @a mdl, whose slot is sized for
+/// @c Dynamics.
+template<dynamics Dynamics, typename... Args>
+Dynamics& construct_dyn(model& mdl, Args&&... args) noexcept
+{
+    debug::ensure(dynamics_typeof<Dynamics>() == mdl.type);
+    return *std::construct_at(
+      reinterpret_cast<Dynamics*>(detail::dynamics_storage(mdl)),
+      std::forward<Args>(args)...);
+}
+
 template<dynamics Dynamics>
 model& get_model(Dynamics& d) noexcept
 {
@@ -10563,8 +10574,6 @@ inline model& model_store::construct(const model_id id) noexcept
     std::memcpy(p, &id, sizeof(id));
     std::memcpy(p + generation_offset, &generation, sizeof(generation));
 
-    // Default initialization: the bytes of model::dyn after the end of the
-    // slot are not touched.
     auto* mdl = ::new (static_cast<void*>(p + slot_head)) model;
     mdl->type = static_cast<dynamics_type>(type);
     return *mdl;
@@ -12757,9 +12766,7 @@ Dynamics& simulation::alloc() noexcept
 
     parameters[models.get_id(mdl)].init_from(mdl.type);
 
-    std::construct_at(
-      reinterpret_cast<Dynamics*>(detail::dynamics_storage(mdl)));
-    auto& dyn = get_dyn<Dynamics>(mdl);
+    auto& dyn = construct_dyn<Dynamics>(mdl);
 
     if constexpr (has_input_port<Dynamics>)
         for (int i = 0, e = length(dyn.x); i != e; ++i)
