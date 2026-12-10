@@ -347,8 +347,11 @@ std::size_t attacked_stomata(const std::span<const cell> cells) noexcept
 
 /// The cell graph written by the generator, with an attack node under the
 /// abaxial stomata nearest to the phloem, read by the dot parser: the nodes
-/// refer to the components by their file `system:leaf:<name>.irt`.
-expected<graph> read_leaf(modeling& mod, const parameters& p) noexcept
+/// refer to the components by their file `leaf:<name>.irt`, relative to the
+/// registry of the dot file.
+expected<graph> read_leaf(modeling&               mod,
+                          const registred_path_id reg,
+                          const parameters&       p) noexcept
 {
     leaf_graph g;
     irt_check(g.generate(p));
@@ -358,7 +361,7 @@ expected<graph> read_leaf(modeling& mod, const parameters& p) noexcept
         return tmp.error();
 
     output_options opt;
-    opt.class_prefix = "system:leaf:";
+    opt.class_prefix = "leaf:";
     opt.geometry     = false;
     irt_check(write_dot(g, *tmp, opt));
 
@@ -375,7 +378,7 @@ expected<graph> read_leaf(modeling& mod, const parameters& p) noexcept
 
         const auto r    = equivalent_radius(cells[i]);
         const auto node = format_n<256>(
-          "  attack [class=\"system:leaf:attack.irt\", "
+          "  attack [class=\"leaf:attack.irt\", "
           "pos=\"{:.2f},{:.2f},{:.2f}\", area=\"{:.2f}\"];\n"
           "  attack -- {};\n}}\n",
           cells[i].pos.x, cells[i].pos.y, cells[i].pos.z - 2.f * r, r, i);
@@ -384,8 +387,8 @@ expected<graph> read_leaf(modeling& mod, const parameters& p) noexcept
 
     return mod.files.read([&](const auto& fs, auto) {
         return mod.ids.read([&](const auto& ids, auto) {
-            return parse_dot_buffer(fs, ids,
-                                    std::string_view(text.data(), text.size()));
+            return parse_dot_buffer(
+              fs, ids, std::string_view(text.data(), text.size()), reg);
         });
     });
 }
@@ -500,7 +503,7 @@ status generate(const std::string_view dir, const parameters& p) noexcept
       [&](auto& ids) { return build_attack(ids); });
     irt_check(save(attack, "attack.irt"));
 
-    auto leaf = read_leaf(mod, p);
+    auto leaf = read_leaf(mod, *reg, p);
     if (not leaf)
         return leaf.error();
 

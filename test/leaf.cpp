@@ -492,6 +492,52 @@ int main()
         expect(eq(r[2].first, 2) and eq(r[2].second, 0.0));
     };
 
+    // The same directory `leaf` in two registries: the project of the user
+    // leaf is built from the files of the user registry, not from the ones of
+    // the system registry searched first.
+    "leaf-in-two-registries"_test = [] {
+        const auto sys_dir  = irt::temp_directory{ "leaf-system" };
+        const auto user_dir = irt::temp_directory{ "leaf-user" };
+        expect(fatal(sys_dir.success() and user_dir.success()));
+        expect(fatal(leaf::generate(sys_dir.sv()).has_value()));
+        expect(fatal(leaf::generate(user_dir.sv(), small_leaf()).has_value()));
+
+        irt::modeling mod;
+        const auto [sys, user] = mod.files.write([&](auto& fs) {
+            const auto s                   = fs.alloc_registred("system", 20);
+            const auto u                   = fs.alloc_registred("user", 0);
+            fs.registred_paths.get(s).path = sys_dir.c_str();
+            fs.registred_paths.get(u).path = user_dir.c_str();
+            return std::pair{ s, u };
+        });
+        expect(fatal(mod.fill_components().has_value()));
+
+        const auto cells = [&](const irt::registred_path_id reg) {
+            auto pj = mod.ids.read([&](const auto& ids, auto) {
+                return mod.files.read([&](const auto& fs, auto) {
+                    auto file = irt::undefined<irt::file_path_id>();
+                    for (const auto& f : fs.file_paths)
+                        if (f.path.sv() == "leaf.pirt" and
+                            fs.registry_of(fs.file_paths.get_id(f)) == reg)
+                            file = fs.file_paths.get_id(f);
+
+                    return irt::project::load(fs, ids, file);
+                });
+            });
+            expect(fatal(pj.has_value()));
+
+            std::size_t n = 0;
+            for (const auto& mdl : pj->sim.models)
+                n += mdl.type == irt::dynamics_type::hsm_wrapper;
+            return n;
+        };
+
+        const auto sys_cells  = cells(sys);
+        const auto user_cells = cells(user);
+        expect(gt(sys_cells, 0u));
+        expect(gt(user_cells, sys_cells));
+    };
+
     // The leaf publishes the dead cells and the sum of s with two packs by
     // port name; a generic component above the leaf counts the deaths and
     // quantizes the sum.
