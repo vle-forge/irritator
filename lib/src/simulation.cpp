@@ -719,9 +719,8 @@ model& simulation::clone(const model& mdl) noexcept
     auto& new_mdl  = models.alloc(mdl.type);
     new_mdl.handle = invalid_heap_handle;
 
-    dispatch(new_mdl, [&]<typename Dynamics>(Dynamics& dyn) -> void {
-        const auto& src_dyn = get_dyn<Dynamics>(mdl);
-        std::construct_at(&dyn, src_dyn);
+    dispatch(new_mdl, [&]<typename Dynamics>(Dynamics&) -> void {
+        auto& dyn = construct_dyn<Dynamics>(new_mdl, get_dyn<Dynamics>(mdl));
 
         parameters[models.get_id(new_mdl)] = parameters[models.get_id(mdl)];
 
@@ -744,8 +743,8 @@ model& simulation::alloc(dynamics_type type) noexcept
     auto& mdl  = models.alloc(type);
     mdl.handle = invalid_heap_handle;
 
-    dispatch(mdl, []<typename Dynamics>(Dynamics& dyn) -> void {
-        std::construct_at(&dyn);
+    dispatch(mdl, [&]<typename Dynamics>(Dynamics&) -> void {
+        auto& dyn = construct_dyn<Dynamics>(mdl);
 
         if constexpr (has_input_port<Dynamics>)
             for (int i = 0, e = length(dyn.x); i != e; ++i)

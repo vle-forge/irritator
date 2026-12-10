@@ -883,8 +883,8 @@ static auto make_tree_leaf(project_to_simulation&          sc,
     new_mdl.handle = invalid_heap_handle;
 
     irt_check(
-      dispatch(new_mdl, [&]<typename Dynamics>(Dynamics& dyn) -> status {
-          std::construct_at(&dyn);
+      dispatch(new_mdl, [&]<typename Dynamics>(Dynamics&) -> status {
+          auto& dyn = construct_dyn<Dynamics>(new_mdl);
 
           if constexpr (has_input_port<Dynamics>)
               for (int i = 0, e = length(dyn.x); i != e; ++i)
