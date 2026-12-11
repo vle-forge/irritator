@@ -785,7 +785,18 @@ bool graph_component_editor_data::show_selected_nodes(
 
     int u = 0;
     if (ImGui::TreeNodeEx("selected nodes")) {
-        for (const auto id : selected_nodes) {
+        // A selection of a large graph holds thousands of nodes, each with
+        // its widgets: the first ones are enough, "apply for all selected"
+        // changes the others.
+        constexpr sz shown = 64;
+        const auto   count = std::min(selected_nodes.size(), shown);
+
+        if (selected_nodes.size() > shown)
+            ImGui::TextFormat("{} first of {} selected nodes", shown,
+                              selected_nodes.size());
+
+        for (sz row = 0; row < count; ++row) {
+            const auto id = selected_nodes[row];
             if (m_graph.g.nodes.exists(id)) {
                 const auto idx = get_index(id);
                 ImGui::PushID(idx);

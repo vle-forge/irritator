@@ -364,6 +364,81 @@ int main()
                         a.milliseconds, b.milliseconds);
         }
 
+        // From afar, the cells of the index draw the tiny nodes as the walk of
+        // the whole graph: exactly while an index cell is wider than a pixel
+        // cell, then with fewer rectangles. The selected nodes stay drawn.
+        {
+            irt::node_editor::editor indexed;
+            irt::node_editor::editor linear;
+            indexed.read_only = true;
+            indexed.min_zoom  = 0.001f;
+            linear.min_zoom   = 0.001f;
+
+            const auto compare = [&](const float zoom) noexcept {
+                indexed.look_at(g.positions[n / 2u], zoom);
+                linear.look_at(g.positions[n / 2u], zoom);
+                (void)draw_frame(indexed, g);
+                (void)draw_frame(linear, g);
+                return std::pair{ draw_frame(indexed, g).vertices,
+                                  draw_frame(linear, g).vertices };
+            };
+
+            // Under the default size, an index cell spans about five pixels at
+            // the zoom 0.01.
+            const auto exact = n == 20000u;
+
+            const auto [near_a, near_b] = compare(0.01f);
+            expect(exact ? near_a == near_b : near_a <= near_b)
+              << near_a << near_b;
+
+            const auto [far_a, far_b] = compare(0.003f);
+            expect(gt(far_a, 0) and le(far_a, far_b));
+
+            for (irt::u32 i = 0; i < n; i += 2u) {
+                indexed.select(i);
+                linear.select(i);
+            }
+
+            const auto [sel_a, sel_b] = compare(0.01f);
+            expect(exact ? sel_a == sel_b : sel_a <= sel_b) << sel_a << sel_b;
+            expect(gt(sel_a, near_a));
+
+            const auto [all_a, all_b] = compare(0.003f);
+            expect(gt(all_a, far_a) and le(all_a, all_b));
+
+            indexed.clear_selection();
+            linear.clear_selection();
+
+            // A still view replays its rectangles until the nodes move: half
+            // of the nodes gather on one point.
+            (void)compare(0.01f);
+            const auto saved = g.positions;
+            for (irt::u32 i = 0; i < n / 2u; ++i)
+                g.positions[i] = g.positions[n / 2u];
+            indexed.positions_changed();
+            const auto [moved_a, moved_b] = compare(0.01f);
+            expect(lt(moved_b, near_b));
+
+            irt::node_editor::editor fresh;
+            fresh.read_only = true;
+            fresh.min_zoom  = 0.001f;
+            fresh.look_at(g.positions[n / 2u], 0.01f);
+            (void)draw_frame(fresh, g);
+            expect(eq(moved_a, draw_frame(fresh, g).vertices));
+            g.positions = saved;
+            indexed.positions_changed();
+
+            indexed.request_fit();
+            linear.request_fit();
+            (void)draw_frame(indexed, g);
+            (void)draw_frame(linear, g);
+            const auto a = draw_frame(indexed, g);
+            const auto b = draw_frame(linear, g);
+            std::printf("whole graph: %.1f ms with the index, %.1f ms "
+                        "without\n",
+                        a.milliseconds, b.milliseconds);
+        }
+
         // During a move, the stale index is not used: the moved graph is
         // drawn as without index, during and after the move.
         {
