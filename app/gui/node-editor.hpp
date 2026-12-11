@@ -13,6 +13,7 @@
 
 #include <chrono>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string_view>
@@ -191,6 +192,16 @@ public:
     /// the spatial index then also serves an editable graph.
     bool indexed = false;
 
+    /// The overview of a large graph is drawn in a texture, sent to the
+    /// renderer only when a pixel changes, rather than in thousands of
+    /// rectangles at each frame. Without texture support in the renderer, the
+    /// rectangles are drawn.
+    bool overview_texture = true;
+
+    /// The texture of the last overview: one pixel by cell of the canvas, or
+    /// nullptr.
+    const ImTextureData* overview() const noexcept { return m_overview.get(); }
+
     /// The smallest zoom of the wheel. A graph larger than the canvas at this
     /// zoom lowers it to the zoom of the last fit: the whole graph stays
     /// reachable.
@@ -344,12 +355,20 @@ private:
     template<graph_adapter A>
     ImU32 title_color(A& adapter, u32 node, bool selected) const noexcept;
 
+    static constexpr u32 no_cell = std::numeric_limits<u32>::max();
+
     /// Marks the pixel cell of the screen point @a p for an unselected node
-    /// (@a selected false) or a selected one. @return false if the cell is out
-    /// of the canvas, already holds a selected node, or already holds an
-    /// unselected node and @a selected is false: a selected node stays over the
-    /// others whatever the drawing order.
-    bool mark_cell(ImVec2 p, bool selected) noexcept;
+    /// (@a selected false) or a selected one. @return the index of the cell,
+    /// or @c no_cell if the cell is out of the canvas, already holds a selected
+    /// node, or already holds an unselected node and @a selected is false: a
+    /// selected node stays over the others whatever the drawing order.
+    u32 mark_cell(ImVec2 p, bool selected) noexcept;
+
+    /// Draws the cells of the last walk of the index, with the colors of
+    /// m_coarse_colors: in the overview texture if the renderer accepts
+    /// textures, otherwise one rectangle each. @a walked tells that the walk
+    /// changed the cells.
+    void draw_overview(bool walked) noexcept;
 
     /// Draws a tiny node, smaller than a pixel cell, once per cell.
     template<graph_adapter A>
@@ -446,7 +465,14 @@ private:
     struct coarse_rect {
         ImVec2 top_left;
         u32    node     = 0;
+        u32    cell     = 0;
         bool   selected = false;
+    };
+
+    /// Asks the renderer to destroy the texture: it is freed once the renderer
+    /// released it.
+    struct texture_retirer {
+        void operator()(ImTextureData* texture) const noexcept;
     };
 
     static bool same(const coarse_key& a, const coarse_key& b) noexcept
@@ -464,7 +490,10 @@ private:
 
     coarse_key          m_coarse_key;
     vector<coarse_rect> m_coarse_rects;
+    vector<ImU32>       m_coarse_colors;
     bool                m_coarse_valid      = false;
+
+    std::unique_ptr<ImTextureData, texture_retirer> m_overview;
     u32                 m_index_version     = 0;
     u32                 m_selection_version = 0;
 
@@ -1049,7 +1078,7 @@ void editor::draw_tiny_node(A&           adapter,
 {
     // Under a pixel cell, one rectangle by cell draws all the nodes it holds.
     const auto selected = is_selected(node);
-    if (not mark_cell(top_left, selected))
+    if (mark_cell(top_left, selected) == no_cell)
         return;
 
     ImGui::GetWindowDrawList()->AddRectFilled(
@@ -1076,7 +1105,8 @@ void editor::draw_coarse(A& adapter) noexcept
     // A still view draws the rectangles of the previous walk: the walk reads
     // the position of every node, millions for a flat simulation. The colors
     // are read again, they follow the observations.
-    if (not m_coarse_valid or not same(key, m_coarse_key)) {
+    const auto walked = not m_coarse_valid or not same(key, m_coarse_key);
+    if (walked) {
         m_coarse_rects.clear();
 
         for (auto y = r.y0; y <= r.y1; ++y)
@@ -1093,9 +1123,10 @@ void editor::draw_coarse(A& adapter) noexcept
 
                     const auto p = m_camera.to_screen(m_canvas.min,
                                                       adapter.position(node));
-                    if (mark_cell(p, selected))
+                    if (const auto cell = mark_cell(p, selected);
+                        cell != no_cell)
                         m_coarse_rects.push_back(
-                          coarse_rect{ p, node, selected });
+                          coarse_rect{ p, node, cell, selected });
                 }
             }
 
@@ -1103,13 +1134,15 @@ void editor::draw_coarse(A& adapter) noexcept
         m_coarse_valid = true;
     }
 
-    auto*      dl             = ImGui::GetWindowDrawList();
     const auto selected_color = ImGui::GetColorU32(ImGuiCol_ButtonActive);
-    for (const auto& rc : m_coarse_rects)
-        dl->AddRectFilled(
-          rc.top_left,
-          ImVec2(rc.top_left.x + cell_pixels, rc.top_left.y + cell_pixels),
-          rc.selected ? selected_color : title_color(adapter, rc.node, false));
+    m_coarse_colors.resize(m_coarse_rects.size());
+    for (sz i = 0, e = m_coarse_rects.size(); i != e; ++i) {
+        const auto& rc     = m_coarse_rects[i];
+        m_coarse_colors[i] = rc.selected ? selected_color
+                                         : title_color(adapter, rc.node, false);
+    }
+
+    draw_overview(walked);
 }
 
 template<graph_adapter A>

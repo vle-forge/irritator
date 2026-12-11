@@ -407,9 +407,10 @@ int main()
         {
             irt::node_editor::editor indexed;
             irt::node_editor::editor linear;
-            indexed.read_only = true;
-            indexed.min_zoom  = 0.001f;
-            linear.min_zoom   = 0.001f;
+            indexed.read_only        = true;
+            indexed.overview_texture = false;
+            indexed.min_zoom         = 0.001f;
+            linear.min_zoom          = 0.001f;
 
             const auto compare = [&](const float zoom) noexcept {
                 indexed.look_at(g.positions[n / 2u], zoom);
@@ -457,13 +458,59 @@ int main()
             expect(lt(moved_b, near_b));
 
             irt::node_editor::editor fresh;
-            fresh.read_only = true;
+            fresh.read_only        = true;
+            fresh.overview_texture = false;
             fresh.min_zoom  = 0.001f;
             fresh.look_at(g.positions[n / 2u], 0.01f);
             (void)draw_frame(fresh, g);
             expect(eq(moved_a, draw_frame(fresh, g).vertices));
             g.positions = saved;
             indexed.positions_changed();
+
+            // The texture of the overview holds one pixel by rectangle, in
+            // the color of the rectangle.
+            {
+                irt::node_editor::editor textured;
+                textured.read_only = true;
+                textured.min_zoom  = 0.001f;
+                textured.look_at(g.positions[n / 2u], 0.01f);
+                indexed.look_at(g.positions[n / 2u], 0.01f);
+                (void)draw_frame(textured, g);
+                (void)draw_frame(indexed, g);
+                const auto with    = draw_frame(textured, g).vertices;
+                const auto without = draw_frame(indexed, g).vertices;
+
+                const auto* tex = textured.overview();
+                expect(tex != nullptr);
+                if (tex != nullptr) {
+                    const auto* px = static_cast<const ImU32*>(
+                      const_cast<ImTextureData*>(tex)->GetPixels());
+                    const auto pixels = tex->Width * tex->Height;
+                    auto       filled = 0;
+                    for (int i = 0; i != pixels; ++i)
+                        if (px[i] != 0u)
+                            ++filled;
+
+                    // The image costs one rectangle.
+                    expect(gt(filled, 0));
+                    expect(eq(4 * (filled - 1), without - with))
+                      << filled << without << with;
+                }
+
+                for (irt::u32 i = 0; i < n; ++i)
+                    textured.select(i);
+                (void)draw_frame(textured, g);
+                const auto selected = ImGui::GetColorU32(ImGuiCol_ButtonActive);
+                if (tex = textured.overview(); tex != nullptr) {
+                    const auto* px = static_cast<const ImU32*>(
+                      const_cast<ImTextureData*>(tex)->GetPixels());
+                    auto all_selected = true;
+                    for (int i = 0, e = tex->Width * tex->Height; i != e; ++i)
+                        if (px[i] != 0u and px[i] != selected)
+                            all_selected = false;
+                    expect(all_selected);
+                }
+            }
 
             indexed.request_fit();
             linear.request_fit();
