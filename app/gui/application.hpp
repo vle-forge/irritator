@@ -1857,6 +1857,22 @@ bool show_local_observers(application&            app,
                           const component&        compo,
                           const graph_component&  graph) noexcept;
 
+/// The name "component/model" of an observation of the model @c mdl_id of the
+/// tree node @c tn_id in a child of type @c compo_id: empty if the model does
+/// not exist.
+name_str observation_name(const component_access& ids,
+                          const project&          pj,
+                          component_id            compo_id,
+                          tree_node_id            tn_id,
+                          model_id                mdl_id) noexcept;
+
+/// Replaces @c name by @c next if it is a default name ("New", "New 2") or
+/// @c previous, the observation_name() of the model observed before: a name
+/// given by the user is kept.
+void rename_observation(name_str&              name,
+                        const std::string_view previous,
+                        const name_str&        next) noexcept;
+
 void alloc_grid_observer(irt::application& app, irt::tree_node& tn);
 
 bool show_local_observers(application&            app,

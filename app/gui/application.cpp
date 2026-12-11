@@ -855,8 +855,9 @@ void application::show_dock() noexcept
             if (not(tn and go and ge))
                 return true;
 
-            small_string<64> name;
-            format(name, "{}-graph-{}", pj->pj.name.sv(),
+            // The ### keeps the window when its observation is renamed.
+            small_string<128> name;
+            format(name, "{}###{}-graph-{}", go->name.sv(), pj->pj.name.sv(),
                    get_index(v.graph_ed_id));
 
             if (ge->show(name.c_str(), *this, *pj, *tn, *go) ==
@@ -909,6 +910,55 @@ auto application::show() noexcept -> show_result_t
         ed.schedule_player(*this);
 
     return ret;
+}
+
+static bool is_default_observation_name(std::string_view name) noexcept
+{
+    if (not name.starts_with("New"))
+        return false;
+
+    name.remove_prefix(3);
+    if (name.empty())
+        return true;
+
+    if (name.front() != ' ')
+        return false;
+
+    name.remove_prefix(1);
+    return not name.empty() and
+           std::ranges::all_of(
+             name, [](const char c) noexcept { return c >= '0' and c <= '9'; });
+}
+
+name_str observation_name(const component_access& ids,
+                          const project&          pj,
+                          const component_id      compo_id,
+                          const tree_node_id      tn_id,
+                          const model_id          mdl_id) noexcept
+{
+    name_str ret;
+
+    if (const auto* tn = pj.tree_nodes.try_to_get(tn_id)) {
+        if (const auto uid = tn->get_unique_id(mdl_id); not uid.empty()) {
+            if (ids.exists(compo_id))
+                format(ret, "{}/{}", ids.components[compo_id].name.sv(), uid);
+            else
+                ret = uid;
+        }
+    }
+
+    return ret;
+}
+
+void rename_observation(name_str&              name,
+                        const std::string_view previous,
+                        const name_str&        next) noexcept
+{
+    if (next.empty())
+        return;
+
+    if (is_default_observation_name(name.sv()) or name.sv() == previous)
+        name = next;
 }
 
 bool show_select_model_box(const char*     button_label,

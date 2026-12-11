@@ -178,10 +178,10 @@ bool grid_simulation_editor::display(application& app,
       });
 }
 
-bool show_local_observers(application&    app,
-                          project_editor& ed,
-                          const component_access& /*ids*/,
-                          tree_node& tn,
+bool show_local_observers(application&            app,
+                          project_editor&         ed,
+                          const component_access& ids,
+                          tree_node&              tn,
                           const component& /*compo*/,
                           const grid_component& /*grid*/) noexcept
 {
@@ -238,12 +238,19 @@ bool show_local_observers(application&    app,
               ImGui::PopItemWidth();
 
               ImGui::TableNextColumn();
+              const auto previous = observation_name(ids, ed.pj, grid.compo_id,
+                                                     grid.tn_id, grid.mdl_id);
               if (show_select_model_box("Select model",
                                         "Choose model to observe",
                                         app,
                                         ed,
                                         tn,
                                         grid)) {
+                  rename_observation(grid.name, previous.sv(),
+                                     observation_name(ids, ed.pj, grid.compo_id,
+                                                      grid.tn_id, grid.mdl_id));
+                  is_modified = true;
+
                   if (auto* mdl = ed.pj.sim.models.try_to_get(grid.mdl_id)) {
                       grid.auto_scale = mdl->type != dynamics_type::hsm_wrapper;
 
