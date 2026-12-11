@@ -70,6 +70,7 @@ bool editor::begin_canvas(const char* str_id, const u32 node_count) noexcept
     }
 
     m_hovered_node.reset();
+    m_hovered_link.reset();
     m_hovered_input.reset();
     m_hovered_output.reset();
 

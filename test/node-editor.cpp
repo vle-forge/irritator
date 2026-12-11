@@ -16,6 +16,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <numbers>
+#include <optional>
 #include <span>
 #include <string_view>
 
@@ -100,6 +101,42 @@ struct bench_graph {
     {
         for (const auto& l : links)
             fn(l.out_node, l.out_port, l.in_node, l.in_port);
+    }
+};
+
+/// Two compact nodes far apart and their straight link.
+struct two_nodes {
+    ImVec2 positions[2] = { ImVec2(0.f, 0.f), ImVec2(1000.f, 0.f) };
+
+    irt::u32 node_count() const noexcept { return 2u; }
+    ImVec2&  position(const irt::u32 node) noexcept { return positions[node]; }
+    std::optional<float> compact_size(const irt::u32 /*node*/) const noexcept
+    {
+        return 10.f;
+    }
+    std::string_view title(const irt::u32 /*node*/) const noexcept
+    {
+        return "n";
+    }
+    irt::u32 input_count(const irt::u32 /*node*/) const noexcept { return 0u; }
+    irt::u32 output_count(const irt::u32 /*node*/) const noexcept { return 0u; }
+    std::string_view input_name(const irt::u32 /*node*/,
+                                const irt::u32 /*port*/) const noexcept
+    {
+        return {};
+    }
+    std::string_view output_name(const irt::u32 /*node*/,
+                                 const irt::u32 /*port*/) const noexcept
+    {
+        return {};
+    }
+    void     content(const irt::u32 /*node*/) const noexcept {}
+    irt::u32 link_count() const noexcept { return 1u; }
+
+    template<typename Fn>
+    void for_each_link(Fn&& fn) const noexcept
+    {
+        fn(0u, 0u, 1u, 0u);
     }
 };
 
@@ -468,6 +505,42 @@ int main()
             const auto b = draw_frame(linear, g);
             expect(eq(a.vertices, b.vertices));
             shift(-450.f);
+        }
+
+        // A link hovered before the links are hidden does not keep the
+        // background from the right click of the caller.
+        {
+            two_nodes                t;
+            irt::node_editor::editor ed;
+
+            const auto frame = [&]() noexcept {
+                ImGui::NewFrame();
+                ImGui::SetNextWindowPos(ImVec2(0.f, 0.f));
+                ImGui::SetNextWindowSize(io.DisplaySize);
+                ImGui::Begin("two", nullptr, ImGuiWindowFlags_NoDecoration);
+                (void)ed.show("graph", t);
+                ImGui::End();
+                ImGui::Render();
+            };
+
+            ed.look_at(ImVec2(505.f, 5.f), 1.f);
+            // The hover of the canvas starts after a few frames.
+            io.AddMousePosEvent(io.DisplaySize.x / 2.f,
+                                io.DisplaySize.y / 2.f + 200.f);
+            for (int i = 0; i != 3; ++i)
+                frame();
+            expect(ed.is_background_hovered());
+
+            io.AddMousePosEvent(io.DisplaySize.x / 2.f, io.DisplaySize.y / 2.f);
+            frame();
+            frame();
+            expect(not ed.is_background_hovered());
+
+            ed.max_visible_links = 0u;
+            frame();
+            frame();
+            expect(ed.links_hidden());
+            expect(ed.is_background_hovered());
         }
 
         // A wheel tick zooms by 10 %, and Ctrl doubles the zoom.
