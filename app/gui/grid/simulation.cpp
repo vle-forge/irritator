@@ -211,9 +211,16 @@ bool show_local_observers(application&    app,
               ImGui::PopItemWidth();
 
               ImGui::TableNextColumn();
+              ImGui::Checkbox("auto##scale", &grid.auto_scale);
+              ImGui::SameLine();
               ImGui::PushItemWidth(-1);
-              ImGui::DragFloatRange2(
-                "##scale", &grid.scale_min, &grid.scale_max, 0.01f);
+              if (grid.auto_scale) {
+                  const auto [min, max] = grid.color_range();
+                  ImGui::TextFormat("{:.6g} .. {:.6g}", min, max);
+              } else {
+                  ImGui::DragFloatRange2("##scale", &grid.scale_min,
+                                         &grid.scale_max, 0.01f);
+              }
               ImGui::PopItemWidth();
               ImGui::TableNextColumn();
               if (ImPlot::ColormapButton(
@@ -238,6 +245,8 @@ bool show_local_observers(application&    app,
                                         tn,
                                         grid)) {
                   if (auto* mdl = ed.pj.sim.models.try_to_get(grid.mdl_id)) {
+                      grid.auto_scale = mdl->type != dynamics_type::hsm_wrapper;
+
                       if (mdl->type == dynamics_type::hsm_wrapper) {
                           const auto& hw = get_dyn<hsm_wrapper>(*mdl);
 

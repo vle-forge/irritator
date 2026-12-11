@@ -590,9 +590,16 @@ static bool show_simulation_table_grid_observers(application& /*app*/,
             ImGui::PopItemWidth();
 
             ImGui::TableNextColumn();
+            ImGui::Checkbox("auto##scale", &grid.auto_scale);
+            ImGui::SameLine();
             ImGui::PushItemWidth(-1);
-            ImGui::DragFloatRange2("##scale", &grid.scale_min, &grid.scale_max,
-                                   0.01f);
+            if (grid.auto_scale) {
+                const auto [min, max] = grid.color_range();
+                ImGui::TextFormat("{:.6g} .. {:.6g}", min, max);
+            } else {
+                ImGui::DragFloatRange2("##scale", &grid.scale_min,
+                                       &grid.scale_max, 0.01f);
+            }
             ImGui::PopItemWidth();
             ImGui::TableNextColumn();
             if (ImPlot::ColormapButton(ImPlot::GetColormapName(grid.color_map),
@@ -940,6 +947,8 @@ static void show_subplots(application&       app,
         ImPlot::SetupAxisLimits(ImAxis_X1,
                                 time_domain::to_real(ed.pj.sim.limits.begin()),
                                 time_domain::to_real(ed.pj.sim.limits.end()));
+        ImPlot::SetupAxis(ImAxis_Y1, nullptr,
+                          ImPlotAxisFlags_AutoFit | ImPlotAxisFlags_RangeFit);
         ImPlot::SetupFinish();
 
         for (const auto id : vobs.subs) {
@@ -1165,6 +1174,9 @@ static void show_component_observations(application&    app,
                       "{}##{}", select_names[select_idx].sv(), select_idx);
 
                     if (ImPlot::BeginPlot(label.c_str(), ImVec2(-1, 400))) {
+                        ImPlot::SetupAxes(
+                          nullptr, nullptr, ImPlotAxisFlags_AutoFit,
+                          ImPlotAxisFlags_AutoFit | ImPlotAxisFlags_RangeFit);
                         for (const auto id : embed_sims.embedded_sims) {
                             const auto idx = get_index(id);
 
