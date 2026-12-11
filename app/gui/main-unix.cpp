@@ -7,6 +7,7 @@
 #include "imgui.h"
 #include "imgui_impl_glfw.h"
 #include "imgui_impl_opengl3.h"
+#include "imgui_internal.h"
 #include <stdio.h>
 #define GL_SILENCE_DEPRECATION
 #if defined(IMGUI_IMPL_OPENGL_ES2)
@@ -263,6 +264,14 @@ int main([[maybe_unused]] int argc, [[maybe_unused]] char* argv[])
         ImVec4 clear_color         = ImVec4(0.45f, 0.55f, 0.60f, 1.00f);
 
         // Main loop
+        // Drawing at the refresh rate when nothing moves wastes the CPU and
+        // the GPU. Idle, the loop waits for an event, and draws at least every
+        // idle_timeout for the tasks which end without event. ImGui needs a few
+        // frames after an event to settle its hover and its animations.
+        constexpr double idle_timeout              = 0.1;
+        constexpr int    active_frames_after_input = 30;
+        int              active_frames             = active_frames_after_input;
+
         while (!glfwWindowShouldClose(window)) {
             // Poll and handle events (inputs, window resize, etc.)
             // You can read the io.WantCaptureMouse, io.WantCaptureKeyboard
@@ -275,7 +284,16 @@ int main([[maybe_unused]] int argc, [[maybe_unused]] char* argv[])
             // clear/overwrite your copy of the keyboard data. Generally you
             // may always pass all inputs to dear imgui, and hide them from
             // your application based on those two flags.
-            glfwPollEvents();
+            if (active_frames > 0 or app.needs_frames())
+                glfwPollEvents();
+            else
+                glfwWaitEventsTimeout(idle_timeout);
+
+            if (ImGui::GetCurrentContext()->InputEventsQueue.Size > 0)
+                active_frames = active_frames_after_input;
+            else if (active_frames > 0)
+                --active_frames;
+
             if (glfwGetWindowAttrib(window, GLFW_ICONIFIED) != 0) {
                 ImGui_ImplGlfw_Sleep(10);
                 continue;

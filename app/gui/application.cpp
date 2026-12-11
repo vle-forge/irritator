@@ -882,6 +882,18 @@ void application::show_dock() noexcept
         library_wnd.show();
 }
 
+bool application::needs_frames() const noexcept
+{
+    for (const auto& ed : pjs)
+        if (ed.sim_player.current != player_controller::mode::paused or
+            ed.sim_player.busy.test(std::memory_order_acquire) or
+            ed.sim_player.has_result or
+            ed.view_tasks.load(std::memory_order_acquire) != 0)
+            return true;
+
+    return false;
+}
+
 auto application::show() noexcept -> show_result_t
 {
     for (auto& ed : pjs) {
