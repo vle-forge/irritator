@@ -177,6 +177,10 @@ public:
     /// No link can be created or deleted, the nodes can be moved.
     bool read_only = false;
 
+    /// The adapter calls positions_changed() when its nodes or links change:
+    /// the spatial index then also serves an editable graph.
+    bool indexed = false;
+
     /// The smallest zoom of the wheel. A graph larger than the canvas at this
     /// zoom lowers it to the zoom of the last fit: the whole graph stays
     /// reachable.
@@ -866,7 +870,7 @@ template<graph_adapter A>
 bool editor::query_index(A& adapter) noexcept
 {
     const auto n = adapter.node_count();
-    if (not read_only or n < index_min_nodes)
+    if (not(read_only or indexed) or n < index_min_nodes)
         return false;
 
     if constexpr (requires { adapter.link_count(); }) {

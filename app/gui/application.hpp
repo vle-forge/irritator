@@ -123,6 +123,23 @@ auto get_component_color(const application& app, const component_id id) noexcept
 auto get_component_u32color(const application& app,
                             const component_id id) noexcept -> ImU32;
 
+/// The color of the last component asked: the nodes of a large graph drawn in
+/// a frame share a few components, and each lookup reads two shared buffers.
+struct component_color_cache {
+    component_id id    = undefined<component_id>();
+    ImU32        color = 0;
+
+    ImU32 get(const application& app, const component_id c) noexcept
+    {
+        if (c != id or color == 0) {
+            id    = c;
+            color = get_component_u32color(app, c);
+        }
+
+        return color;
+    }
+};
+
 /// Get access to the font icons ttf
 std::pair<const void*, int> get_font_icons() noexcept;
 
@@ -539,7 +556,8 @@ private:
     //! m_graph can receives new graph from dot or random graphs.
     request_buffer<graph_component> m_graph_2nd;
 
-    u64 m_version = std::numeric_limits<u64>::max();
+    u64  m_version       = std::numeric_limits<u64>::max();
+    bool m_graph_changed = true;
 };
 
 class simulation_component_editor_data
