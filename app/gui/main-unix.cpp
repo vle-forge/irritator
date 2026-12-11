@@ -15,8 +15,11 @@
 #endif
 #include <GLFW/glfw3.h> // Will drag system OpenGL headers
 
+#include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <thread>
 
 #include <fcntl.h>
 #include <sys/ptrace.h>
@@ -154,7 +157,25 @@ int main([[maybe_unused]] int argc, [[maybe_unused]] char* argv[])
     if (window == nullptr)
         return 1;
     glfwMakeContextCurrent(window);
-    glfwSwapInterval(1); // Enable vsync
+
+    // With the NVIDIA driver on X11, a swap synchronized with the screen
+    // stalls the other applications drawing on the GPU, a video in a browser
+    // stutters. The loop paces itself on the refresh rate instead. IRT_VSYNC
+    // brings the synchronization back, to avoid the tearing without
+    // compositor.
+#ifdef __APPLE__
+    const bool vsync = true;
+#else
+    const bool vsync = std::getenv("IRT_VSYNC") != nullptr;
+#endif
+    glfwSwapInterval(vsync ? 1 : 0);
+
+    const auto* video_mode   = glfwGetVideoMode(glfwGetPrimaryMonitor());
+    const auto  frame_period = std::chrono::duration_cast<
+       std::chrono::steady_clock::duration>(std::chrono::duration<double>(
+      1.0 / (video_mode and video_mode->refreshRate > 0
+                ? video_mode->refreshRate
+                : 60)));
 
     // Setup Dear ImGui context
     IMGUI_CHECKVERSION();
@@ -272,6 +293,8 @@ int main([[maybe_unused]] int argc, [[maybe_unused]] char* argv[])
         constexpr int    active_frames_after_input = 30;
         int              active_frames             = active_frames_after_input;
 
+        auto next_frame = std::chrono::steady_clock::now();
+
         while (!glfwWindowShouldClose(window)) {
             // Poll and handle events (inputs, window resize, etc.)
             // You can read the io.WantCaptureMouse, io.WantCaptureKeyboard
@@ -353,6 +376,15 @@ int main([[maybe_unused]] int argc, [[maybe_unused]] char* argv[])
             }
 
             glfwSwapBuffers(window);
+
+            if (not vsync) {
+                next_frame += frame_period;
+                const auto now = std::chrono::steady_clock::now();
+                if (next_frame > now)
+                    std::this_thread::sleep_until(next_frame);
+                else
+                    next_frame = now;
+            }
         }
     }
 
