@@ -239,6 +239,8 @@ ImVec2 editor::output_pin(const ImVec2 node_pos,
 
 void editor::select_node(const u32 node, const bool add) noexcept
 {
+    ++m_selection_version;
+
     if (not add)
         clear_selection();
 
@@ -258,18 +260,30 @@ void editor::select_link(const u32 link, const bool add) noexcept
     if (not add)
         clear_selection();
 
-    if (auto it = std::ranges::find(m_selected_links, link);
-        it != m_selected_links.end())
-        m_selected_links.erase(it);
-    else
+    if (link >= m_link_selected.size())
+        m_link_selected.resize(link + 1u, u8{ 0 });
+
+    if (m_link_selected[link]) {
+        m_link_selected[link] = 0;
+        if (auto it = std::ranges::find(m_selected_links, link);
+            it != m_selected_links.end())
+            m_selected_links.erase(it);
+    } else {
+        m_link_selected[link] = 1;
         m_selected_links.push_back(link);
+    }
 }
 
 void editor::clear_selection() noexcept
 {
+    ++m_selection_version;
+
     for (const auto node : m_selected_nodes)
         if (node < m_node_selected.size())
             m_node_selected[node] = 0;
+
+    for (const auto link : m_selected_links)
+        m_link_selected[link] = 0;
 
     m_selected_nodes.clear();
     m_selected_links.clear();
@@ -299,7 +313,7 @@ editor::cell_range editor::index_cells(const ImVec2 min,
                        to_cell(max.y - m_index_world.min.y, m_index_rows) };
 }
 
-bool editor::mark_cell(const ImVec2 p) noexcept
+bool editor::mark_cell(const ImVec2 p, const bool selected) noexcept
 {
     const auto x = (p.x - m_canvas.min.x) / cell_pixels;
     const auto y = (p.y - m_canvas.min.y) / cell_pixels;
@@ -312,11 +326,14 @@ bool editor::mark_cell(const ImVec2 p) noexcept
     if (cx >= m_cells_columns or cy >= m_cells_rows)
         return false;
 
+    constexpr u8 unselected_node = 1;
+    constexpr u8 selected_node   = 2;
+
     auto& cell = m_cells[static_cast<sz>(cy) * m_cells_columns + cx];
-    if (cell)
+    if ((cell & selected_node) or (not selected and cell != 0))
         return false;
 
-    cell = 1;
+    cell |= selected ? selected_node : unselected_node;
     return true;
 }
 

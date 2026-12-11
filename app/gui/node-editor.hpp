@@ -344,14 +344,36 @@ private:
     template<graph_adapter A>
     ImU32 title_color(A& adapter, u32 node, bool selected) const noexcept;
 
-    /// Marks the pixel cell of the screen point @a p. @return false if the cell
-    /// was already marked or is out of the canvas.
-    bool mark_cell(ImVec2 p) noexcept;
+    /// Marks the pixel cell of the screen point @a p for an unselected node
+    /// (@a selected false) or a selected one. @return false if the cell is out
+    /// of the canvas, already holds a selected node, or already holds an
+    /// unselected node and @a selected is false: a selected node stays over the
+    /// others whatever the drawing order.
+    bool mark_cell(ImVec2 p, bool selected) noexcept;
+
+    /// Draws a tiny node, smaller than a pixel cell, once per cell.
+    template<graph_adapter A>
+    void draw_tiny_node(A& adapter, u32 node, ImVec2 top_left) noexcept;
+
+    /// The tiny nodes of the visible cells of the index, without the walk of
+    /// the visible nodes: the view of a large graph from afar.
+    template<graph_adapter A>
+    void draw_coarse(A& adapter) noexcept;
+
+    /// The node under the mouse among the nodes of the index.
+    template<graph_adapter A>
+    void hover_coarse(A& adapter) noexcept;
+
+    bool is_link_selected(const u32 link) const noexcept
+    {
+        return link < m_link_selected.size() and m_link_selected[link] != 0;
+    }
 
     vector<node_cache> m_cache;
     vector<u8>         m_node_selected;
     vector<u32>        m_selected_nodes;
     vector<u32>        m_selected_links;
+    vector<u8>         m_link_selected;
     vector<u32>        m_visible;
     vector<ImVec2>     m_layout_centers;
     vector<ImVec2>     m_layout_moves;
@@ -404,9 +426,50 @@ private:
     vector<u32>            m_index_links;
     vector<u32>            m_long_links;
     vector<link_ends>      m_link_ends;
-    vector<u32>            m_candidate_links;
     bool                   m_index_dirty      = true;
     bool                   m_index_used       = false;
+    bool                   m_coarse           = false;
+    u32                    m_coarse_nodes     = 0;
+    cell_range             m_coarse_cells{};
+
+    /// The view drawn by the last walk of the cells: the camera, the canvas
+    /// and the versions of the index and of the selection.
+    struct coarse_key {
+        ImVec2 scrolling;
+        ImVec2 canvas_min;
+        ImVec2 canvas_max;
+        float  zoom              = 0.f;
+        u32    index_version     = 0;
+        u32    selection_version = 0;
+    };
+
+    struct coarse_rect {
+        ImVec2 top_left;
+        u32    node     = 0;
+        bool   selected = false;
+    };
+
+    static bool same(const coarse_key& a, const coarse_key& b) noexcept
+    {
+        const auto eq = [](const ImVec2 u, const ImVec2 v) noexcept {
+            return u.x == v.x and u.y == v.y;
+        };
+
+        return eq(a.scrolling, b.scrolling) and
+               eq(a.canvas_min, b.canvas_min) and
+               eq(a.canvas_max, b.canvas_max) and a.zoom == b.zoom and
+               a.index_version == b.index_version and
+               a.selection_version == b.selection_version;
+    }
+
+    coarse_key          m_coarse_key;
+    vector<coarse_rect> m_coarse_rects;
+    bool                m_coarse_valid      = false;
+    u32                 m_index_version     = 0;
+    u32                 m_selection_version = 0;
+
+    /// The cells of the index holding the links that may cross the viewport.
+    cell_range             m_link_cells{};
     bool                   m_positions_moving = false;
     bool                   m_moving           = false;
 
@@ -504,17 +567,22 @@ events editor::show(const char* str_id, A& adapter) noexcept
 
         const auto node_count = adapter.node_count();
         m_visible.clear();
+        m_coarse     = false;
         m_index_used = query_index(adapter);
         if (not m_index_used)
             for (u32 i = 0; i != node_count; ++i)
                 if (is_visible(adapter, i))
                     m_visible.push_back(i);
 
+        const auto visible_nodes = m_coarse
+                                     ? m_coarse_nodes
+                                     : static_cast<u32>(m_visible.size());
+
         m_links_hidden = false;
         if constexpr (requires { adapter.link_count(); }) {
             const auto visible_links = static_cast<double>(
                                          adapter.link_count()) *
-                                       static_cast<double>(m_visible.size()) /
+                                       static_cast<double>(visible_nodes) /
                                        static_cast<double>(
                                          std::max(node_count, u32{ 1 }));
             m_links_hidden = visible_links >
@@ -530,6 +598,12 @@ events editor::show(const char* str_id, A& adapter) noexcept
           (m_canvas.max.y - m_canvas.min.y) / cell_pixels + 1.f);
         m_cells.resize(static_cast<sz>(m_cells_columns) * m_cells_rows);
         std::ranges::fill(m_cells, u8{ 0 });
+
+        if (m_coarse) {
+            draw_coarse(adapter);
+            if (m_mouse_enabled)
+                hover_coarse(adapter);
+        }
 
         // The selected nodes are drawn last to stay over the others.
         for (const auto i : m_visible)
@@ -701,8 +775,7 @@ void editor::draw_links(A& adapter) noexcept
     const auto draw = [&](const u32 index, const u32 out_node,
                           const u32 out_port, const u32 in_node,
                           const u32 in_port) noexcept {
-        const auto selected = std::ranges::find(m_selected_links, index) !=
-                              m_selected_links.end();
+        const auto selected = is_link_selected(index);
         const auto out_size = compact_size(adapter, out_node);
         const auto in_size  = compact_size(adapter, in_node);
 
@@ -774,10 +847,22 @@ void editor::draw_links(A& adapter) noexcept
     };
 
     if (m_index_used) {
-        for (const auto index : m_candidate_links) {
+        const auto draw_index = [&](const u32 index) noexcept {
             const auto& l = m_link_ends[index];
             draw(index, l.out_node, l.out_port, l.in_node, l.in_port);
-        }
+        };
+
+        const auto& r = m_link_cells;
+        for (auto y = r.y0; y <= r.y1; ++y)
+            for (auto x = r.x0; x <= r.x1; ++x) {
+                const auto c = y * m_index_columns + x;
+                for (auto i = m_index_link_start[c];
+                     i != m_index_link_start[c + 1]; ++i)
+                    draw_index(m_index_links[i]);
+            }
+
+        for (const auto l : m_long_links)
+            draw_index(l);
     } else {
         u32 link = 0;
         adapter.for_each_link([&](const u32 out_node, const u32 out_port,
@@ -795,6 +880,7 @@ void editor::build_index(A& adapter) noexcept
 
     m_index_dirty      = false;
     m_index_node_count = n;
+    ++m_index_version;
     m_index_extent     = ImVec2(0.f, 0.f);
 
     constexpr auto inf   = std::numeric_limits<float>::infinity();
@@ -911,46 +997,147 @@ bool editor::query_index(A& adapter) noexcept
       ImVec2(view_min.x - m_index_extent.x, view_min.y - m_index_extent.y),
       view_max);
 
-    // Over a quarter of the grid, the sort of the visible nodes would cost
-    // more than the walk of the whole graph.
-    const auto area = static_cast<u64>(nodes.x1 - nodes.x0 + 1u) *
-                      (nodes.y1 - nodes.y0 + 1u);
-    if (area * 4u > static_cast<u64>(m_index_columns) * m_index_rows)
-        return false;
+    // When every node is smaller than a pixel cell, the cells of the index
+    // are drawn without the list of the visible nodes.
+    m_coarse = m_index_extent.x * m_camera.zoom < cell_pixels and
+               m_index_extent.y * m_camera.zoom < cell_pixels;
 
-    for (auto y = nodes.y0; y <= nodes.y1; ++y)
-        for (auto x = nodes.x0; x <= nodes.x1; ++x) {
-            const auto c = y * m_index_columns + x;
-            for (auto i = m_index_node_start[c]; i != m_index_node_start[c + 1];
-                 ++i)
-                if (is_visible(adapter, m_index_nodes[i]))
-                    m_visible.push_back(m_index_nodes[i]);
+    if (m_coarse) {
+        m_coarse_cells = nodes;
+        m_coarse_nodes = 0;
+        for (auto y = nodes.y0; y <= nodes.y1; ++y) {
+            const auto row = y * m_index_columns;
+            m_coarse_nodes += m_index_node_start[row + nodes.x1 + 1u] -
+                              m_index_node_start[row + nodes.x0];
         }
+    } else {
+        // Over a quarter of the grid, the sort of the visible nodes would cost
+        // more than the walk of the whole graph.
+        const auto area = static_cast<u64>(nodes.x1 - nodes.x0 + 1u) *
+                          (nodes.y1 - nodes.y0 + 1u);
+        if (area * 4u > static_cast<u64>(m_index_columns) * m_index_rows)
+            return false;
 
-    // The drawing order of the nodes stays the order of the graph.
-    std::ranges::sort(m_visible);
+        for (auto y = nodes.y0; y <= nodes.y1; ++y)
+            for (auto x = nodes.x0; x <= nodes.x1; ++x) {
+                const auto c = y * m_index_columns + x;
+                for (auto i = m_index_node_start[c];
+                     i != m_index_node_start[c + 1]; ++i)
+                    if (is_visible(adapter, m_index_nodes[i]))
+                        m_visible.push_back(m_index_nodes[i]);
+            }
+
+        // The drawing order of the nodes stays the order of the graph.
+        std::ranges::sort(m_visible);
+    }
 
     // A short link stays in the rectangle of its two nodes, widened by the
     // tangents of its curve.
     const auto margin_x = m_index_reach + m_index_extent.x + link_tangent;
     const auto margin_y = m_index_reach + m_index_extent.y;
-    const auto links    = index_cells(
+    m_link_cells        = index_cells(
       ImVec2(view_min.x - margin_x, view_min.y - margin_y),
       ImVec2(view_max.x + margin_x, view_max.y + margin_y));
 
-    m_candidate_links.clear();
-    for (auto y = links.y0; y <= links.y1; ++y)
-        for (auto x = links.x0; x <= links.x1; ++x) {
-            const auto c = y * m_index_columns + x;
-            for (auto i = m_index_link_start[c]; i != m_index_link_start[c + 1];
-                 ++i)
-                m_candidate_links.push_back(m_index_links[i]);
-        }
-
-    for (const auto l : m_long_links)
-        m_candidate_links.push_back(l);
-
     return true;
+}
+
+template<graph_adapter A>
+void editor::draw_tiny_node(A&           adapter,
+                            const u32    node,
+                            const ImVec2 top_left) noexcept
+{
+    // Under a pixel cell, one rectangle by cell draws all the nodes it holds.
+    const auto selected = is_selected(node);
+    if (not mark_cell(top_left, selected))
+        return;
+
+    ImGui::GetWindowDrawList()->AddRectFilled(
+      top_left, ImVec2(top_left.x + cell_pixels, top_left.y + cell_pixels),
+      selected ? ImGui::GetColorU32(ImGuiCol_ButtonActive)
+               : title_color(adapter, node, false));
+}
+
+template<graph_adapter A>
+void editor::draw_coarse(A& adapter) noexcept
+{
+    // An index cell inside a pixel cell is drawn by its first node, and by its
+    // selected nodes: the others would mark the same pixel cell.
+    const auto  one_per_cell = m_index_cell * m_camera.zoom <= cell_pixels;
+    const auto& r            = m_coarse_cells;
+
+    const auto key = coarse_key{ .scrolling         = m_camera.scrolling,
+                                 .canvas_min        = m_canvas.min,
+                                 .canvas_max        = m_canvas.max,
+                                 .zoom              = m_camera.zoom,
+                                 .index_version     = m_index_version,
+                                 .selection_version = m_selection_version };
+
+    // A still view draws the rectangles of the previous walk: the walk reads
+    // the position of every node, millions for a flat simulation. The colors
+    // are read again, they follow the observations.
+    if (not m_coarse_valid or not same(key, m_coarse_key)) {
+        m_coarse_rects.clear();
+
+        for (auto y = r.y0; y <= r.y1; ++y)
+            for (auto x = r.x0; x <= r.x1; ++x) {
+                const auto c     = y * m_index_columns + x;
+                const auto begin = m_index_node_start[c];
+                const auto end   = m_index_node_start[c + 1];
+
+                for (auto i = begin; i != end; ++i) {
+                    const auto node     = m_index_nodes[i];
+                    const auto selected = is_selected(node);
+                    if (one_per_cell and i != begin and not selected)
+                        continue;
+
+                    const auto p = m_camera.to_screen(m_canvas.min,
+                                                      adapter.position(node));
+                    if (mark_cell(p, selected))
+                        m_coarse_rects.push_back(
+                          coarse_rect{ p, node, selected });
+                }
+            }
+
+        m_coarse_key   = key;
+        m_coarse_valid = true;
+    }
+
+    auto*      dl             = ImGui::GetWindowDrawList();
+    const auto selected_color = ImGui::GetColorU32(ImGuiCol_ButtonActive);
+    for (const auto& rc : m_coarse_rects)
+        dl->AddRectFilled(
+          rc.top_left,
+          ImVec2(rc.top_left.x + cell_pixels, rc.top_left.y + cell_pixels),
+          rc.selected ? selected_color : title_color(adapter, rc.node, false));
+}
+
+template<graph_adapter A>
+void editor::hover_coarse(A& adapter) noexcept
+{
+    const auto mouse = ImGui::GetIO().MousePos;
+    const auto world = to_world(mouse);
+    const auto cells = index_cells(
+      ImVec2(world.x - m_index_extent.x, world.y - m_index_extent.y), world);
+
+    for (auto y = cells.y0; y <= cells.y1; ++y)
+        for (auto x = cells.x0; x <= cells.x1; ++x) {
+            const auto c = y * m_index_columns + x;
+            for (auto i = m_index_node_start[c]; i != m_index_node_start[c + 1];
+                 ++i) {
+                const auto node = m_index_nodes[i];
+                const auto p    = m_camera.to_screen(m_canvas.min,
+                                                     adapter.position(node));
+                const auto s    = extent(adapter, node);
+                const auto q = ImVec2(p.x + std::max(s.x * m_camera.zoom, 1.f),
+                                      p.y + std::max(s.y * m_camera.zoom, 1.f));
+
+                // The last node drawn is over the others.
+                if (contains(rect<ImVec2>{ p, q }, mouse) and
+                    (not m_hovered_node or node > *m_hovered_node))
+                    m_hovered_node = node;
+            }
+        }
 }
 
 template<graph_adapter A>
@@ -1020,14 +1207,8 @@ void editor::draw_node(A& adapter, const u32 node) noexcept
                  ImGui::GetIO().MousePos))
         m_hovered_node = node;
 
-    // Under a pixel cell, one rectangle by cell draws all the nodes it holds.
-    if (screen.x < cell_pixels and screen.y < cell_pixels and
-        not node_selected) {
-        if (mark_cell(top_left))
-            ImGui::GetWindowDrawList()->AddRectFilled(
-              top_left,
-              ImVec2(top_left.x + cell_pixels, top_left.y + cell_pixels),
-              title_color(adapter, node, false));
+    if (screen.x < cell_pixels and screen.y < cell_pixels) {
+        draw_tiny_node(adapter, node, top_left);
         return;
     }
 
@@ -1181,8 +1362,7 @@ void editor::handle_mouse(A& adapter, events& ev) noexcept
                 select_node(*m_hovered_node, false);
             ImGui::OpenPopup(item_menu_id);
         } else if (m_hovered_link) {
-            if (std::ranges::find(m_selected_links, *m_hovered_link) ==
-                m_selected_links.end())
+            if (not is_link_selected(*m_hovered_link))
                 select_link(*m_hovered_link, false);
             ImGui::OpenPopup(item_menu_id);
         }
