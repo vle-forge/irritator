@@ -6,7 +6,10 @@
 #include <irritator/modeling-helpers.hpp>
 #include <irritator/modeling.hpp>
 
+#include <algorithm>
 #include <charconv>
+#include <cmath>
+#include <limits>
 
 namespace irt {
 
@@ -111,14 +114,32 @@ status graph_observer::init(project& pj, const modeling& mod) noexcept
 
 void graph_observer::update(const project& pj) noexcept
 {
-    if (values.size() == observers.size()) {
-        for (sz i = 0, e = observers.size(); i < e; ++i) {
-            const auto  obs_id = observers[i];
-            const auto* obs    = pj.sim.observers.try_to_get(obs_id);
+    if (values.size() != observers.size())
+        return;
 
-            if (obs)
-                values[i] = obs->last_value();
+    // The vertices without observer keep their zero out of the range.
+    auto min = std::numeric_limits<real>::infinity();
+    auto max = -std::numeric_limits<real>::infinity();
+
+    for (sz i = 0, e = observers.size(); i < e; ++i) {
+        const auto  obs_id = observers[i];
+        const auto* obs    = pj.sim.observers.try_to_get(obs_id);
+
+        if (obs) {
+            values[i] = obs->last_value();
+            if (std::isfinite(values[i])) {
+                min = std::min(min, values[i]);
+                max = std::max(max, values[i]);
+            }
         }
+    }
+
+    if (min <= max) {
+        m_value_min = min;
+        m_value_max = max;
+    } else {
+        m_value_min = zero;
+        m_value_max = zero;
     }
 }
 

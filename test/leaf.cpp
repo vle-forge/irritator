@@ -611,6 +611,38 @@ int main()
             });
         });
 
+        // A graph observer of the s of the cells of one type: the
+        // continuous values set the range of its colors.
+        irt::unique_id_path leaf_path;
+        leaf_path.emplace_back("leaf");
+        irt::unique_id_path leaf_tn_path;
+        leaf_tn_path.emplace_back("root");
+        leaf_tn_path.emplace_back("leaf");
+        const auto leaf_tn = pj->get_tn_id(leaf_tn_path);
+        expect(fatal(irt::is_defined(leaf_tn)));
+        expect(fatal(leaf_tn != pj->tn_head()));
+
+        auto observed = std::optional<
+          std::pair<irt::tree_node_id, irt::model_id>>{};
+        for (int k = 0; k < 16 and not observed; ++k) {
+            irt::unique_id_path path = leaf_path;
+            path.emplace_back(fmt::format("{}", k));
+            path.emplace_back("s");
+            if (const auto mdl = pj->get_model_path(path))
+                observed = *mdl;
+        }
+        expect(fatal(observed.has_value()));
+
+        expect(fatal(pj->graph_observers.can_alloc(1) or
+                     pj->graph_observers.grow<3, 2>(8)));
+        auto& graph_obs     = pj->alloc_graph_observer();
+        graph_obs.parent_id = leaf_tn;
+        graph_obs.tn_id     = observed->first;
+        graph_obs.mdl_id    = observed->second;
+        graph_obs.compo_id  = pj->tree_nodes.try_to_get(observed->first)->id;
+        pj->tree_nodes.try_to_get(leaf_tn)->graph_observer_ids.emplace_back(
+          pj->graph_observers.get_id(graph_obs));
+
         pj->sim.limits.set_bound(irt::time_domain::zero,
                                  irt::time_domain::from_real(6.0));
         expect(fatal(pj->simulation_init(mod).has_value()));
@@ -630,6 +662,47 @@ int main()
                       .states[w.exec.current_state]
                       .is_terminal();
         }
+
+        {
+            graph_obs.update(*pj);
+
+            auto min = std::numeric_limits<irt::real>::infinity();
+            auto max = -std::numeric_limits<irt::real>::infinity();
+            for (const auto id : graph_obs.observers)
+                if (const auto* o = pj->sim.observers.try_to_get(id)) {
+                    min = std::min(min, o->last_value());
+                    max = std::max(max, o->last_value());
+                }
+
+            const auto [lo, hi] = graph_obs.color_range();
+            expect(eq(lo, min) and eq(hi, max)) << lo << min << hi << max;
+            expect(lt(lo, hi));
+
+            graph_obs.auto_scale            = false;
+            graph_obs.scale_min             = 0.f;
+            graph_obs.scale_max             = 15.f;
+            const auto [fixed_lo, fixed_hi] = graph_obs.color_range();
+            expect(eq(fixed_lo, 0.0) and eq(fixed_hi, 15.0));
+        }
+
+        // The project keeps the scale of its graph observer.
+        graph_obs.color_map = 2;
+        mod.ids.read([&](const auto& ids, auto) {
+            mod.files.read([&](const auto& fs, auto) {
+                expect(fatal(pj->save(fs, ids).has_value()));
+
+                irt::project copy;
+                copy.project_file = pj->project_file;
+                expect(fatal(copy.load(fs, ids).has_value()));
+                expect(fatal(eq(copy.graph_observers.size(), 1u)));
+
+                for (const auto& g : copy.graph_observers) {
+                    expect(not g.auto_scale);
+                    expect(eq(g.scale_min, 0.f) and eq(g.scale_max, 15.f));
+                    expect(eq(g.color_map, 2));
+                }
+            });
+        });
 
         const auto model_of = [&](const char* name) -> const irt::model& {
             irt::unique_id_path path;

@@ -61,8 +61,7 @@ struct graph_editor::view {
         if (i >= values.size())
             return ImGui::GetColorU32(ImGuiCol_TitleBg);
 
-        const auto m = static_cast<double>(obs->scale_min);
-        const auto M = static_cast<double>(obs->scale_max);
+        const auto [m, M] = obs->color_range();
         const auto t = M > m ? std::clamp((values[i] - m) / (M - m), 0.0, 1.0)
                              : 0.0;
 
