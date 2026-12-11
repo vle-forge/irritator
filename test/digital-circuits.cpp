@@ -675,6 +675,23 @@ private:
 
 /** Reads every component of the directory @c dir and returns the bench stored
  * in @c file. */
+/** The program, loaded from the address 0 of the memory @a ram, keeps its
+ * bytes: its variables live elsewhere. */
+bool program_is_intact(const irt::project&      pj,
+                       const irt::model_id      ram,
+                       std::span<const irt::u8> program) noexcept
+{
+    const auto* mdl = pj.sim.models.try_to_get(ram);
+    if (not mdl or mdl->type != irt::dynamics_type::logical_memory)
+        return false;
+
+    const auto* bank = pj.sim.memories.try_to_get(
+      irt::get_dyn<irt::logical_memory>(*mdl).id);
+
+    return bank and
+           std::equal(program.begin(), program.end(), bank->bytes.begin());
+}
+
 bench load_bench(irt::modeling&         mod,
                  const std::string_view dir,
                  const std::string_view file,
@@ -2697,6 +2714,7 @@ int main(int argc, const char* argv[])
         expect(fatal(eq(values.size(), 16u)));
         expect(eq(values[0], 0x01) and eq(values[1], 0x02) and
                eq(values[2], 0x03) and eq(values[3], 0x05));
+        expect(program_is_intact(*demo, numbers.mdl_id, demo_program()));
     };
 
     // The editor initializes the project when it opens it, and its player
@@ -2765,6 +2783,7 @@ int main(int argc, const char* argv[])
             drawn = drawn and values[static_cast<std::size_t>(i)] == color;
         }
         expect(drawn);
+        expect(program_is_intact(pj, ram->second, screen_program()));
     };
 
     "alu-8-bits-survives-a-round-trip-through-irt-files"_test = [] {
