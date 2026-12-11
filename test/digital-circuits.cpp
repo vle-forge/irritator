@@ -2661,6 +2661,42 @@ int main(int argc, const char* argv[])
         expect(eq(screen.address, screen_address));
         expect(eq(screen.rows, screen_size));
         expect(eq(screen.cols, screen_size));
+
+        // The project of the demonstration draws its numbers, after a long
+        // enough simulation.
+        auto demo = mod.ids.read([&](const auto& ids, auto) {
+            return mod.files.read([&](const auto& fs, auto) {
+                irt::file_path_id file = irt::undefined<irt::file_path_id>();
+                for (const auto& f : fs.file_paths)
+                    if (f.path.sv() == demo_project_file)
+                        file = fs.file_paths.get_id(f);
+
+                return irt::project::load(fs, ids, file);
+            });
+        });
+        expect(fatal(demo.has_value()));
+        expect(fatal(eq(demo->memory_observers.size(), 1u)));
+        auto& numbers = *demo->memory_observers.begin();
+        expect(eq(numbers.address, demo_address));
+        expect(eq(numbers.rows, demo_rows));
+        expect(eq(numbers.cols, demo_columns));
+        expect(eq(numbers.scale_max, 255.f));
+        expect(irt::time_domain::to_real(demo->sim.limits.end()) >= 1e6);
+
+        demo->sim.limits.set_bound(0_t, irt::time_domain::from_real(5000.0));
+        expect(fatal(demo->simulation_init(mod).has_value()));
+        auto run = irt::status{ irt::success() };
+        do {
+            run = demo->sim.run();
+        } while (run and not demo->sim.current_time_expired());
+        expect(fatal(run.has_value()));
+
+        expect(fatal(numbers.init(*demo).has_value()));
+        numbers.update(*demo);
+        const auto values = numbers.get_values();
+        expect(fatal(eq(values.size(), 16u)));
+        expect(eq(values[0], 0x01) and eq(values[1], 0x02) and
+               eq(values[2], 0x03) and eq(values[3], 0x05));
     };
 
     // The editor initializes the project when it opens it, and its player

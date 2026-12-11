@@ -545,6 +545,16 @@ bench make_cpu_bench(irt::component_access&   ids,
 /** The name of the file of the demonstration program, next to its memory. */
 constexpr std::string_view demo_program_file = "6502-demo.bin";
 
+/** The numbers of the demonstration program: @c demo_rows lines of
+ * @c demo_columns bytes from @c demo_address. */
+constexpr irt::u16 demo_address = 0x0300;
+constexpr int      demo_rows    = 2;
+constexpr int      demo_columns = 8;
+
+/** The name of the project whose memory observer draws the numbers of the
+ * demonstration program. */
+constexpr std::string_view demo_project_file = "cpu-demo.pirt";
+
 /** The demonstration program, from the address 0: the Fibonacci numbers in
  * decimal, stored from $0300 until they pass 99, then again. X counts the
  * numbers. */
@@ -568,8 +578,9 @@ std::span<const irt::u8> screen_program() noexcept;
 /** Writes the components of the 6502 in @c dir/digital, to open them as the
  * system components of the graphical interface: the parts of the CPU, a
  * bench of the ALU, a bench of a CPU whose memory reads the demonstration
- * program from @c demo_program_file, and a bench of a CPU which draws with
- * the screen program, opened by the project @c screen_project_file. */
+ * program from @c demo_program_file, opened by the project
+ * @c demo_project_file, and a bench of a CPU which draws with the screen
+ * program, opened by the project @c screen_project_file. */
 irt::status generate(std::string_view dir) noexcept;
 
 } // namespace irt::digital
