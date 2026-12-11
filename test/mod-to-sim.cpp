@@ -844,11 +844,34 @@ int main()
               ids.components[id].id.generic_id);
             auto& cst = gen.alloc(irt::dynamics_type::constant);
             gen.children_names[gen.children.get_id(cst)] = "c";
+            ids.components[id].name                      = "compo";
+            return id;
+        });
+
+        constexpr irt::color red     = { 1.f, 0.f, 0.f, 1.f };
+        const auto           colored = mod.ids.write([&](auto& ids) {
+            const auto id            = ids.alloc_generic_component();
+            ids.components[id].name  = "colored";
+            ids.component_colors[id] = red;
             return id;
         });
 
         expect(fatal(
           irt::save_component(mod, *dir, compo, "compo.irt").has_value()));
+        expect(fatal(
+          irt::save_component(mod, *dir, colored, "colored.irt").has_value()));
+
+        mod.ids.read([&](const auto& ids, auto) {
+            expect(ids.component_colors[compo] ==
+                   irt::component_color("compo"));
+            expect(ids.component_colors[colored] == red);
+        });
+
+        expect(irt::component_color("compo") == irt::component_color("compo"));
+        expect(irt::component_color("compo") !=
+               irt::component_color("colored"));
+        for (const auto v : irt::component_color("compo"))
+            expect(v >= 0.f and v <= 1.f);
 
         const irt::u8 bytes[] = { 1u, 2u, 3u, 255u };
         const auto    bin     = mod.files.write([&](auto& fs) {
@@ -885,7 +908,13 @@ int main()
           fatal(irt::make_registred_dir(other, "temp", temp.sv()).has_value()));
         expect(fatal(other.fill_components().has_value()));
         other.ids.read([&](const auto& ids, auto) {
-            expect(eq(ids.generic_components.ssize(), 1));
+            expect(eq(ids.generic_components.ssize(), 2));
+
+            for (const auto id : ids)
+                expect(ids.component_colors[id] ==
+                       (ids.components[id].name.sv() == "colored"
+                          ? red
+                          : irt::component_color("compo")));
         });
     };
 

@@ -221,7 +221,13 @@ expected<dir_path_id> make_dir(modeling&         mod,
                                registred_path_id reg,
                                std::string_view  name) noexcept;
 
-/// Saves the component @a id in a new file @a file of @a dir.
+/// A light color of hue taken from a hash of @a name: the same name always gets
+/// the same color, and two names rarely get close ones.
+color component_color(std::string_view name) noexcept;
+
+/// Saves the component @a id in a new file @a file of @a dir. A component still
+/// in the default white gets the component_color() of its file name without
+/// extension: the generated components often keep a default name.
 expected<file_path_id> save_component(modeling&        mod,
                                       dir_path_id      dir,
                                       component_id     id,

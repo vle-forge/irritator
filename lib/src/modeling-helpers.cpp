@@ -56,6 +56,41 @@ expected<dir_path_id> make_dir(modeling&               mod,
     });
 }
 
+color component_color(const std::string_view name) noexcept
+{
+    // FNV-1a: stable across platforms and runs, unlike std::hash.
+    u64 hash = 14695981039346656037u;
+    for (const auto c : name) {
+        hash ^= static_cast<u8>(c);
+        hash *= 1099511628211u;
+    }
+
+    constexpr float saturation = 0.45f;
+    constexpr float value      = 0.9f;
+
+    const auto h = static_cast<float>(hash % 3600u) / 600.f;
+    const auto i = static_cast<int>(h);
+    const auto f = h - static_cast<float>(i);
+    const auto p = value * (1.f - saturation);
+    const auto q = value * (1.f - saturation * f);
+    const auto t = value * (1.f - saturation * (1.f - f));
+
+    switch (i) {
+    case 0:
+        return { value, t, p, 1.f };
+    case 1:
+        return { q, value, p, 1.f };
+    case 2:
+        return { p, value, t, 1.f };
+    case 3:
+        return { p, q, value, 1.f };
+    case 4:
+        return { t, p, value, 1.f };
+    default:
+        return { value, p, q, 1.f };
+    }
+}
+
 expected<file_path_id> save_component(modeling&              mod,
                                       const dir_path_id      dir,
                                       const component_id     id,
@@ -70,6 +105,11 @@ expected<file_path_id> save_component(modeling&              mod,
 
     return mod.ids.write([&](auto& ids) -> expected<file_path_id> {
         ids.component_file_paths[id].file = file_id;
+
+        constexpr color white = { 1.f, 1.f, 1.f, 1.f };
+        if (ids.component_colors[id] == white)
+            ids.component_colors[id] = component_color(
+              file.substr(0, file.rfind('.')));
 
         irt_check(mod.files.read(
           [&](const auto& fs, auto) { return mod.save(ids, fs, id); }));
