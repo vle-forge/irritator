@@ -1772,6 +1772,10 @@ public:
     bool          init() noexcept;
     show_result_t show() noexcept;
 
+    /// A simulation plays, or a task of a project has a result to show: the
+    /// main loop draws every frame instead of waiting for an event.
+    bool needs_frames() const noexcept;
+
     /// Helper function to add a @c task into a @c ordered_task_list. The task
     /// list used depends on the @c get_index of the @c project_id.
     ///
