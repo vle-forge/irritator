@@ -14,6 +14,7 @@
 #include "imgui.h"
 #include "imgui_impl_dx12.h"
 #include "imgui_impl_win32.h"
+#include "imgui_internal.h"
 #include <d3d12.h>
 #include <dxgi1_4.h>
 #include <tchar.h>
@@ -21,6 +22,13 @@
 #define WIN32_LEAN_AND_MEAN
 #include <wchar.h>
 #include <windows.h>
+
+#include <chrono>
+
+// Older SDKs (before Windows 10 1803) do not define it.
+#ifndef CREATE_WAITABLE_TIMER_HIGH_RESOLUTION
+#define CREATE_WAITABLE_TIMER_HIGH_RESOLUTION 0x00000002
+#endif
 
 #ifdef _DEBUG
 #define DX12_ENABLE_DEBUG_LAYER
@@ -432,9 +440,50 @@ int main(int, char**)
         bool   show_another_window = false;
         ImVec4 clear_color         = ImVec4(0.45f, 0.55f, 0.60f, 1.00f);
 
+        // A present synchronized with the screen can stall the other
+        // applications drawing on the GPU, a video in a browser stutters. The
+        // loop paces itself on the refresh rate instead. IRT_VSYNC brings the
+        // synchronization back.
+        const bool vsync = ::GetEnvironmentVariableW(L"IRT_VSYNC", nullptr, 0) >
+                           0;
+
+        DEVMODEW mode{};
+        mode.dmSize              = sizeof(mode);
+        const DWORD refresh_hz   = ::EnumDisplaySettingsW(
+                                   nullptr, ENUM_CURRENT_SETTINGS, &mode) and
+                                     mode.dmDisplayFrequency > 1
+                                     ? mode.dmDisplayFrequency
+                                     : 60;
+        const auto  frame_period = std::chrono::duration_cast<
+           std::chrono::steady_clock::duration>(
+          std::chrono::duration<double>(1.0 / refresh_hz));
+
+        // Sleep() follows the system tick of about 15 ms, as long as a frame
+        // at 60 Hz: a high resolution timer keeps the pace.
+        HANDLE frame_timer = ::CreateWaitableTimerExW(
+          nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+          TIMER_ALL_ACCESS);
+        if (frame_timer == nullptr)
+            frame_timer = ::CreateWaitableTimerExW(nullptr, nullptr, 0,
+                                                   TIMER_ALL_ACCESS);
+
+        // Drawing at the refresh rate when nothing moves wastes the CPU and
+        // the GPU. Idle, the loop waits for a message, and draws at least every
+        // idle_timeout_ms for the tasks which end without message. ImGui needs
+        // a few frames after an event to settle its hover and its animations.
+        constexpr DWORD idle_timeout_ms           = 100;
+        constexpr int   active_frames_after_input = 30;
+        int             active_frames             = active_frames_after_input;
+
+        auto next_frame = std::chrono::steady_clock::now();
+
         // Main loop
         bool done = false;
         while (!done) {
+            if (active_frames == 0 and not app.needs_frames())
+                ::MsgWaitForMultipleObjects(0, nullptr, FALSE, idle_timeout_ms,
+                                            QS_ALLINPUT);
+
             // Poll and handle messages (inputs, window resize, etc.)
             // See the WndProc() function below for our to dispatch events to
             // the Win32 backend.
@@ -447,6 +496,11 @@ int main(int, char**)
             }
             if (done)
                 break;
+
+            if (ImGui::GetCurrentContext()->InputEventsQueue.Size > 0)
+                active_frames = active_frames_after_input;
+            else if (active_frames > 0)
+                --active_frames;
 
             // Handle window screen locked
             if ((g_SwapChainOccluded &&
@@ -581,16 +635,38 @@ int main(int, char**)
             }
 
             // Present
-            HRESULT hr = g_pSwapChain->Present(1, 0); // Present with vsync
-            // HRESULT hr = g_pSwapChain->Present(0, 0); // Present without
-            // vsync
+            // Without timer, the vsync is the only pace left.
+            const bool synchronized = vsync or frame_timer == nullptr;
+            HRESULT    hr = g_pSwapChain->Present(synchronized ? 1 : 0, 0);
             g_SwapChainOccluded = (hr == DXGI_STATUS_OCCLUDED);
 
             UINT64 fenceValue = g_fenceLastSignaledValue + 1;
             g_pd3dCommandQueue->Signal(g_fence, fenceValue);
             g_fenceLastSignaledValue = fenceValue;
             frameCtx->FenceValue     = fenceValue;
+
+            if (not synchronized) {
+                next_frame += frame_period;
+                const auto now = std::chrono::steady_clock::now();
+                if (next_frame > now) {
+                    // A negative due time is relative, in units of 100 ns.
+                    LARGE_INTEGER due;
+                    due.QuadPart = -std::chrono::duration_cast<
+                                      std::chrono::duration<
+                                        LONGLONG, std::ratio<1, 10'000'000>>>(
+                                      next_frame - now)
+                                      .count();
+                    if (::SetWaitableTimer(frame_timer, &due, 0, nullptr,
+                                           nullptr, FALSE))
+                        ::WaitForSingleObject(frame_timer, INFINITE);
+                } else {
+                    next_frame = now;
+                }
+            }
         }
+
+        if (frame_timer != nullptr)
+            ::CloseHandle(frame_timer);
     }
 
     WaitForLastSubmittedFrame();
