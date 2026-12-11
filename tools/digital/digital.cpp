@@ -1867,6 +1867,8 @@ bench make_cpu_bench(irt::component_access&   ids,
 
 namespace {
 
+// The variables live after the program, which starts at the address 0 of the
+// same memory: $40 points the numbers, $42 and $43 are the last two.
 constexpr std::array<irt::u8, 0x3e> fibonacci_program = [] {
     std::array<irt::u8, 0x3e> bytes{};
     const auto put = [&](const int address, std::initializer_list<irt::u8> b) {
@@ -1877,28 +1879,28 @@ constexpr std::array<irt::u8, 0x3e> fibonacci_program = [] {
     put(0x0002, { 0x9a });             // TXS
     put(0x0003, { 0xf8 });             // SED
     put(0x0004, { 0xa9, 0x00 });       // LDA #$00
-    put(0x0006, { 0x85, 0x10 });       // STA $10
+    put(0x0006, { 0x85, 0x40 });       // STA $40
     put(0x0008, { 0xa9, 0x03 });       // LDA #$03
-    put(0x000a, { 0x85, 0x11 });       // STA $11: ($10) = $0300
+    put(0x000a, { 0x85, 0x41 });       // STA $41: ($40) = $0300
     put(0x000c, { 0xa9, 0x00 });       // LDA #$00
-    put(0x000e, { 0x85, 0x12 });       // STA $12
+    put(0x000e, { 0x85, 0x42 });       // STA $42
     put(0x0010, { 0xa9, 0x01 });       // LDA #$01
-    put(0x0012, { 0x85, 0x13 });       // STA $13
+    put(0x0012, { 0x85, 0x43 });       // STA $43
     put(0x0014, { 0xa0, 0x00 });       // LDY #$00
     put(0x0016, { 0x20, 0x30, 0x00 }); // JSR $0030
     put(0x0019, { 0xb0, 0xe9 });       // BCS $0004: beyond 99
-    put(0x001b, { 0x91, 0x10 });       // STA ($10),Y
+    put(0x001b, { 0x91, 0x40 });       // STA ($40),Y
     put(0x001d, { 0xc8 });             // INY
     put(0x001e, { 0xe8 });             // INX
     put(0x001f, { 0x4c, 0x16, 0x00 }); // JMP $0016
     put(0x0030, { 0x18 });             // CLC
-    put(0x0031, { 0xa5, 0x12 });       // LDA $12
-    put(0x0033, { 0x65, 0x13 });       // ADC $13: the next number
+    put(0x0031, { 0xa5, 0x42 });       // LDA $42
+    put(0x0033, { 0x65, 0x43 });       // ADC $43: the next number
     put(0x0035, { 0x48 });             // PHA
-    put(0x0036, { 0xa5, 0x13 });       // LDA $13
-    put(0x0038, { 0x85, 0x12 });       // STA $12
+    put(0x0036, { 0xa5, 0x43 });       // LDA $43
+    put(0x0038, { 0x85, 0x42 });       // STA $42
     put(0x003a, { 0x68 });             // PLA
-    put(0x003b, { 0x85, 0x13 });       // STA $13
+    put(0x003b, { 0x85, 0x43 });       // STA $43
     put(0x003d, { 0x60 });             // RTS
 
     return bytes;
@@ -1957,16 +1959,25 @@ std::span<const irt::u8> demo_program() noexcept { return fibonacci_program; }
 
 std::span<const irt::u8> screen_program() noexcept { return pattern_program; }
 
+struct memory_area {
+    std::string_view name;
+    irt::u16         address;
+    int              rows;
+    int              cols;
+    float            scale_max;
+};
+
 /** The project of the bench @a bench_id whose memory observer draws the
- * screen of the CPU. */
-static irt::status save_screen_project(
-  irt::modeling&          mod,
-  const irt::dir_path_id  dir_id,
-  const irt::component_id bench_id) noexcept
+ * @a area of the memory of the CPU. */
+static irt::status save_memory_project(irt::modeling&          mod,
+                                       const irt::dir_path_id  dir_id,
+                                       const std::string_view  file,
+                                       const irt::component_id bench_id,
+                                       const memory_area&      area) noexcept
 {
     const auto saved = irt::save_project(
-      mod, dir_id, screen_project_file, bench_id, irt::time{ 1e6 },
-      [](irt::project& pj) -> irt::status {
+      mod, dir_id, file, bench_id, irt::time{ 1e6 },
+      [&](irt::project& pj) -> irt::status {
           irt::unique_id_path path;
           path.emplace_back("circuit");
           path.emplace_back("memory");
@@ -1978,13 +1989,14 @@ static irt::status save_screen_project(
           if (not pj.memory_observers.reserve(1))
               return irt::make_error(irt::project_errc::memory_error);
 
-          auto& screen   = pj.alloc_memory_observer();
-          screen.name    = "screen";
-          screen.tn_id   = ram->first;
-          screen.mdl_id  = ram->second;
-          screen.address = screen_address;
-          screen.rows    = screen_size;
-          screen.cols    = screen_size;
+          auto& mem     = pj.alloc_memory_observer();
+          mem.name      = area.name;
+          mem.tn_id     = ram->first;
+          mem.mdl_id    = ram->second;
+          mem.address   = area.address;
+          mem.rows      = area.rows;
+          mem.cols      = area.cols;
+          mem.scale_max = area.scale_max;
           return irt::success();
       });
 
@@ -2069,7 +2081,21 @@ irt::status generate(const std::string_view dir) noexcept
                               { compo[15], "cpu-screen.irt" },
                               { compo[16], "cpu-screen-bench.irt" } }));
 
-    return save_screen_project(mod, dir_id, compo[16]);
+    // The demonstration writes its numbers in decimal, a digit by nibble: 89
+    // is the byte 0x89.
+    irt_check(save_memory_project(mod, dir_id, demo_project_file, compo[13],
+                                  { .name      = "fibonacci",
+                                    .address   = demo_address,
+                                    .rows      = demo_rows,
+                                    .cols      = demo_columns,
+                                    .scale_max = 255.f }));
+
+    return save_memory_project(mod, dir_id, screen_project_file, compo[16],
+                               { .name      = "screen",
+                                 .address   = screen_address,
+                                 .rows      = screen_size,
+                                 .cols      = screen_size,
+                                 .scale_max = 15.f });
 }
 
 } // namespace irt::digital
