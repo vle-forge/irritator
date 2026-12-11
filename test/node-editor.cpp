@@ -364,6 +364,37 @@ int main()
                         a.milliseconds, b.milliseconds);
         }
 
+        // During a move, the stale index is not used: the moved graph is
+        // drawn as without index, during and after the move.
+        {
+            irt::node_editor::editor indexed;
+            irt::node_editor::editor linear;
+            indexed.indexed = true;
+            indexed.look_at(g.positions[n / 2u], 1.f);
+            linear.look_at(g.positions[n / 2u], 1.f);
+            (void)draw_frame(indexed, g);
+            (void)draw_frame(linear, g);
+
+            const auto shift = [&](const float dx) noexcept {
+                for (auto& p : g.positions)
+                    p.x += dx;
+            };
+
+            for (int frame = 0; frame != 3; ++frame) {
+                shift(150.f);
+                indexed.positions_moving();
+                const auto a = draw_frame(indexed, g);
+                const auto b = draw_frame(linear, g);
+                expect(eq(a.vertices, b.vertices)) << "frame" << frame;
+            }
+
+            indexed.positions_changed();
+            const auto a = draw_frame(indexed, g);
+            const auto b = draw_frame(linear, g);
+            expect(eq(a.vertices, b.vertices));
+            shift(-450.f);
+        }
+
         // A wheel tick zooms by 10 %, and Ctrl doubles the zoom.
         {
             irt::node_editor::editor wheel;

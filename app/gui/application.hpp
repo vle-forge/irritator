@@ -444,6 +444,10 @@ private:
 
     void build(const graph& g) noexcept;
 
+    /// The rotated positions of the vertices, without the rebuild of the
+    /// vertices and edges.
+    void project(const graph& g) noexcept;
+
     /** @return true if the user asks to clone the display in a window. */
     bool show_canvas(application&          app,
                      const graph&          g,

@@ -21,7 +21,8 @@ struct graph_editor::view {
     graph_editor&         ed;
     const graph&          g;
     const graph_observer* obs;
-    std::span<const real> values;
+    std::span<const real>         values;
+    mutable component_color_cache colors;
 
     u32 index(const u32 node) const noexcept
     {
@@ -40,6 +41,11 @@ struct graph_editor::view {
         return std::max(g.node_areas[index(node)], 1e-3f);
     }
 
+    u32 link_count() const noexcept
+    {
+        return static_cast<u32>(ed.m_edges.size());
+    }
+
     bool directed() const noexcept
     {
         return g.flags[graph::option_flags::directed];
@@ -50,7 +56,7 @@ struct graph_editor::view {
         const auto i = index(node);
 
         if (not obs)
-            return get_component_u32color(app, g.node_components[i]);
+            return colors.get(app, g.node_components[i]);
 
         if (i >= values.size())
             return ImGui::GetColorU32(ImGuiCol_TitleBg);
@@ -136,15 +142,7 @@ void graph_editor::build(const graph& g) noexcept
                                                   (min[1] + max[1]) / 2.f,
                                                   (min[2] + max[2]) / 2.f });
 
-    m_positions.resize(m_nodes.size());
-    for (u32 n = 0, e = static_cast<u32>(m_nodes.size()); n != e; ++n) {
-        const auto  i    = get_index(m_nodes[n]);
-        const auto& p    = g.node_positions[i];
-        const auto  half = g.node_areas[i] / 2.f;
-        const auto  r    = m_proj.compute(p[0] + half, p[1] + half, p[2]);
-
-        m_positions[n] = ImVec2(r[0] - half, r[1] - half);
-    }
+    project(g);
 
     m_edges.clear();
     for (const auto id : g.edges) {
@@ -156,6 +154,20 @@ void graph_editor::build(const graph& g) noexcept
     }
 
     m_dirty = false;
+    m_editor.positions_changed();
+}
+
+void graph_editor::project(const graph& g) noexcept
+{
+    m_positions.resize(m_nodes.size());
+    for (u32 n = 0, e = static_cast<u32>(m_nodes.size()); n != e; ++n) {
+        const auto  i    = get_index(m_nodes[n]);
+        const auto& p    = g.node_positions[i];
+        const auto  half = g.node_areas[i] / 2.f;
+        const auto  r    = m_proj.compute(p[0] + half, p[1] + half, p[2]);
+
+        m_positions[n] = ImVec2(r[0] - half, r[1] - half);
+    }
 }
 
 bool graph_editor::show_canvas(application&          app,
@@ -178,8 +190,8 @@ bool graph_editor::show_canvas(application&          app,
                    .ed     = *this,
                    .g      = g,
                    .obs    = obs,
-                   .values = obs ? obs->get_values()
-                                 : std::span<const real>{} };
+                   .values = obs ? obs->get_values() : std::span<const real>{},
+                   .colors = {} };
     (void)m_editor.show("graph-observation", v);
 
     if (obs)
@@ -198,10 +210,12 @@ bool graph_editor::show_canvas(application&          app,
             angles[0] += io.MouseDelta.y * 0.01f;
             angles[1] += io.MouseDelta.x * 0.01f;
             m_proj.update_matrices(angles, m_proj.center());
-            m_dirty = true;
+            project(g);
+            m_editor.positions_moving();
         }
 
         if (ImGui::IsMouseReleased(ImGuiMouseButton_Right)) {
+            m_editor.positions_changed();
             // The delta is null below the drag threshold of ImGui.
             const auto delta = ImGui::GetMouseDragDelta(ImGuiMouseButton_Right);
             if (delta.x == 0.f and delta.y == 0.f)
@@ -217,7 +231,8 @@ bool graph_editor::show_canvas(application&          app,
 
         if (ImGui::MenuItem("Reset rotation")) {
             m_proj.update_matrices({ 0.f, 0.f, 0.f }, m_proj.center());
-            m_dirty = true;
+            project(g);
+            m_editor.positions_changed();
             m_editor.request_fit();
         }
 

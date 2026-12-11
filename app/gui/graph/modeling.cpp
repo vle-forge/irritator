@@ -228,10 +228,11 @@ bool graph_component_editor_data::show_graph(application& app,
             angles[1] += io.MouseDelta.x * 0.01f;
             m_proj.update_matrices(angles, m_proj.center());
             std::ranges::fill(m_position_ids, undefined<graph_node_id>());
-            m_editor.positions_changed();
+            m_editor.positions_moving();
         }
 
         if (ImGui::IsMouseReleased(ImGuiMouseButton_Right)) {
+            m_editor.positions_changed();
             // The delta is null below the drag threshold of ImGui.
             const auto delta = ImGui::GetMouseDragDelta(ImGuiMouseButton_Right);
             if (delta.x == 0.f and delta.y == 0.f)
