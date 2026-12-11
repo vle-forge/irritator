@@ -44,6 +44,7 @@ struct graph_component_editor_data::view {
     application&                 app;
     graph_component_editor_data& ed;
     graph_component&             data;
+    mutable component_color_cache colors;
 
     graph_node_id id(const u32 node) const noexcept { return ed.m_nodes[node]; }
 
@@ -73,6 +74,11 @@ struct graph_component_editor_data::view {
         return std::max(data.g.node_areas[get_index(id(node))], 1e-3f);
     }
 
+    u32 link_count() const noexcept
+    {
+        return static_cast<u32>(ed.m_edges.size());
+    }
+
     bool directed() const noexcept
     {
         return data.g.flags[graph::option_flags::directed];
@@ -80,8 +86,7 @@ struct graph_component_editor_data::view {
 
     ImU32 title_color(const u32 node, const bool /*selected*/) const noexcept
     {
-        return get_component_u32color(
-          app, data.g.node_components[get_index(id(node))]);
+        return colors.get(app, data.g.node_components[get_index(id(node))]);
     }
 
     std::string_view title(const u32 node) const noexcept
@@ -182,6 +187,8 @@ void graph_component_editor_data::build_graph(
 
     if (m_edges.size() != old_size)
         m_editor.clear_selection();
+
+    m_editor.positions_changed();
 }
 
 bool graph_component_editor_data::show_graph(application& app,
@@ -190,9 +197,10 @@ bool graph_component_editor_data::show_graph(application& app,
 {
     auto update = 0;
 
-    build_graph(data);
+    if (std::exchange(m_graph_changed, false))
+        build_graph(data);
 
-    auto       v  = view{ .app = app, .ed = *this, .data = data };
+    auto       v  = view{ .app = app, .ed = *this, .data = data, .colors = {} };
     const auto ev = m_editor.show("graph-editor", v);
 
     selected_nodes.clear();
@@ -724,6 +732,7 @@ graph_component_editor_data::graph_component_editor_data(
     // The vertices have a unit area: the layouts place them in a small world.
     m_editor.min_zoom = 0.01f;
     m_editor.max_zoom = 1000.f;
+    m_editor.indexed  = true;
 }
 
 bool graph_component_editor_data::show(component_editor& ed,
@@ -737,6 +746,7 @@ bool graph_component_editor_data::show(component_editor& ed,
         const auto t_l = m_graph.top_left_limit;
         const auto b_r = m_graph.bottom_right_limit;
         m_graph        = *new_graph_opt;
+        m_graph_changed = true;
 
         // The positions of the view are read again from the new graph.
         std::ranges::fill(m_position_ids, undefined<graph_node_id>());
@@ -881,16 +891,15 @@ void graph_component_editor_data::read(application& app,
                                        component&   compo) noexcept
 {
     app.mod.ids.read([&](const auto& ids, auto version) noexcept {
-        if (m_version != version)
-            m_version = version;
-
-        if (not ids.exists(m_id))
+        if (m_version == version or not ids.exists(m_id))
             return;
 
         debug::ensure(compo.type == component_type::graph);
 
         if (auto* g = ids.graph_components.try_to_get(compo.id.graph_id)) {
-            m_graph = *g;
+            m_graph         = *g;
+            m_graph_changed = true;
+            m_version       = version;
         }
     });
 }
@@ -900,6 +909,9 @@ void graph_component_editor_data::write(application& app,
 {
     auto c_ptr = std::make_unique<component>(std::move(compo));
     auto g_ptr = std::make_unique<graph_component>(std::move(m_graph));
+
+    // m_graph is moved: the next read copies the component again.
+    m_version = std::numeric_limits<u64>::max();
 
     app.add_gui_task(
       [&app, c = std::move(c_ptr), g = std::move(g_ptr), id = m_id]() {
