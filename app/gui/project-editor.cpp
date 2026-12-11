@@ -181,6 +181,11 @@ static bool show_local_simulation_plot_observers_line(
                 tn.variable_observer_ids.set(uid, vobs_id);
 
                 vobs->subs.template get<name_str>(sub_obs_id) = uid;
+
+                if (vobs->subs.size() == 1)
+                    rename_observation(
+                      vobs->name, {},
+                      observation_name(ids, ed.pj, tn.id, tn_id, mdl_id));
             }
         } else {
             if (auto* vobs = get_or_add_variable_observer(ed.pj, vobs_id)) {

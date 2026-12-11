@@ -19,10 +19,10 @@
 
 namespace irt {
 
-bool show_local_observers(application&    app,
-                          project_editor& ed,
-                          const component_access& /*ids*/,
-                          tree_node& tn,
+bool show_local_observers(application&            app,
+                          project_editor&         ed,
+                          const component_access& ids,
+                          tree_node&              tn,
                           const component& /*compo*/,
                           const graph_component& /*cgraph*/) noexcept
 {
@@ -75,12 +75,19 @@ bool show_local_observers(application&    app,
             ImGui::PopItemWidth();
 
             ImGui::TableNextColumn();
+            const auto previous = observation_name(ids, ed.pj, graph.compo_id,
+                                                   graph.tn_id, graph.mdl_id);
             if (show_select_model_box("Select model",
                                       "Choose model to observe",
                                       app,
                                       ed,
                                       tn,
                                       graph)) {
+                rename_observation(graph.name, previous.sv(),
+                                   observation_name(ids, ed.pj, graph.compo_id,
+                                                    graph.tn_id, graph.mdl_id));
+                is_modified = true;
+
                 if (auto* mdl = ed.pj.sim.models.try_to_get(graph.mdl_id)) {
                     graph.auto_scale = mdl->type != dynamics_type::hsm_wrapper;
 

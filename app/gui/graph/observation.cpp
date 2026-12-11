@@ -343,6 +343,7 @@ void graph_editor::show(application&    app,
       "{}##{}", ed.pj.name.sv(), get_index(ed.pj.graph_observers.get_id(obs)));
 
     if (ImGui::BeginChild(name.c_str())) {
+        ImGui::TextUnformatted(obs.name.begin(), obs.name.end());
         obs.update(ed.pj);
 
         app.mod.ids.read([&](const auto& ids, auto) noexcept {
