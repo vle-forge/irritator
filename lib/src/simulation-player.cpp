@@ -47,6 +47,10 @@ status simulation_player::start() noexcept
 
     reset();
 
+    // An initialized simulation, by project::simulation_init() or a previous
+    // start, has used the clients of its file sources: a file read by a single
+    // client would refuse its model.
+    irt_check(m_sim.srcs.prepare());
     irt_check(m_sim.initialize());
 
     if (m_sink)
