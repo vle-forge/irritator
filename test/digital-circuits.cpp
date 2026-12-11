@@ -9,6 +9,7 @@
 #include <irritator/format.hpp>
 #include <irritator/io.hpp>
 #include <irritator/modeling.hpp>
+#include <irritator/simulation-player.hpp>
 
 #include <algorithm>
 #include <array>
@@ -2660,6 +2661,33 @@ int main(int argc, const char* argv[])
         expect(eq(screen.address, screen_address));
         expect(eq(screen.rows, screen_size));
         expect(eq(screen.cols, screen_size));
+    };
+
+    // The editor initializes the project when it opens it, and its player
+    // initializes the simulation again at the start: the memory reads its
+    // program, a binary file of a single chunk, twice.
+    "the-screen-bench-starts-in-the-player"_test = [] {
+        const auto temp = irt::temp_directory{ "player" };
+        expect(fatal(temp.success()));
+        expect(fatal(generate(temp.c_str()).has_value()));
+
+        irt::modeling mod;
+        const auto b = load_bench(mod, temp.c_str(), "cpu-screen-bench.irt", 2,
+                                  55);
+
+        irt::project pj;
+        mod.ids.read([&](const auto& ids, auto) {
+            mod.files.read([&](const auto& fs, auto) {
+                expect(fatal(pj.set(ids, fs, b.id).has_value()));
+            });
+        });
+        pj.sim.limits.set_bound(0_t, 100_t);
+        expect(fatal(pj.simulation_init(mod).has_value()));
+
+        irt::simulation_player player(pj.sim);
+        expect(fatal(player.start().has_value()));
+        expect(player.step_forward().has_value());
+        expect(fatal(player.start().has_value()));
     };
 
     "cpu-draws-on-the-screen"_test = [] {
