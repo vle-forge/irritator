@@ -1907,8 +1907,10 @@ constexpr std::array<irt::u8, 0x3e> fibonacci_program = [] {
 }();
 
 // Each pixel of the screen takes the color (x + y + frame) & 15: the
-// diagonals scroll at each frame. ($00) points the page of the screen, $02
-// counts the frames, $03 is y of the first row of the page, $04 is x.
+// diagonals scroll at each frame. The variables live after the program, which
+// starts at the address 0 of the same memory: ($40) points the page of the
+// screen, $42 counts the frames, $43 is y of the first row of the page, $44 is
+// x.
 constexpr std::array<irt::u8, 0x40> pattern_program = [] {
     std::array<irt::u8, 0x40> bytes{};
     const auto put = [&](const int address, std::initializer_list<irt::u8> b) {
@@ -1917,37 +1919,37 @@ constexpr std::array<irt::u8, 0x40> pattern_program = [] {
 
     put(0x0000, { 0xd8 });             // CLD
     put(0x0001, { 0xa9, 0x00 });       // LDA #$00
-    put(0x0003, { 0x85, 0x02 });       // STA $02: frame 0
+    put(0x0003, { 0x85, 0x42 });       // STA $42: frame 0
     put(0x0005, { 0xa9, 0x00 });       // LDA #$00
-    put(0x0007, { 0x85, 0x00 });       // STA $00
+    put(0x0007, { 0x85, 0x40 });       // STA $40
     put(0x0009, { 0xa9, 0x02 });       // LDA #$02
-    put(0x000b, { 0x85, 0x01 });       // STA $01: ($00) = $0200
+    put(0x000b, { 0x85, 0x41 });       // STA $41: ($40) = $0200
     put(0x000d, { 0xa9, 0x00 });       // LDA #$00
-    put(0x000f, { 0x85, 0x03 });       // STA $03: y = 0
+    put(0x000f, { 0x85, 0x43 });       // STA $43: y = 0
     put(0x0011, { 0xa0, 0x00 });       // LDY #$00
     put(0x0013, { 0x98 });             // TYA
     put(0x0014, { 0x29, 0x1f });       // AND #$1F
-    put(0x0016, { 0x85, 0x04 });       // STA $04: x
+    put(0x0016, { 0x85, 0x44 });       // STA $44: x
     put(0x0018, { 0x98 });             // TYA
     put(0x0019, { 0x4a, 0x4a, 0x4a }); // LSR, LSR, LSR
     put(0x001c, { 0x4a, 0x4a });       // LSR, LSR: the row in the page
     put(0x001e, { 0x18 });             // CLC
-    put(0x001f, { 0x65, 0x03 });       // ADC $03
-    put(0x0021, { 0x65, 0x04 });       // ADC $04
-    put(0x0023, { 0x65, 0x02 });       // ADC $02
+    put(0x001f, { 0x65, 0x43 });       // ADC $43
+    put(0x0021, { 0x65, 0x44 });       // ADC $44
+    put(0x0023, { 0x65, 0x42 });       // ADC $42
     put(0x0025, { 0x29, 0x0f });       // AND #$0F
-    put(0x0027, { 0x91, 0x00 });       // STA ($00),Y
+    put(0x0027, { 0x91, 0x40 });       // STA ($40),Y
     put(0x0029, { 0xc8 });             // INY
     put(0x002a, { 0xd0, 0xe7 });       // BNE $0013
-    put(0x002c, { 0xa5, 0x03 });       // LDA $03
+    put(0x002c, { 0xa5, 0x43 });       // LDA $43
     put(0x002e, { 0x18 });             // CLC
     put(0x002f, { 0x69, 0x08 });       // ADC #$08: 8 rows per page
-    put(0x0031, { 0x85, 0x03 });       // STA $03
-    put(0x0033, { 0xe6, 0x01 });       // INC $01
-    put(0x0035, { 0xa5, 0x01 });       // LDA $01
+    put(0x0031, { 0x85, 0x43 });       // STA $43
+    put(0x0033, { 0xe6, 0x41 });       // INC $41
+    put(0x0035, { 0xa5, 0x41 });       // LDA $41
     put(0x0037, { 0xc9, 0x06 });       // CMP #$06
     put(0x0039, { 0xd0, 0xd6 });       // BNE $0011: until $0600
-    put(0x003b, { 0xe6, 0x02 });       // INC $02: next frame
+    put(0x003b, { 0xe6, 0x42 });       // INC $42: next frame
     put(0x003d, { 0x4c, 0x05, 0x00 }); // JMP $0005
 
     return bytes;
