@@ -314,28 +314,143 @@ editor::cell_range editor::index_cells(const ImVec2 min,
                        to_cell(max.y - m_index_world.min.y, m_index_rows) };
 }
 
-bool editor::mark_cell(const ImVec2 p, const bool selected) noexcept
+u32 editor::mark_cell(const ImVec2 p, const bool selected) noexcept
 {
     const auto x = (p.x - m_canvas.min.x) / cell_pixels;
     const auto y = (p.y - m_canvas.min.y) / cell_pixels;
 
     if (x < 0.f or y < 0.f)
-        return false;
+        return no_cell;
 
     const auto cx = static_cast<u32>(x);
     const auto cy = static_cast<u32>(y);
     if (cx >= m_cells_columns or cy >= m_cells_rows)
-        return false;
+        return no_cell;
 
     constexpr u8 unselected_node = 1;
     constexpr u8 selected_node   = 2;
 
-    auto& cell = m_cells[static_cast<sz>(cy) * m_cells_columns + cx];
+    const auto index = cy * m_cells_columns + cx;
+    auto&      cell  = m_cells[index];
     if ((cell & selected_node) or (not selected and cell != 0))
-        return false;
+        return no_cell;
 
     cell |= selected ? selected_node : unselected_node;
-    return true;
+    return index;
+}
+
+namespace {
+
+/// The textures asked to the renderer for destruction: freed once destroyed,
+/// or at the exit of the program.
+struct retired_list {
+    vector<ImTextureData*> textures;
+
+    retired_list() noexcept                      = default;
+    retired_list(const retired_list&)            = delete;
+    retired_list& operator=(const retired_list&) = delete;
+
+    ~retired_list() noexcept
+    {
+        for (auto* texture : textures)
+            IM_DELETE(texture);
+    }
+};
+
+vector<ImTextureData*>& retired_textures() noexcept
+{
+    static retired_list list;
+    return list.textures;
+}
+
+void free_destroyed_textures() noexcept
+{
+    auto& textures = retired_textures();
+    for (sz i = 0; i < textures.size();) {
+        if (textures[i]->Status == ImTextureStatus_Destroyed) {
+            ImGui::UnregisterUserTexture(textures[i]);
+            IM_DELETE(textures[i]);
+            textures[i] = textures.back();
+            textures.pop_back();
+        } else {
+            ++i;
+        }
+    }
+}
+
+} // namespace
+
+void editor::texture_retirer::operator()(ImTextureData* texture) const noexcept
+{
+    // Without context, the renderer is shut down: its textures are released.
+    if (ImGui::GetCurrentContext() == nullptr) {
+        IM_DELETE(texture);
+        return;
+    }
+
+    texture->WantDestroyNextFrame = true;
+    retired_textures().push_back(texture);
+}
+
+void editor::draw_overview(const bool walked) noexcept
+{
+    auto*      dl          = ImGui::GetWindowDrawList();
+    const auto use_texture = overview_texture and
+                             (ImGui::GetIO().BackendFlags &
+                              ImGuiBackendFlags_RendererHasTextures) != 0;
+
+    if (not use_texture) {
+        m_overview.reset();
+        for (sz i = 0, e = m_coarse_rects.size(); i != e; ++i) {
+            const auto p = m_coarse_rects[i].top_left;
+            dl->AddRectFilled(p, ImVec2(p.x + cell_pixels, p.y + cell_pixels),
+                              m_coarse_colors[i]);
+        }
+        return;
+    }
+
+    free_destroyed_textures();
+
+    const auto w       = static_cast<int>(m_cells_columns);
+    const auto h       = static_cast<int>(m_cells_rows);
+    auto       repaint = walked;
+    if (not m_overview or m_overview->Width != w or m_overview->Height != h) {
+        m_overview.reset(IM_NEW(ImTextureData)());
+        m_overview->Create(ImTextureFormat_RGBA32, w, h);
+        ImGui::RegisterUserTexture(m_overview.get());
+        repaint = true;
+    }
+
+    // An ImU32 color holds the bytes R, G, B and A in the order of the RGBA32
+    // pixels.
+    auto* pixels  = static_cast<ImU32*>(m_overview->GetPixels());
+    auto  changed = repaint;
+    if (repaint)
+        std::fill_n(pixels, static_cast<sz>(w) * h, ImU32{ 0 });
+
+    for (sz i = 0, e = m_coarse_rects.size(); i != e; ++i) {
+        auto& pixel = pixels[m_coarse_rects[i].cell];
+        if (pixel != m_coarse_colors[i]) {
+            pixel   = m_coarse_colors[i];
+            changed = true;
+        }
+    }
+
+    // A texture still to create is sent whole by the renderer.
+    if (changed and m_overview->Status != ImTextureStatus_WantCreate)
+        ImTextureDataQueueUpload(m_overview.get(), 0, 0, w, h);
+
+    // One pixel by cell: the cells stay squares rather than blurred spots.
+    const auto& platform = ImGui::GetPlatformIO();
+    if (platform.DrawCallback_SetSamplerNearest)
+        dl->AddCallback(platform.DrawCallback_SetSamplerNearest, nullptr);
+
+    dl->AddImage(m_overview->GetTexRef(), m_canvas.min,
+                 ImVec2(m_canvas.min.x + static_cast<float>(w) * cell_pixels,
+                        m_canvas.min.y + static_cast<float>(h) * cell_pixels));
+
+    if (platform.DrawCallback_SetSamplerLinear)
+        dl->AddCallback(platform.DrawCallback_SetSamplerLinear, nullptr);
 }
 
 } // namespace irt::node_editor
