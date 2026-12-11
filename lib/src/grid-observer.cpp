@@ -6,7 +6,10 @@
 #include <irritator/modeling-helpers.hpp>
 #include <irritator/modeling.hpp>
 
+#include <algorithm>
 #include <charconv>
+#include <cmath>
+#include <limits>
 
 #include <fmt/format.h>
 
@@ -138,17 +141,35 @@ void grid_observer::update(const project& pj) noexcept
     const auto obs_len    = observers.size();
     const auto values_len = values.size();
 
-    if (len == obs_len and len == values_len) {
-        for (int row = 0; row < rows; ++row) {
-            for (int col = 0; col < cols; ++col) {
-                const auto  pos    = col * rows + row;
-                const auto  obs_id = observers[pos];
-                const auto* obs    = pj.sim.observers.try_to_get(obs_id);
+    if (len != obs_len or len != values_len)
+        return;
 
-                if (obs)
-                    values[pos] = obs->last_value();
+    // The cells without observer keep their zero out of the range.
+    auto min = std::numeric_limits<real>::infinity();
+    auto max = -std::numeric_limits<real>::infinity();
+
+    for (int row = 0; row < rows; ++row) {
+        for (int col = 0; col < cols; ++col) {
+            const auto  pos    = col * rows + row;
+            const auto  obs_id = observers[pos];
+            const auto* obs    = pj.sim.observers.try_to_get(obs_id);
+
+            if (obs) {
+                values[pos] = obs->last_value();
+                if (std::isfinite(values[pos])) {
+                    min = std::min(min, values[pos]);
+                    max = std::max(max, values[pos]);
+                }
             }
         }
+    }
+
+    if (min <= max) {
+        m_value_min = min;
+        m_value_max = max;
+    } else {
+        m_value_min = zero;
+        m_value_max = zero;
     }
 }
 

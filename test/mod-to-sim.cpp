@@ -1639,6 +1639,25 @@ int main()
         expect(eq(grid.observers.ssize(), 9));
         for (const auto obs_id : grid.observers)
             expect(pj.sim.observers.exists(obs_id));
+
+        auto value = 0.25;
+        for (const auto obs_id : grid.observers) {
+            auto* obs = pj.sim.observers.try_to_get(obs_id);
+            expect(fatal(obs != nullptr));
+            expect(obs->observe(irt::raw_sample(irt::time{}, value)) ==
+                   irt::buffer_status::ok);
+            value += 0.5;
+        }
+
+        grid.update(pj);
+        expect(grid.auto_scale);
+        const auto [lo, hi] = grid.color_range();
+        expect(eq(lo, 0.25) and eq(hi, 4.25)) << lo << hi;
+
+        grid.auto_scale                 = false;
+        const auto [fixed_lo, fixed_hi] = grid.color_range();
+        expect(eq(fixed_lo, static_cast<irt::real>(grid.scale_min)) and
+               eq(fixed_hi, static_cast<irt::real>(grid.scale_max)));
     };
 
     "project-unique-id-path"_test = [] {

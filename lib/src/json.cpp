@@ -4947,6 +4947,21 @@ struct json_reader {
                                 convert_to_tn_model_ids(path, grid_tn_id,
                                                         mdl_id);
 
+                     if ("scale-min"sv == name)
+                         return read_temp_real(value) &&
+                                copy_real_to(grid.scale_min);
+
+                     if ("scale-max"sv == name)
+                         return read_temp_real(value) &&
+                                copy_real_to(grid.scale_max);
+
+                     if ("auto-scale"sv == name)
+                         return read_bool(value, grid.auto_scale);
+
+                     if ("color-map"sv == name)
+                         return read_temp_i64(value) &&
+                                copy_i64_to(grid.color_map);
+
                      return true;
                  }) and
                require(parent_id, "grid") and require(grid_tn_id, "access") and
@@ -7775,6 +7790,15 @@ struct json_writer {
             w.Key("access");
             pj.build_unique_id_path(grid.tn_id, grid.mdl_id, path);
             write_project_unique_id_path(w, path);
+
+            w.Key("scale-min");
+            w.Double(grid.scale_min);
+            w.Key("scale-max");
+            w.Double(grid.scale_max);
+            w.Key("auto-scale");
+            w.Bool(grid.auto_scale);
+            w.Key("color-map");
+            w.Int(grid.color_map);
 
             w.EndObject();
         }

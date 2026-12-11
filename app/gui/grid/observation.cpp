@@ -61,12 +61,14 @@ void grid_observation_widget::show(grid_observer& grid,
                                   size,
                                   ImPlotFlags_NoLegend |
                                     ImPlotFlags_NoMouseText)) {
-                ImPlot::PlotHeatmap(grid.name.c_str(),
-                                    span.data(),
-                                    grid.rows,
-                                    grid.cols,
-                                    grid.scale_min,
-                                    grid.scale_max);
+                // ImPlot takes a null range as the range of the values: an
+                // empty range keeps the colors of its minimum instead.
+                auto [min, max] = grid.color_range();
+                if (min == max)
+                    max = min + 1.0;
+
+                ImPlot::PlotHeatmap(grid.name.c_str(), span.data(), grid.rows,
+                                    grid.cols, min, max);
                 ImPlot::EndPlot();
             }
         }
