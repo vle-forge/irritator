@@ -1651,11 +1651,22 @@ public:
 
 private:
     vector<real> values;
+    real         m_value_min = zero;
+    real         m_value_max = zero;
 
 public:
     auto get_values() const noexcept -> std::span<const real>
     {
         return { values.data(), values.size() };
+    }
+
+    /// The range of the colors: [scale_min, scale_max], or with @c auto_scale
+    /// the range of the values observed at the last update().
+    std::pair<real, real> color_range() const noexcept
+    {
+        return auto_scale ? std::pair{ m_value_min, m_value_max }
+                          : std::pair{ static_cast<real>(scale_min),
+                                       static_cast<real>(scale_max) };
     }
 
     fraction timestep = { 1, 10 }; /**< Affect resampler::m_dt. */
@@ -1680,6 +1691,11 @@ public:
     float scale_min = -100.f;
     float scale_max = +100.f;
     i32   color_map = 0;
+
+    /// The colors follow the values observed rather than [scale_min,
+    /// scale_max]: the values of a QSS model leave any fixed range, while the
+    /// states of a HSM keep one.
+    bool auto_scale = true;
 };
 
 enum class plot_type_options : u8 {
