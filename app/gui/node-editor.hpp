@@ -16,6 +16,7 @@
 #include <optional>
 #include <span>
 #include <string_view>
+#include <utility>
 
 namespace irt::node_editor {
 
@@ -172,6 +173,15 @@ public:
     {
         m_minimap_dirty = true;
         m_index_dirty   = true;
+    }
+
+    /// As positions_changed(), for the frames of a continuous move such as a
+    /// rotation: the index and the minimap wait for the end of the move,
+    /// signaled by positions_changed().
+    void positions_moving() noexcept
+    {
+        positions_changed();
+        m_positions_moving = true;
     }
 
     /// No link can be created or deleted, the nodes can be moved.
@@ -395,8 +405,10 @@ private:
     vector<u32>            m_long_links;
     vector<link_ends>      m_link_ends;
     vector<u32>            m_candidate_links;
-    bool                   m_index_dirty = true;
-    bool                   m_index_used  = false;
+    bool                   m_index_dirty      = true;
+    bool                   m_index_used       = false;
+    bool                   m_positions_moving = false;
+    bool                   m_moving           = false;
 
     template<graph_adapter A>
     void build_index(A& adapter) noexcept;
@@ -453,6 +465,9 @@ template<graph_adapter A>
 events editor::show(const char* str_id, A& adapter) noexcept
 {
     events ev;
+
+    // A move signaled during the previous frame, by the adapter or by a drag.
+    m_moving = std::exchange(m_positions_moving, false);
 
     if (begin_canvas(str_id, adapter.node_count())) {
         if (m_placement == placement::grid) {
@@ -881,7 +896,7 @@ bool editor::query_index(A& adapter) noexcept
     if (m_index_dirty or n != m_index_node_count) {
         // A drag moves the nodes at each frame: the index is built once at its
         // end.
-        if (m_drag == drag_type::nodes)
+        if (m_drag == drag_type::nodes or m_moving)
             return false;
 
         build_index(adapter);
@@ -1221,10 +1236,12 @@ void editor::handle_mouse(A& adapter, events& ev) noexcept
             }
             m_drag_moved = m_drag_moved or dx != 0.f or dy != 0.f;
             if (dx != 0.f or dy != 0.f)
-                positions_changed();
+                positions_moving();
         } else {
             ev.nodes_moved = ev.nodes_moved or m_drag_moved;
             m_drag         = drag_type::none;
+            if (m_drag_moved)
+                positions_changed();
         }
         break;
 
@@ -1357,7 +1374,7 @@ void editor::draw_minimap(A& adapter) noexcept
     // A large graph is summarized by the cells of a grid: its nodes would cost
     // a rectangle each at every frame.
     const auto exact = n <= minimap_exact_nodes;
-    if (exact or m_minimap_dirty)
+    if (exact or (m_minimap_dirty and not m_moving))
         update_minimap(adapter);
 
     auto world = m_minimap_world;
