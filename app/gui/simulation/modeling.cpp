@@ -410,7 +410,7 @@ bool simulation_component_editor_data::display_observation_table(
                 const auto preview_type = name_str(operation_type_names[ordinal(
                   m_sim.objective.epsilon_constrained_params.operations[idx])]);
 
-                if (ImGui::BeginCombo("type", preview_type.c_str())) {
+                if (ImGui::BeginCombo("##type", preview_type.c_str())) {
                     for (auto i = 0, e = length(operation_type_names); i != e;
                          ++i) {
                         const auto label    = name_str(operation_type_names[i]);
@@ -574,7 +574,7 @@ bool simulation_component_editor_data::display_observation_table(
                   optimization_type_names[ordinal(
                     m_sim.objective.weighted_sum_params.types[idx])]);
 
-                if (ImGui::BeginCombo("type", preview_type.c_str())) {
+                if (ImGui::BeginCombo("##type", preview_type.c_str())) {
                     for (auto i = 0, e = length(optimization_type_names);
                          i != e; ++i) {
                         const auto label = name_str(optimization_type_names[i]);

@@ -547,6 +547,7 @@ static bool show_simulation_table_memory_observers(project_editor& ed) noexcept
                 mem.color_map = (mem.color_map + 1) %
                                 ImPlot::GetColormapCount();
                 is_modified = true;
+                is_modified = true;
             }
 
             ImGui::TableNextColumn();
@@ -595,15 +596,18 @@ static bool show_simulation_table_grid_observers(application& /*app*/,
             ImGui::PopItemWidth();
 
             ImGui::TableNextColumn();
-            ImGui::Checkbox("auto##scale", &grid.auto_scale);
+            if (ImGui::Checkbox("##auto-scale", &grid.auto_scale))
+                is_modified = true;
+            ImGui::SetItemTooltip("Automatic scale");
             ImGui::SameLine();
             ImGui::PushItemWidth(-1);
             if (grid.auto_scale) {
                 const auto [min, max] = grid.color_range();
                 ImGui::TextFormat("{:.6g} .. {:.6g}", min, max);
             } else {
-                ImGui::DragFloatRange2("##scale", &grid.scale_min,
-                                       &grid.scale_max, 0.01f);
+                if (ImGui::DragFloatRange2("##scale", &grid.scale_min,
+                                           &grid.scale_max, 0.01f))
+                    is_modified = true;
             }
             ImGui::PopItemWidth();
             ImGui::TableNextColumn();
@@ -611,6 +615,7 @@ static bool show_simulation_table_grid_observers(application& /*app*/,
                                        ImVec2(225, 0), grid.color_map)) {
                 grid.color_map = (grid.color_map + 1) %
                                  ImPlot::GetColormapCount();
+                is_modified = true;
             }
 
             ImGui::TableNextColumn();
@@ -643,10 +648,9 @@ static bool show_simulation_table_graph_observers(application& /*app*/,
     auto to_delete   = undefined<graph_observer_id>();
     bool is_modified = false;
 
-    if (ImGui::BeginTable("Graph observers", 5)) {
+    if (ImGui::BeginTable("Graph observers", 4)) {
         ImGui::TableSetupColumn("name");
         ImGui::TableSetupColumn("child");
-        ImGui::TableSetupColumn("enable");
         ImGui::TableSetupColumn("time-step");
         ImGui::TableSetupColumn("delete");
         ImGui::TableHeadersRow();
@@ -666,14 +670,6 @@ static bool show_simulation_table_graph_observers(application& /*app*/,
 
             ImGui::TextFormat("{}", ordinal(graph.mdl_id));
 
-            ImGui::TableNextColumn();
-
-            bool enable = true;
-            ImGui::PushItemWidth(-1.0f);
-            ImGui::BeginDisabled(ed.pj.is_task_running());
-            ImGui::Checkbox("##button", &enable);
-            ImGui::EndDisabled();
-            ImGui::PopItemWidth();
 
             ImGui::TableNextColumn();
             ImGui::PushItemWidth(-1);
@@ -713,10 +709,9 @@ static bool show_simulation_table_variable_observers(
           "Can not allocate more multi-plot observers (max reached: {})",
           ed.pj.variable_observers.capacity());
 
-    if (ImGui::BeginTable("Plot observers", 5)) {
+    if (ImGui::BeginTable("Plot observers", 4)) {
         ImGui::TableSetupColumn("name");
         ImGui::TableSetupColumn("child");
-        ImGui::TableSetupColumn("enable");
         ImGui::TableSetupColumn("time-step");
         ImGui::TableSetupColumn("delete");
         ImGui::TableHeadersRow();
@@ -736,14 +731,6 @@ static bool show_simulation_table_variable_observers(
 
             ImGui::TextFormat("{}", variable.size());
 
-            ImGui::TableNextColumn();
-
-            bool enable = true;
-            ImGui::PushItemWidth(-1.0f);
-            ImGui::BeginDisabled(ed.pj.is_task_running());
-            ImGui::Checkbox("##button", &enable);
-            ImGui::EndDisabled();
-            ImGui::PopItemWidth();
 
             ImGui::TableNextColumn();
             ImGui::PushItemWidth(-1);

@@ -211,15 +211,18 @@ bool show_local_observers(application&            app,
               ImGui::PopItemWidth();
 
               ImGui::TableNextColumn();
-              ImGui::Checkbox("auto##scale", &grid.auto_scale);
+              if (ImGui::Checkbox("##auto-scale", &grid.auto_scale))
+                  is_modified = true;
+              ImGui::SetItemTooltip("Automatic scale");
               ImGui::SameLine();
               ImGui::PushItemWidth(-1);
               if (grid.auto_scale) {
                   const auto [min, max] = grid.color_range();
                   ImGui::TextFormat("{:.6g} .. {:.6g}", min, max);
               } else {
-                  ImGui::DragFloatRange2("##scale", &grid.scale_min,
-                                         &grid.scale_max, 0.01f);
+                  if (ImGui::DragFloatRange2("##scale", &grid.scale_min,
+                                             &grid.scale_max, 0.01f))
+                      is_modified = true;
               }
               ImGui::PopItemWidth();
               ImGui::TableNextColumn();
@@ -227,8 +230,9 @@ bool show_local_observers(application&            app,
                     ImPlot::GetColormapName(grid.color_map),
                     ImVec2(225, 0),
                     grid.color_map)) {
-                  grid.color_map =
-                    (grid.color_map + 1) % ImPlot::GetColormapCount();
+                  grid.color_map = (grid.color_map + 1) %
+                                   ImPlot::GetColormapCount();
+                  is_modified = true;
               }
 
               ImGui::TableNextColumn();
