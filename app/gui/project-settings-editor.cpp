@@ -820,12 +820,9 @@ static bool show_project_simulation_settings(application&    app,
           app, fs, file_type::project_file,
           file_selector::flags(file_selector::flag::show_save_button));
         if (selected.save and not ed.save_in_progress.test_and_set()) {
-            const auto pj_id   = app.pjs.get_id(ed);
             ed.pj.project_file = selected.file_id;
 
-            app.add_gui_task([&app, pj_id]() {
-                auto& ed = app.pjs.get(pj_id);
-
+            ed.add_view_task(app, [&app, &ed]() noexcept {
                 // The task of the simulation can add a model to a tree node.
                 const auto structure = ed.sim_player.player.lock_structure();
 
@@ -842,21 +839,15 @@ static bool show_project_simulation_settings(application&    app,
                                 }
                             });
                     } else {
-                        log(log_level::error,
-                            [&](auto& msg) noexcept {
-                                const path name = app.mod.read(
-                                  [&](const auto& fs, const auto&) -> path {
-                                      const auto* f = fs.file_paths.try_to_get(
-                                        ed.pj.project_file);
-                                      return path(f ? f->path.sv()
-                                                    : std::string_view{ "-" });
-                                  });
+                        log(log_level::error, [&](auto& msg) noexcept {
+                            const auto* f = fs.file_paths.try_to_get(
+                              ed.pj.project_file);
 
-                                format(
-                                  msg,
-                                  "project: saving project file {} error {}",
-                                  name.sv(), ret.error());
-                            });
+                            format(msg,
+                                   "project: saving project file {} error {}",
+                                   f ? f->path.sv() : std::string_view{ "-" },
+                                   ret.error());
+                        });
                     }
 
                     ed.save_in_progress.clear();

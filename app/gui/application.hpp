@@ -1268,9 +1268,9 @@ public:
     /// for its end.
     template<typename Fn>
         requires(std::is_invocable_v<Fn>)
-    void add_view_task(application& app, Fn&& fn) noexcept;
+    void add_view_task(application& app, Fn&& fn) const noexcept;
 
-    std::atomic<u32> view_tasks{ 0 };
+    mutable std::atomic<u32> view_tasks{ 0 };
 
     struct visualisation_editor {
         graph_editor_id   graph_ed_id  = undefined<graph_editor_id>();
@@ -1978,7 +1978,7 @@ void application::add_gui_task(Fn&& fn) noexcept
 
 template<typename Fn>
     requires(std::is_invocable_v<Fn>)
-void project_editor::add_view_task(application& app, Fn&& fn) noexcept
+void project_editor::add_view_task(application& app, Fn&& fn) const noexcept
 {
     view_tasks.fetch_add(1, std::memory_order_relaxed);
 

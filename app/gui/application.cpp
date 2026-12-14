@@ -404,36 +404,40 @@ void simulation_to_cpp::show(const project_editor& ed) noexcept
     if (ImGui::Button("generate")) {
         auto& app = container_of(this, &application::sim_to_cpp);
 
-        app.add_gui_task([&]() {
+        ed.add_view_task(app, [&app, &ed, opts = options]() noexcept {
             const auto structure = ed.sim_player.player.lock_structure();
 
             const auto ret = write_test_simulation(
               stdout, ed.pj.name.sv(), ed.pj.sim, ed.pj.sim.limits.begin(),
               ed.pj.sim.limits.end(),
-              enum_cast<write_test_simulation_options>(options));
+              enum_cast<write_test_simulation_options>(opts));
 
             std::fflush(stdout);
 
-            switch (ret) {
-            case write_test_simulation_result::success:
-                status = status_type::success;
-                break;
+            app.post_to_frame([&app, ret]() noexcept {
+                auto& status = app.sim_to_cpp.status;
 
-            case write_test_simulation_result::output_error:
-                status = status_type::output_error;
-                break;
+                switch (ret) {
+                case write_test_simulation_result::success:
+                    status = status_type::success;
+                    break;
 
-            case write_test_simulation_result::external_source_error:
-                status = status_type::external_source_error;
-                break;
+                case write_test_simulation_result::output_error:
+                    status = status_type::output_error;
+                    break;
 
-            case write_test_simulation_result::hsm_error:
-                status = status_type::hsm_error;
-                break;
+                case write_test_simulation_result::external_source_error:
+                    status = status_type::external_source_error;
+                    break;
 
-            default:
-                status = status_type::none;
-            }
+                case write_test_simulation_result::hsm_error:
+                    status = status_type::hsm_error;
+                    break;
+
+                default:
+                    status = status_type::none;
+                }
+            });
         });
     }
 
@@ -1126,8 +1130,12 @@ void application::start_init_source(const project_id  pj_id,
 {
     debug::ensure(any_equal(type, source_type::constant, source_type::random));
 
-    add_gui_task([this, pj_id, id, type]() noexcept {
-        if (auto* sim_ed = pjs.try_to_get(pj_id)) {
+    auto* sim_ed = pjs.try_to_get(pj_id);
+    if (not sim_ed)
+        return;
+
+    sim_ed->add_view_task(*this, [this, sim_ed, id, type]() noexcept {
+        {
             // The preview works on a copy: the source of the simulation, maybe
             // used by a step now, keeps its state.
             const auto structure = sim_ed->sim_player.player.lock_structure();
