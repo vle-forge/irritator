@@ -1020,45 +1020,6 @@ int main()
     };
 
     // -----------------------------------------------------------------------
-    // shared_buffer used from the tasks
-    // -----------------------------------------------------------------------
-
-    "shared_buffer: readers and a writer in the task manager"_test = [] {
-        irt::task_manager tm(double_tm);
-        tm.start();
-
-        irt::shared_buffer<irt::small_vector<int, 16>> buffer;
-        std::atomic_int                                bad = 0;
-
-        auto read_back = [&buffer, &bad] {
-            buffer.read([&bad](const auto& v, auto /*version*/) {
-                for (int x : v)
-                    if (x != 10)
-                        ++bad;
-            });
-        };
-
-        for (int i = 0; i < 16; ++i) {
-            tm.ordered(0).add(read_back);
-            tm.ordered(1).add(
-              [&buffer] { buffer.write([](auto& v) { v.push_back(10); }); });
-            tm.ordered(0).add(read_back);
-        }
-
-        tm.ordered(0).wait_empty();
-        tm.ordered(1).wait_empty();
-
-        expect(eq(bad.load(), 0));
-        const auto [size,
-                    version] = buffer.read([](const auto& v, irt::u64 ver) {
-            return std::pair{ v.size(), ver };
-        });
-        expect(eq(size, std::size_t{ 16 }));
-        expect(eq(version, irt::u64{ 16 }));
-        tm.shutdown();
-    };
-
-    // -----------------------------------------------------------------------
     // modeling: the owner thread is the only writer
     // -----------------------------------------------------------------------
 

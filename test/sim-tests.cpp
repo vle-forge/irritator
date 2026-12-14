@@ -847,8 +847,7 @@ ut::suite<"irt::binary simulation"> simulation_suite = [] {
         expect(different == 0_i);
     };
 
-    "memory: the observers respect their alignment (shared_buffer is "
-    "aligned on 64 bytes)"_test = [] {
+    "memory: the observers respect their alignment"_test = [] {
         // Regression test: data_array allocated its items with the default
         // alignment (16) and clang -O2 used aligned stores to build the
         // observers.
