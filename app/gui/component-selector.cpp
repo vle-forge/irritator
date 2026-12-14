@@ -25,8 +25,9 @@ void component_selector::data_type::clear() noexcept
 
 void component_selector::data_type::update(const modeling& mod) noexcept
 {
-    mod.files.read([&](const auto& fs, auto) noexcept {
-        mod.ids.read([&](const auto& ids, const auto version) noexcept {
+    mod.read([&](const auto& fs, const auto& ids) noexcept {
+        {
+            const auto version = mod.version();
             if (version == ids_version)
                 return;
 
@@ -88,7 +89,7 @@ void component_selector::data_type::update(const modeling& mod) noexcept
             std::ranges::sort(by_grids);
             std::ranges::sort(by_graphs);
             std::ranges::sort(by_hsms);
-        });
+        }
     });
 }
 
@@ -122,7 +123,7 @@ component_selector::result_t component_selector::combobox(
         auto        current      = old_current;
 
         if (is_defined(current)) {
-            app.mod.ids.read([&](const auto& ids, auto) {
+            app.mod.read([&](const auto&, const auto& ids) {
                 if (ids.exists(current)) {
                     current_name = ids.components[current].name.c_str();
                 } else {
@@ -221,7 +222,7 @@ component_selector::result_t component_selector::combobox(
         auto        current      = old_current;
 
         if (is_defined(current)) {
-            app.mod.ids.read([&](const auto& ids, auto) noexcept {
+            app.mod.read([&](const auto&, const auto& ids) noexcept {
                 if (ids.exists(current)) {
                     if (ids.components[current].type == type)
                         current_name = ids.components[current].name.c_str();

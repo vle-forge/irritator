@@ -145,9 +145,19 @@ component_access::component_access(
   , graphs(res.graph_compos.value())
 {}
 
+static thread_local int modeling_reads = 0;
+
+modeling::reader_guard::reader_guard() noexcept
+{
+    debug::ensure(modeling_reads == 0);
+    ++modeling_reads;
+}
+
+modeling::reader_guard::~reader_guard() noexcept { --modeling_reads; }
+
 modeling::modeling(const modeling_reserve_definition& res) noexcept
-  : ids(res)
-  , files(res.regs.value(), res.dirs.value(), res.files.value())
+  : m_files(res.regs.value(), res.dirs.value(), res.files.value())
+  , m_ids(res)
 {}
 
 static status browse_directory(file_access&          fs,
@@ -359,116 +369,153 @@ static auto load_component(const file_access& files,
 
 status modeling::fill_components() noexcept
 {
-    return ids.write([&](auto& ids) noexcept -> status {
-        const auto file_read_status = files.write(
-          [&](auto& fs) noexcept -> status {
-              fs.browse_registreds();
+    // Short writes: a reader, the GUI first, gets the modeling between two of
+    // them and sees the components arrive one by one.
+    if (auto
+          ret = write(
+            [&](auto& fs, auto& ids) noexcept -> status {
+                fs.browse_registreds();
 
-              for (auto& f : fs.file_paths) {
-                  if (f.type == file_type::dot_file) {
-                      if (not(ids.graphs.can_alloc(1) or
-                              ids.graphs.template grow<3, 2>()))
-                          return make_error(modeling_errc::memory_error);
+                for (auto& f : fs.file_paths) {
+                    if (f.type == file_type::dot_file) {
+                        if (not(ids.graphs.can_alloc(1) or
+                                ids.graphs.template grow<3, 2>()))
+                            return make_error(modeling_errc::memory_error);
 
-                      auto& g = ids.graphs.alloc();
-                      g.file  = fs.file_paths.get_id(f);
-                  }
-              }
-
-              for (auto& f : fs.file_paths) {
-                  if (f.type == file_type::project_file) {
-                  }
-              }
-
-              for (auto& f : fs.file_paths) {
-                  if (f.type == file_type::component_file) {
-                      const auto f_id = fs.file_paths.get_id(f);
-
-                      if (not ids.can_alloc_component(1))
-                          return make_error(modeling_errc::memory_error);
-
-                      const auto compo_id = ids.alloc_component();
-                      ids.component_file_paths[compo_id].file = f_id;
-                      ids.components[compo_id]
-                        .file_status = component_file_status::pending;
-                  }
-              }
-
-              for (auto& g : ids.graphs) {
-                  const auto file_id = g.file;
-
-                  if (const auto file = fs.get_fs_path(file_id)) {
-                      if (auto ret = parse_dot_file(fs, ids, *file,
-                                                    fs.registry_of(file_id));
-                          ret.has_value()) {
-                          g      = std::move(*ret);
-                          g.file = file_id;
-                      } else {
-                          log(
-                            log_level::warning,
-                            [&](auto& m, const auto& f) noexcept {
-                                format(m,
-                                       "modeling: fail to read dot graph `{}' "
-                                       "({}:{})",
-                                       reinterpret_cast<const char*>(f.c_str()),
-                                       ordinal(ret.error().cat()),
-                                       ret.error().value());
-                            },
-                            *file);
-                      }
-                  }
-              }
-
-              return success();
-          });
-
-        if (file_read_status.has_error())
-            return file_read_status.error();
-
-        return files.read([&](const auto& fs, auto) noexcept -> status {
-            // A component is read once all the components it depends on are
-            // read: loop until a pass reads nothing new.
-            for (auto have_read = true; have_read;) {
-                have_read = false;
-
-                for (const auto id : ids) {
-                    auto& compo = ids.components[id];
-                    if (compo.file_status != component_file_status::pending)
-                        continue;
-
-                    const auto f = make_file(fs, ids.component_file_paths[id]);
-                    if (not f.has_value()) {
-                        compo.file_status = component_file_status::unreadable;
-                        continue;
+                        auto& g = ids.graphs.alloc();
+                        g.file  = fs.file_paths.get_id(f);
                     }
-
-                    if (load_component(fs, ids, *f, id).has_value())
-                        have_read = true;
                 }
-            }
 
-            for (const auto id : ids) {
-                auto& compo = ids.components[id];
-                if (compo.file_status == component_file_status::pending) {
-                    compo.file_status = component_file_status::unreadable;
+                for (auto& f : fs.file_paths) {
+                    if (f.type == file_type::component_file) {
+                        if (not ids.can_alloc_component(1))
+                            return make_error(modeling_errc::memory_error);
 
-                    const auto f = make_file(fs, ids.component_file_paths[id]);
-                    log(log_level::error, [&](auto& m) noexcept {
-                        format(m,
-                               "modeling: {} depends on an unreadable "
-                               "component",
-                               f.has_value() ? f->sv() : compo.name.sv());
-                    });
+                        const auto compo_id = ids.alloc_component();
+                        ids.component_file_paths[compo_id].file = fs.file_paths
+                                                                    .get_id(f);
+                        ids.components[compo_id]
+                          .file_status = component_file_status::pending;
+                    }
                 }
-            }
 
-            return success();
-        });
+                return success();
+            });
+        ret.has_error())
+        return ret.error();
 
-        return success();
-    });
+    fill_graphs();
+    fill_pending_components();
 
     return success();
+}
+
+// A graph is parsed under a read, the longest part, then stored by a short
+// write.
+void modeling::fill_graphs() noexcept
+{
+    const auto graph_ids = read([](const auto&, const auto& ids) noexcept {
+        vector<graph_id> ret(ids.graphs.ssize(), reserve_tag);
+        for (const auto& g : ids.graphs)
+            ret.emplace_back(ids.graphs.get_id(g));
+        return ret;
+    });
+
+    for (const auto g_id : graph_ids) {
+        auto file_id = undefined<file_path_id>();
+        path file_name;
+
+        auto parsed = read(
+          [&](const auto& fs,
+              const auto& ids) noexcept -> std::optional<expected<graph>> {
+              const auto* g = ids.graphs.try_to_get(g_id);
+              if (not g)
+                  return std::nullopt;
+
+              file_id         = g->file;
+              const auto file = fs.get_fs_path(file_id);
+              if (not file.has_value())
+                  return std::nullopt;
+
+              file_name = *file;
+              return parse_dot_file(fs, ids, *file, fs.registry_of(file_id));
+          });
+
+        if (not parsed.has_value())
+            continue;
+
+        if (parsed->has_value()) {
+            write([&](auto&, auto& ids) noexcept {
+                if (auto* g = ids.graphs.try_to_get(g_id)) {
+                    *g      = std::move(**parsed);
+                    g->file = file_id;
+                }
+            });
+        } else {
+            log(log_level::warning, [&](auto& m) noexcept {
+                format(m, "modeling: fail to read dot graph `{}' ({}:{})",
+                       file_name.sv(), ordinal(parsed->error().cat()),
+                       parsed->error().value());
+            });
+        }
+    }
+}
+
+// A component is read once all the components it depends on are read: loop
+// until a pass reads nothing new. One write by component.
+void modeling::fill_pending_components() noexcept
+{
+    const auto pending_ids = [this]() noexcept {
+        return read([](const auto&, const auto& ids) noexcept {
+            vector<component_id> ret(ids.ssize(), reserve_tag);
+            for (const auto id : ids)
+                if (ids.components[id].file_status ==
+                    component_file_status::pending)
+                    ret.emplace_back(id);
+            return ret;
+        });
+    };
+
+    for (auto have_read = true; have_read;) {
+        have_read = false;
+
+        for (const auto id : pending_ids()) {
+            const auto read = write([&](const auto& fs, auto& ids) noexcept {
+                if (not ids.exists(id) or ids.components[id].file_status !=
+                                            component_file_status::pending)
+                    return false;
+
+                const auto f = make_file(fs, ids.component_file_paths[id]);
+                if (not f.has_value()) {
+                    ids.components[id]
+                      .file_status = component_file_status::unreadable;
+                    return false;
+                }
+
+                return load_component(fs, ids, *f, id).has_value();
+            });
+
+            if (read)
+                have_read = true;
+        }
+    }
+
+    write([&](const auto& fs, auto& ids) noexcept {
+        for (const auto id : ids) {
+            auto& compo = ids.components[id];
+            if (compo.file_status != component_file_status::pending)
+                continue;
+
+            compo.file_status = component_file_status::unreadable;
+
+            const auto f = make_file(fs, ids.component_file_paths[id]);
+            log(log_level::error, [&](auto& m) noexcept {
+                format(m, "modeling: {} depends on an unreadable component",
+                       f.has_value() ? f->sv() : compo.name.sv());
+            });
+        }
+    });
 }
 
 auto file_access::find_file_in_directory(const dir_path_id      id,

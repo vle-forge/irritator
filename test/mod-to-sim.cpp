@@ -31,14 +31,12 @@ static irt::vector<char> json_save_component(irt::modeling&          mod,
 {
     irt::vector<char> out;
 
-    mod.files.read([&](const auto& files, auto) {
-        mod.ids.read([&](const auto& ids, auto) {
-            auto ret = irt::save_component(
-              files, ids, id, irt::json_pretty_print::indent_2_one_line_array);
-            boost::ut::expect(ret.has_value());
-            if (ret.has_value())
-                out = std::move(*ret);
-        });
+    mod.read([&](const auto& files, const auto& ids) {
+        auto ret = irt::save_component(
+          files, ids, id, irt::json_pretty_print::indent_2_one_line_array);
+        boost::ut::expect(ret.has_value());
+        if (ret.has_value())
+            out = std::move(*ret);
     });
 
     return out;
@@ -51,18 +49,16 @@ static irt::expected<irt::component_id> json_load_component(
   const std::string_view  json,
   const irt::file_path_id file = irt::undefined<irt::file_path_id>())
 {
-    return mod.files.read(
-      [&](const auto& files, auto) -> irt::expected<irt::component_id> {
-          return mod.ids.write(
-            [&](auto& ids) -> irt::expected<irt::component_id> {
-                const auto id = ids.alloc_generic_component();
-                ids.component_file_paths[id].file = file;
-                if (auto ret = irt::load_component(files, ids, id, json);
-                    ret.has_error())
-                    return ret.error();
+    // The write holds the read of the files: one lock protects both.
+    return mod.write(
+      [&](const auto& files, auto& ids) -> irt::expected<irt::component_id> {
+          const auto id                     = ids.alloc_generic_component();
+          ids.component_file_paths[id].file = file;
+          if (auto ret = irt::load_component(files, ids, id, json);
+              ret.has_error())
+              return ret.error();
 
-                return id;
-            });
+          return id;
       });
 }
 
@@ -74,25 +70,19 @@ static bool same_buffers(const irt::vector<char>& a, const irt::vector<char>& b)
 irt::expected<irt::graph> irt_parse_dot_buffer(irt::modeling&   mod,
                                                std::string_view str)
 {
-    return mod.files.read(
-      [&](const auto& files, auto) -> irt::expected<irt::graph> {
-          return mod.ids.read(
-            [&](const auto& ids, auto) -> irt::expected<irt::graph> {
-                return irt::parse_dot_buffer(files, ids, str);
-            });
+    return mod.read(
+      [&](const auto& files, const auto& ids) -> irt::expected<irt::graph> {
+          return irt::parse_dot_buffer(files, ids, str);
       });
 }
 
 irt::expected<irt::vector<char>> irt_write_dot_buffer(const irt::modeling& mod,
                                                       const irt::graph& graph)
 {
-    return mod.files.read(
-      [&](const auto& files, auto) -> irt::expected<irt::vector<char>> {
-          return mod.ids.read(
-            [&](const auto& ids, auto) -> irt::expected<irt::vector<char>> {
-                return irt::write_dot_buffer(files, ids, graph);
-            });
-      });
+    return mod.read([&](const auto& files,
+                        const auto& ids) -> irt::expected<irt::vector<char>> {
+        return irt::write_dot_buffer(files, ids, graph);
+    });
 }
 
 static auto get_connection_number(const irt::simulation& sim) noexcept
@@ -173,7 +163,7 @@ static void simulation_component_tester(
     irt::file_path_id      gen_component_file_id{ 0 };
     irt::file_path_id      project_file_id{ 0 };
 
-    mod.files.write([&](auto& fs) {
+    mod.write([&](auto& fs, auto&) {
         reg_id                              = fs.alloc_registred("temp", 0);
         fs.registred_paths.get(reg_id).path = temp_path.sv();
 
@@ -192,7 +182,7 @@ static void simulation_component_tester(
                                               irt::file_type::project_file);
     });
 
-    const auto gen_compo = mod.ids.write([&](auto& ids) {
+    const auto gen_compo = mod.write([&](auto& fs, auto& ids) {
         auto  compo_id = ids.alloc_generic_component();
         auto& compo    = ids.components[compo_id];
         auto& gen      = ids.generic_components.get(compo.id.generic_id);
@@ -228,33 +218,31 @@ static void simulation_component_tester(
 
         ids.component_file_paths[compo_id].file = gen_component_file_id;
 
-        mod.files.read([&](const auto& fs, auto) {
+        {
             expect(mod.save(ids, fs, compo_id).has_value());
-        });
+        }
 
         return compo_id;
     });
 
-    mod.ids.write([&](auto& ids) {
-        mod.files.write([&](auto& fs) {
-            irt::project pj;
-            pj.project_file = project_file_id;
-            pj.sim.limits.set_bound(0_t, 2_t);
+    mod.write([&](auto& fs, auto& ids) {
+        irt::project pj;
+        pj.project_file = project_file_id;
+        pj.sim.limits.set_bound(0_t, 2_t);
 
-            expect(pj.set(ids, fs, gen_compo).has_value());
-            expect(pj.save(fs, ids).has_value());
-        });
+        expect(pj.set(ids, fs, gen_compo).has_value());
+        expect(pj.save(fs, ids).has_value());
     });
 
     expect(fatal(mod.fill_components().has_value()));
 
-    irt::file_path_id simulation_component_file_id = mod.files.write(
-      [&](auto& fs) {
+    irt::file_path_id simulation_component_file_id = mod.write(
+      [&](auto& fs, auto&) {
           return fs.alloc_file(dir_id, "sim-compo.irt",
                                irt::file_type::component_file);
       });
 
-    const auto sim_compo = mod.ids.write([&](auto& ids) {
+    const auto sim_compo = mod.write([&](auto& fs, auto& ids) {
         auto  compo_id = ids.alloc_sim_component();
         auto& compo    = ids.components[compo_id];
         auto& sim      = ids.sim_components.get(compo.id.sim_id);
@@ -262,11 +250,11 @@ static void simulation_component_tester(
         // Twice, as the editor does when the project file is selected
         // again: the cleared selections get new keys.
         for (auto i = 0; i < 2; ++i) {
-            mod.files.read([&](const auto& fs, auto) {
+            {
                 auto exp_pj = irt::project::load(fs, ids, project_file_id);
                 expect(fatal(exp_pj.has_value()));
                 expect(fatal(sim.assign(std::move(*exp_pj)).has_value()));
-            });
+            }
         }
 
         expect(fatal(eq(sim.factors.size(), 2u)));
@@ -329,9 +317,9 @@ static void simulation_component_tester(
 
         ids.component_file_paths[compo_id].file = simulation_component_file_id;
 
-        mod.files.read([&](const auto& fs, auto) {
+        {
             expect(fatal(mod.save(ids, fs, compo_id).has_value()));
-        });
+        }
 
         return compo_id;
     });
@@ -341,7 +329,7 @@ static void simulation_component_tester(
     {
         using irt::operation_type;
 
-        mod.ids.write([&](auto& ids) {
+        mod.write([&](auto&, auto& ids) {
             auto& sim = ids.sim_components.get(
               ids.components[sim_compo].id.sim_id);
             auto& eps = sim.objective.epsilon_constrained_params;
@@ -363,7 +351,7 @@ static void simulation_component_tester(
           simulation_component_file_id);
         expect(fatal(read.has_value()));
 
-        mod.ids.write([&](auto& ids) {
+        mod.write([&](auto&, auto& ids) {
             const auto& eps = ids.sim_components
                                 .get(ids.components[*read].id.sim_id)
                                 .objective.epsilon_constrained_params;
@@ -380,7 +368,7 @@ static void simulation_component_tester(
 
     // The link of the factors survives a round trip.
     {
-        mod.ids.write([&](auto& ids) {
+        mod.write([&](auto&, auto& ids) {
             auto& sim = ids.sim_components.get(
               ids.components[sim_compo].id.sim_id);
             for (const auto fid : sim.factors)
@@ -393,7 +381,7 @@ static void simulation_component_tester(
           simulation_component_file_id);
         expect(fatal(read.has_value()));
 
-        mod.ids.read([&](const auto& ids, auto) {
+        mod.read([&](const auto&, const auto& ids) {
             const auto& sim = ids.sim_components.get(
               ids.components[*read].id.sim_id);
             expect(fatal(eq(sim.factors.size(), 2u)));
@@ -406,7 +394,7 @@ static void simulation_component_tester(
 
         // The replications and the seed survive a round trip and reach the
         // embedded simulation.
-        mod.ids.write([&](auto& ids) {
+        mod.write([&](auto&, auto& ids) {
             auto& sim = ids.sim_components.get(
               ids.components[sim_compo].id.sim_id);
             sim.replications = 4u;
@@ -419,7 +407,7 @@ static void simulation_component_tester(
           simulation_component_file_id);
         expect(fatal(read_r.has_value()));
 
-        mod.ids.read([&](const auto& ids, auto) {
+        mod.read([&](const auto&, const auto& ids) {
             const auto& sim = ids.sim_components.get(
               ids.components[*read_r].id.sim_id);
             expect(eq(sim.replications, 4u));
@@ -433,7 +421,7 @@ static void simulation_component_tester(
 
         expect(same_buffers(with_r, json_save_component(mod, *read_r)));
 
-        mod.ids.write([&](auto& ids) {
+        mod.write([&](auto&, auto& ids) {
             auto& sim = ids.sim_components.get(
               ids.components[sim_compo].id.sim_id);
             sim.replications = 1u;
@@ -441,7 +429,7 @@ static void simulation_component_tester(
         });
 
         // The next runs need the cartesian product.
-        mod.ids.write([&](auto& ids) {
+        mod.write([&](auto&, auto& ids) {
             auto& sim = ids.sim_components.get(
               ids.components[sim_compo].id.sim_id);
             for (const auto fid : sim.factors)
@@ -449,13 +437,13 @@ static void simulation_component_tester(
         });
     }
 
-    irt::file_path_id simulation_wrapper_file_id = mod.files.write(
-      [&](auto& fs) {
+    irt::file_path_id simulation_wrapper_file_id = mod.write(
+      [&](auto& fs, auto&) {
           return fs.alloc_file(dir_id, "sim-wrapper.irt",
                                irt::file_type::component_file);
       });
 
-    const auto sim_wrapper_compo = mod.ids.write([&](auto& ids) {
+    const auto sim_wrapper_compo = mod.write([&](auto& fs, auto& ids) {
         auto  compo_id = ids.alloc_generic_component();
         auto& compo    = ids.components[compo_id];
         auto& gen      = ids.generic_components.get(compo.id.generic_id);
@@ -509,9 +497,9 @@ static void simulation_component_tester(
 
         ids.component_file_paths[compo_id].file = simulation_wrapper_file_id;
 
-        mod.files.read([&](const auto& fs, auto) {
+        {
             expect(fatal(mod.save(ids, fs, compo_id).has_value()));
-        });
+        }
 
         return compo_id;
     });
@@ -522,10 +510,8 @@ static void simulation_component_tester(
 
     irt::project pj;
 
-    mod.ids.read([&](const auto& ids, auto) {
-        mod.files.read([&](const auto& fs, auto) {
-            expect(fatal(pj.set(ids, fs, sim_wrapper_compo).has_value()));
-        });
+    mod.read([&](const auto& fs, const auto& ids) {
+        expect(fatal(pj.set(ids, fs, sim_wrapper_compo).has_value()));
     });
 
     pj.sim.limits.set_bound(0_t, 3_t);
@@ -766,7 +752,7 @@ static wrapper_result run_wrapper(const wrapper_setup& s) noexcept
     wrapper_result ret;
 
     irt::modeling mod;
-    mod.files.write([&](auto& fs) {
+    mod.write([&](auto& fs, auto&) {
         const auto reg_id                   = fs.alloc_registred("temp", 0);
         fs.registred_paths.get(reg_id).path = temp_path.sv();
     });
@@ -776,12 +762,10 @@ static wrapper_result run_wrapper(const wrapper_setup& s) noexcept
 
     irt::project pj;
     auto         set = false;
-    mod.ids.read([&](const auto& ids, auto) {
+    mod.read([&](const auto& fs, const auto& ids) {
         for (const auto id : ids)
             if (ids.components[id].name.sv() == "top")
-                mod.files.read([&](const auto& fs, auto) {
-                    set = pj.set(ids, fs, id).has_value();
-                });
+                set = pj.set(ids, fs, id).has_value();
     });
 
     if (not set)
@@ -838,7 +822,7 @@ int main()
         const auto dir = irt::make_dir(mod, *reg, "out");
         expect(fatal(dir.has_value()));
 
-        const auto compo = mod.ids.write([&](auto& ids) {
+        const auto compo = mod.write([&](auto&, auto& ids) {
             const auto id  = ids.alloc_generic_component();
             auto&      gen = ids.generic_components.get(
               ids.components[id].id.generic_id);
@@ -849,7 +833,7 @@ int main()
         });
 
         constexpr irt::color red     = { 1.f, 0.f, 0.f, 1.f };
-        const auto           colored = mod.ids.write([&](auto& ids) {
+        const auto           colored = mod.write([&](auto&, auto& ids) {
             const auto id            = ids.alloc_generic_component();
             ids.components[id].name  = "colored";
             ids.component_colors[id] = red;
@@ -861,7 +845,7 @@ int main()
         expect(fatal(
           irt::save_component(mod, *dir, colored, "colored.irt").has_value()));
 
-        mod.ids.read([&](const auto& ids, auto) {
+        mod.read([&](const auto&, const auto& ids) {
             expect(ids.component_colors[compo] ==
                    irt::component_color("compo"));
             expect(ids.component_colors[colored] == red);
@@ -874,7 +858,7 @@ int main()
             expect(v >= 0.f and v <= 1.f);
 
         const irt::u8 bytes[] = { 1u, 2u, 3u, 255u };
-        const auto    bin     = mod.files.write([&](auto& fs) {
+        const auto    bin     = mod.write([&](auto& fs, auto&) {
             return fs.alloc_file(*dir, "data.bin", irt::file_type::binary_file);
         });
         expect(fatal(irt::write_file(mod, bin, bytes).has_value()));
@@ -907,7 +891,7 @@ int main()
         expect(
           fatal(irt::make_registred_dir(other, "temp", temp.sv()).has_value()));
         expect(fatal(other.fill_components().has_value()));
-        other.ids.read([&](const auto& ids, auto) {
+        other.read([&](const auto&, const auto& ids) {
             expect(eq(ids.generic_components.ssize(), 2));
 
             for (const auto id : ids)
@@ -925,7 +909,7 @@ int main()
             irt::small_vector<irt::component_id, irt::internal_component_count>
               components;
 
-            mod.ids.write([&](auto& ids) {
+            mod.write([&](auto& fs, auto& ids) {
                 for (auto i = 0; i < irt::internal_component_count; ++i) {
                     auto c_id = ids.alloc_generic_component();
 
@@ -939,9 +923,9 @@ int main()
                 for (auto i = 0; i < irt::internal_component_count; ++i) {
                     pj.clear();
 
-                    mod.files.read([&](const auto& fs, auto) {
+                    {
                         expect(pj.set(ids, fs, components[i]).has_value());
-                    });
+                    }
 
                     pj.sim.limits.set_bound(0_t, 20_t);
 
@@ -959,7 +943,7 @@ int main()
         irt::modeling mod;
         irt::project  pj;
 
-        const auto id = mod.ids.write([&](auto& ids) {
+        const auto id = mod.write([&](auto&, auto& ids) {
             const auto id    = ids.alloc_generic_component();
             auto&      compo = ids.components[id];
             auto&      gen   = ids.generic_components.get(compo.id.generic_id);
@@ -973,9 +957,8 @@ int main()
             return id;
         });
 
-        mod.ids.read([&](const auto& ids, auto) {
-            mod.files.read(
-              [&](const auto& fs, auto) { expect(!!pj.set(ids, fs, id)); });
+        mod.read([&](const auto& fs, const auto& ids) {
+            expect(!!pj.set(ids, fs, id));
         });
 
         expect(eq(pj.sim.srcs.constant_sources.ssize(), 1));
@@ -991,7 +974,7 @@ int main()
         irt::project      pj;
         irt::component_id top_id{ 0 }, cells_id{ 0 }, a_id{ 0 };
 
-        mod.ids.write([&](auto& ids) {
+        mod.write([&](auto&, auto& ids) {
             // Three kinds of children: "in" and "out", "out" only, neither.
             const auto make_cell = [&](const bool in, const char* out) {
                 const auto id  = ids.alloc_generic_component();
@@ -1044,9 +1027,8 @@ int main()
                                 irt::connection::port{ .compo = go }));
         });
 
-        mod.ids.read([&](const auto& ids, auto) {
-            mod.files.read(
-              [&](const auto& fs, auto) { expect(!!pj.set(ids, fs, top_id)); });
+        mod.read([&](const auto& fs, const auto& ids) {
+            expect(!!pj.set(ids, fs, top_id));
         });
 
         pj.sim.limits.set_bound(irt::time_domain::zero,
@@ -1074,7 +1056,7 @@ int main()
             irt::project      pj2;
             irt::component_id top2_id{ 0 };
 
-            mod.ids.write([&](auto& ids) {
+            mod.write([&](auto&, auto& ids) {
                 const auto cell     = a_id;
                 auto       compo_id = irt::undefined<irt::component_id>();
                 if (type == irt::component_type::graph) {
@@ -1112,10 +1094,8 @@ int main()
                                     irt::connection::port{ .model = 0 }));
             });
 
-            mod.ids.read([&](const auto& ids, auto) {
-                mod.files.read([&](const auto& fs, auto) {
-                    expect(!!pj2.set(ids, fs, top2_id));
-                });
+            mod.read([&](const auto& fs, const auto& ids) {
+                expect(!!pj2.set(ids, fs, top2_id));
             });
 
             pj2.sim.limits.set_bound(irt::time_domain::zero,
@@ -1139,7 +1119,7 @@ int main()
 
         // A pack by name survives a round trip.
         irt::component_id alone_id{ 0 };
-        mod.ids.write([&](auto& ids) {
+        mod.write([&](auto&, auto& ids) {
             alone_id = ids.alloc_generic_component();
             auto& c  = ids.components[alone_id];
             c.output_connection_pack.push_back(irt::connection_pack{
@@ -1151,7 +1131,7 @@ int main()
         const auto read  = json_load_component(
           mod, std::string_view(first.data(), first.size()));
         expect(fatal(read.has_value()));
-        mod.ids.read([&](const auto& ids, auto) {
+        mod.read([&](const auto&, const auto& ids) {
             const auto& packs = ids.components[*read].output_connection_pack;
             expect(fatal(eq(packs.size(), 1u)));
             expect(packs.front().child_port_name == "out");
@@ -1165,7 +1145,7 @@ int main()
         irt::project      pj;
         irt::component_id c3_id{ 0 };
 
-        mod.ids.write([&](auto& ids) {
+        mod.write([&](auto&, auto& ids) {
             auto  c1_id = ids.alloc_generic_component();
             auto& c1    = ids.components[c1_id];
             auto& s1    = ids.generic_components.get(c1.id.generic_id);
@@ -1198,9 +1178,8 @@ int main()
             expect(eq(s3.connections.ssize(), 1));
         });
 
-        mod.ids.read([&](const auto& ids, auto) {
-            mod.files.read(
-              [&](const auto& fs, auto) { expect(!!pj.set(ids, fs, c3_id)); });
+        mod.read([&](const auto& fs, const auto& ids) {
+            expect(!!pj.set(ids, fs, c3_id));
         });
 
         expect(eq(pj.tree_nodes_size().first, 3));
@@ -1224,7 +1203,7 @@ int main()
         irt::project      pj;
         irt::component_id c3_id{ 0 };
 
-        mod.ids.write([&](auto& ids) {
+        mod.write([&](auto&, auto& ids) {
             auto  c1_id = ids.alloc_generic_component();
             auto& c1    = ids.components[c1_id];
             auto& s1    = ids.generic_components.get(c1.id.generic_id);
@@ -1242,9 +1221,8 @@ int main()
             s3.alloc(c1_id);
         });
 
-        mod.ids.read([&](const auto& ids, auto) {
-            mod.files.read(
-              [&](const auto& fs, auto) { expect(!!pj.set(ids, fs, c3_id)); });
+        mod.read([&](const auto& fs, const auto& ids) {
+            expect(!!pj.set(ids, fs, c3_id));
         });
         expect(eq(pj.tree_nodes_size().first, 3));
 
@@ -1261,7 +1239,7 @@ int main()
         irt::project      pj;
         irt::component_id c3_id{ 0 };
 
-        mod.ids.write([&](auto& ids) {
+        mod.write([&](auto&, auto& ids) {
             auto  c1_id = ids.alloc_generic_component();
             auto& c1    = ids.components[c1_id];
             auto& s1    = ids.generic_components.get(c1.id.generic_id);
@@ -1303,9 +1281,8 @@ int main()
                                 irt::connection::port{ .compo = p11_id }));
         });
 
-        mod.ids.read([&](const auto& ids, auto) {
-            mod.files.read(
-              [&](const auto& fs, auto) { expect(!!pj.set(ids, fs, c3_id)); });
+        mod.read([&](const auto& fs, const auto& ids) {
+            expect(!!pj.set(ids, fs, c3_id));
         });
 
         expect(eq(pj.tree_nodes_size().first, 5));
@@ -1331,7 +1308,7 @@ int main()
 
         int node_size = 0;
 
-        mod.ids.write([&](auto& ids) {
+        mod.write([&](auto&, auto& ids) {
             auto  c_id = ids.alloc_generic_component();
             auto& c    = ids.components[c_id];
             auto& s    = ids.generic_components.get(c.id.generic_id);
@@ -1349,9 +1326,8 @@ int main()
             node_size = g.g.nodes.ssize();
         });
 
-        mod.ids.read([&](const auto& ids, auto) {
-            mod.files.read(
-              [&](const auto& fs, auto) { expect(!!pj.set(ids, fs, cg_id)); });
+        mod.read([&](const auto& fs, const auto& ids) {
+            expect(!!pj.set(ids, fs, cg_id));
         });
 
         expect(eq(pj.tree_nodes_size().first, node_size + 1));
@@ -1365,7 +1341,7 @@ int main()
 
         int node_size = 0;
 
-        mod.ids.write([&](auto& ids) {
+        mod.write([&](auto&, auto& ids) {
             auto  c_id = ids.alloc_generic_component();
             auto& c    = ids.components[c_id];
             auto& s    = ids.generic_components.get(c.id.generic_id);
@@ -1383,9 +1359,8 @@ int main()
             node_size = g.g.nodes.ssize();
         });
 
-        mod.ids.read([&](const auto& ids, auto) {
-            mod.files.read(
-              [&](const auto& fs, auto) { expect(!!pj.set(ids, fs, cg_id)); });
+        mod.read([&](const auto& fs, const auto& ids) {
+            expect(!!pj.set(ids, fs, cg_id));
         });
 
         expect(eq(pj.tree_nodes_size().first, node_size + 1));
@@ -1400,7 +1375,7 @@ int main()
         int      node_size = 0;
         unsigned edge_size = 0;
 
-        mod.ids.write([&](auto& ids) {
+        mod.write([&](auto&, auto& ids) {
             auto  c_id  = ids.alloc_generic_component();
             auto& c     = ids.components[c_id];
             auto& s     = ids.generic_components.get(c.id.generic_id);
@@ -1428,9 +1403,8 @@ int main()
             edge_size     = g.g.edges.ssize();
         });
 
-        mod.ids.read([&](const auto& ids, auto) {
-            mod.files.read(
-              [&](const auto& fs, auto) { expect(!!pj.set(ids, fs, cg_id)); });
+        mod.read([&](const auto& fs, const auto& ids) {
+            expect(!!pj.set(ids, fs, cg_id));
         });
 
         expect(eq(pj.tree_nodes_size().first, node_size + 1));
@@ -1446,7 +1420,7 @@ int main()
         int      node_size = 0;
         unsigned edge_size = 0;
 
-        mod.ids.write([&](auto& ids) {
+        mod.write([&](auto&, auto& ids) {
             auto  c_id  = ids.alloc_generic_component();
             auto& c     = ids.components[c_id];
             auto& s     = ids.generic_components.get(c.id.generic_id);
@@ -1481,9 +1455,8 @@ int main()
             edge_size = g.g.edges.ssize();
         });
 
-        mod.ids.read([&](const auto& ids, auto) {
-            mod.files.read(
-              [&](const auto& fs, auto) { expect(!!pj.set(ids, fs, cg_id)); });
+        mod.read([&](const auto& fs, const auto& ids) {
+            expect(!!pj.set(ids, fs, cg_id));
         });
 
         expect(eq(pj.tree_nodes_size().first, node_size + 1));
@@ -1499,7 +1472,7 @@ int main()
         int      node_size = 0;
         unsigned edge_size = 0;
 
-        mod.ids.write([&](auto& ids) {
+        mod.write([&](auto&, auto& ids) {
             auto  c_id  = ids.alloc_generic_component();
             auto& c     = ids.components[c_id];
             auto& s     = ids.generic_components.get(c.id.generic_id);
@@ -1558,9 +1531,8 @@ int main()
             edge_size = g.g.edges.ssize();
         });
 
-        mod.ids.read([&](const auto& ids, auto) {
-            mod.files.read(
-              [&](const auto& fs, auto) { expect(!!pj.set(ids, fs, cg_id)); });
+        mod.read([&](const auto& fs, const auto& ids) {
+            expect(!!pj.set(ids, fs, cg_id));
         });
 
         expect(eq(pj.tree_nodes_size().first, node_size + 1));
@@ -1575,7 +1547,7 @@ int main()
 
         int cell_number = 0;
 
-        mod.ids.write([&](auto& ids) {
+        mod.write([&](auto&, auto& ids) {
             auto  c_id = ids.alloc_generic_component();
             auto& c    = ids.components[c_id];
             auto& s    = ids.generic_components.get(c.id.generic_id);
@@ -1589,9 +1561,8 @@ int main()
             cell_number = g.cells_number();
         });
 
-        mod.ids.read([&](const auto& ids, auto) {
-            mod.files.read(
-              [&](const auto& fs, auto) { expect(!!pj.set(ids, fs, cg_id)); });
+        mod.read([&](const auto& fs, const auto& ids) {
+            expect(!!pj.set(ids, fs, cg_id));
         });
 
         expect(eq(pj.tree_nodes_size().first, cell_number + 1));
@@ -1604,7 +1575,7 @@ int main()
         irt::component_id grid_id{ 0 };
         irt::component_id cell_id{ 0 };
 
-        mod.ids.write([&](auto& ids) {
+        mod.write([&](auto&, auto& ids) {
             const auto sub_id = ids.alloc_generic_component();
             auto&      sub    = ids.generic_components.get(
               ids.components[sub_id].id.generic_id);
@@ -1623,10 +1594,8 @@ int main()
               .resize(3, 3, cell_id);
         });
 
-        mod.ids.read([&](const auto& ids, auto) {
-            mod.files.read([&](const auto& fs, auto) {
-                expect(!!pj.set(ids, fs, grid_id));
-            });
+        mod.read([&](const auto& fs, const auto& ids) {
+            expect(!!pj.set(ids, fs, grid_id));
         });
 
         auto* head = pj.tree_nodes.try_to_get(pj.tn_head());
@@ -1664,7 +1633,9 @@ int main()
         grid.tn_id     = pj.tree_nodes.get_id(*sub);
         grid.mdl_id    = *mdl_id;
 
-        expect(!!grid.init(pj, mod));
+        expect(mod.read([&](const auto&, const auto& ids) {
+            return grid.init(pj, ids).has_value();
+        }));
         expect(eq(grid.observers.ssize(), 9));
         for (const auto obs_id : grid.observers)
             expect(pj.sim.observers.exists(obs_id));
@@ -1694,7 +1665,7 @@ int main()
         irt::project      pj;
         irt::component_id grid_id{ 0 };
 
-        mod.ids.write([&](auto& ids) {
+        mod.write([&](auto&, auto& ids) {
             const auto c_id    = ids.alloc_generic_component();
             auto&      c       = ids.components[c_id];
             auto&      gen     = ids.generic_components.get(c.id.generic_id);
@@ -1708,10 +1679,8 @@ int main()
         });
 
         const auto set = [&] {
-            mod.ids.read([&](const auto& ids, auto) {
-                mod.files.read([&](const auto& fs, auto) {
-                    expect(!!pj.set(ids, fs, grid_id));
-                });
+            mod.read([&](const auto& fs, const auto& ids) {
+                expect(!!pj.set(ids, fs, grid_id));
             });
         };
 
@@ -1751,7 +1720,7 @@ int main()
         int row = 0;
         int col = 0;
 
-        mod.ids.write([&](auto& ids) {
+        mod.write([&](auto&, auto& ids) {
             auto  c_id = ids.alloc_generic_component();
             auto& c    = ids.components[c_id];
             auto& s    = ids.generic_components.get(c.id.generic_id);
@@ -1770,9 +1739,8 @@ int main()
             col = g.column();
         });
 
-        mod.ids.read([&](const auto& ids, auto) {
-            mod.files.read(
-              [&](const auto& fs, auto) { expect(!!pj.set(ids, fs, cg_id)); });
+        mod.read([&](const auto& fs, const auto& ids) {
+            expect(!!pj.set(ids, fs, cg_id));
         });
 
         expect(eq(pj.tree_nodes_size().first, (row - 2) * (col - 2) + 1));
@@ -1794,7 +1762,7 @@ int main()
 
         int cell_number = 0;
 
-        mod.ids.write([&](auto& ids) {
+        mod.write([&](auto& fs, auto& ids) {
             c1_id       = ids.alloc_generic_component();
             auto& c1    = ids.components[c1_id];
             auto& s1    = ids.generic_components.get(c1.id.generic_id);
@@ -1824,7 +1792,7 @@ int main()
             auto& g  = ids.grid_components.get(cg.id.grid_id);
             g.resize(5, 5, c3_id);
 
-            mod.files.write([&](auto& fs) {
+            {
                 const auto reg_id = fs.alloc_registred("temp", 0);
                 auto&      reg    = fs.registred_paths.get(reg_id);
                 reg.path          = temp_path.sv();
@@ -1850,37 +1818,31 @@ int main()
                 ids.component_file_paths[c2_id].file = c2_id;
                 ids.component_file_paths[c3_id].file = c3_id;
                 ids.component_file_paths[cg_id].file = cg_id;
-            });
+            }
 
             cell_number = g.cells_number();
         });
 
-        mod.ids.read([&](const auto& ids, auto) {
-            mod.files.read([&](const auto& files, auto) {
-                expect(!!mod.save(ids, files, c1_id));
-                expect(!!mod.save(ids, files, c2_id));
-                expect(!!mod.save(ids, files, c3_id));
-                expect(!!mod.save(ids, files, cg_id));
-            });
+        mod.read([&](const auto& files, const auto& ids) {
+            expect(!!mod.save(ids, files, c1_id));
+            expect(!!mod.save(ids, files, c2_id));
+            expect(!!mod.save(ids, files, c3_id));
+            expect(!!mod.save(ids, files, cg_id));
         });
 
-        mod.ids.read([&](const auto& ids, auto) {
-            mod.files.read(
-              [&](const auto& fs, auto) { expect(!!pj.set(ids, fs, cg_id)); });
+        mod.read([&](const auto& fs, const auto& ids) {
+            expect(!!pj.set(ids, fs, cg_id));
         });
 
         expect(eq(pj.tree_nodes_size().first, cell_number * 3 + 1));
 
         expect(eq(pj.sim.models.ssize(), cell_number * 2));
 
-        mod.files.read([&](const auto& files, auto) noexcept {
-            mod.ids.read([&](const auto& ids, auto) noexcept {
-                auto ret = irt::save_project(
-                  pj, files, ids,
-                  irt::json_pretty_print::indent_2_one_line_array);
-                expect(fatal(ret.has_value()));
-                buffer = std::move(*ret);
-            });
+        mod.read([&](const auto& files, const auto& ids) noexcept {
+            auto ret = irt::save_project(
+              pj, files, ids, irt::json_pretty_print::indent_2_one_line_array);
+            expect(fatal(ret.has_value()));
+            buffer = std::move(*ret);
         });
 
         expect(buffer.size() > 0u);
@@ -1889,7 +1851,7 @@ int main()
             irt::modeling mod;
             irt::project  pj;
 
-            mod.files.write([&](auto& fs) {
+            mod.write([&](auto& fs, auto&) {
                 const auto reg_id = fs.alloc_registred("temp", 0);
                 auto&      reg    = fs.registred_paths.get(reg_id);
                 reg.path          = temp_path.sv();
@@ -1901,16 +1863,16 @@ int main()
             expect(!!mod.fill_components());
             std::exchange(irt::on_error_callback, old_cb);
 
-            mod.files.read([&](const auto& files, auto) noexcept {
-                mod.ids.read([&](const auto& ids, auto) noexcept {
+            mod
+              .read(
+                [&](const auto& files, const auto& ids) noexcept {
                     expect(irt::load_project(pj, files, ids,
                                              std::span<const char>(
                                                buffer.data(), buffer.size()))
                              .has_value());
                 });
-            });
 
-            mod.files.write([&](auto& fs) noexcept {
+            mod.write([&](auto& fs, auto&) noexcept {
                 while (not fs.dir_paths.empty())
                     fs.remove_directory(
                       fs.dir_paths.get_id(*fs.dir_paths.begin()));
@@ -1922,7 +1884,7 @@ int main()
         irt::project  pj;
         irt::modeling mod;
 
-        auto compo_id = mod.ids.write([&](auto& ids) {
+        auto compo_id = mod.write([&](auto&, auto& ids) {
             expect(ids.hsm_components.can_alloc(1)) << fatal;
             expect(ids.can_alloc_component(1)) << fatal;
 
@@ -1944,10 +1906,8 @@ int main()
             return compo_id;
         });
 
-        mod.ids.read([&](const auto& ids, auto) {
-            mod.files.read([&](const auto& fs, auto) {
-                expect(!!pj.set(ids, fs, compo_id));
-            });
+        mod.read([&](const auto& fs, const auto& ids) {
+            expect(!!pj.set(ids, fs, compo_id));
         });
 
         pj.sim.limits.set_bound(0_t, 10_t);
@@ -1969,8 +1929,9 @@ int main()
             irt::modeling                                                mod;
             std::array<irt::component_id, irt::internal_component_count> i_ids;
 
-            mod.ids.write([&](auto& ids) {
-                mod.files.write([&](auto& fs) {
+            mod
+              .write(
+                [&](auto& fs, auto& ids) {
                     fs.registred_paths.reserve(8);
                     fs.dir_paths.reserve(32);
                     fs.file_paths.reserve(256);
@@ -2011,16 +1972,15 @@ int main()
                         i_ids[i] = c_id;
                     }
                 });
-            });
 
-            mod.ids.read([&](const auto& ids, auto) noexcept {
-                mod.files.read([&](const auto& files, auto) noexcept {
+            mod.read([&](const auto& files, const auto& ids) noexcept {
+                {
                     for (int i = 0, e = irt::internal_component_count; i != e;
                          ++i) {
                         expect(fatal(ids.exists(i_ids[i])));
                         expect(mod.save(ids, files, i_ids[i]).has_value());
                     }
-                });
+                }
 
                 expect(eq(ids.ssize(), irt::internal_component_count));
             });
@@ -2029,7 +1989,7 @@ int main()
         {
             irt::modeling mod;
 
-            mod.files.write([&](auto& fs) {
+            mod.write([&](auto& fs, auto&) {
                 fs.registred_paths.reserve(8);
                 fs.dir_paths.reserve(32);
                 fs.file_paths.reserve(256);
@@ -2049,11 +2009,11 @@ int main()
             expect(!!mod.fill_components());
             std::exchange(irt::on_error_callback, old_cb);
 
-            mod.ids.read([&](const auto& ids, auto) noexcept {
+            mod.read([&](const auto&, const auto& ids) noexcept {
                 expect(ids.ssize() >= irt::internal_component_count);
             });
 
-            mod.files.write([&](auto& fs) noexcept {
+            mod.write([&](auto& fs, auto&) noexcept {
                 while (not fs.dir_paths.empty())
                     fs.remove_directory(
                       fs.dir_paths.get_id(*fs.dir_paths.begin()));
@@ -2066,7 +2026,7 @@ int main()
         irt::project  pj;
         irt::name_str target_name;
 
-        const auto root_id = mod.ids.write([&](auto& ids) {
+        const auto root_id = mod.write([&](auto&, auto& ids) {
             const auto cell_id = ids.alloc_generic_component();
             auto&      cell    = ids.components[cell_id];
             auto& gen_cell     = ids.generic_components.get(cell.id.generic_id);
@@ -2097,10 +2057,8 @@ int main()
             return root_id;
         });
 
-        mod.ids.read([&](const auto& ids, auto) {
-            mod.files.read([&](const auto& fs, auto) {
-                expect(fatal(pj.set(ids, fs, root_id).has_value()));
-            });
+        mod.read([&](const auto& fs, const auto& ids) {
+            expect(fatal(pj.set(ids, fs, root_id).has_value()));
         });
 
         int connected_counters = 0;
@@ -2129,7 +2087,7 @@ int main()
         irt::project  pj;
         irt::name_str target_name;
 
-        const auto root_id = mod.ids.write([&](auto& ids) {
+        const auto root_id = mod.write([&](auto&, auto& ids) {
             const auto node_id = ids.alloc_generic_component();
             auto&      node    = ids.components[node_id];
             auto& gen_node     = ids.generic_components.get(node.id.generic_id);
@@ -2170,10 +2128,8 @@ int main()
             return root_id;
         });
 
-        mod.ids.read([&](const auto& ids, auto) {
-            mod.files.read([&](const auto& fs, auto) {
-                expect(fatal(pj.set(ids, fs, root_id).has_value()));
-            });
+        mod.read([&](const auto& fs, const auto& ids) {
+            expect(fatal(pj.set(ids, fs, root_id).has_value()));
         });
 
         int connected_counters = 0;
@@ -2204,7 +2160,7 @@ int main()
         irt::project      pj;
         irt::component_id root_id{ 0 };
 
-        mod.ids.write([&](auto& ids) {
+        mod.write([&](auto&, auto& ids) {
             const auto a_id = ids.alloc_generic_component();
             auto&      a    = ids.components[a_id];
             auto&      ga   = ids.generic_components.get(a.id.generic_id);
@@ -2229,10 +2185,8 @@ int main()
             }
         });
 
-        mod.ids.read([&](const auto& ids, auto) {
-            mod.files.read([&](const auto& fs, auto) {
-                expect(fatal(pj.set(ids, fs, root_id).has_value()));
-            });
+        mod.read([&](const auto& fs, const auto& ids) {
+            expect(fatal(pj.set(ids, fs, root_id).has_value()));
         });
         expect(fatal(eq(pj.sim.sum_ports.size(), 1u)));
         expect(fatal(eq(pj.sim.sum_destinations.size(), 2u)));
@@ -2320,7 +2274,7 @@ int main()
 
         const auto build = [](irt::modeling& mod, irt::project& pj,
                               auto&& make_root) {
-            const auto root_id = mod.ids.write([&](auto& ids) {
+            const auto root_id = mod.write([&](auto&, auto& ids) {
                 // A: two constants summed on its output port.
                 const auto a_id = ids.alloc_generic_component();
                 auto&      a    = ids.components[a_id];
@@ -2364,10 +2318,8 @@ int main()
                 return root_id;
             });
 
-            mod.ids.read([&](const auto& ids, auto) {
-                mod.files.read([&](const auto& fs, auto) {
-                    expect(fatal(pj.set(ids, fs, root_id).has_value()));
-                });
+            mod.read([&](const auto& fs, const auto& ids) {
+                expect(fatal(pj.set(ids, fs, root_id).has_value()));
             });
         };
 
@@ -2466,7 +2418,7 @@ int main()
         irt::modeling mod;
         irt::project  pj;
 
-        const auto root_id = mod.ids.write([&](auto& ids) {
+        const auto root_id = mod.write([&](auto&, auto& ids) {
             // B: a counter behind an input port, freed below.
             const auto b_id = ids.alloc_generic_component();
             auto&      b    = ids.components[b_id];
@@ -2504,10 +2456,8 @@ int main()
             return root_id;
         });
 
-        mod.ids.read([&](const auto& ids, auto) {
-            mod.files.read([&](const auto& fs, auto) {
-                expect(fatal(pj.set(ids, fs, root_id).has_value()));
-            });
+        mod.read([&](const auto& fs, const auto& ids) {
+            expect(fatal(pj.set(ids, fs, root_id).has_value()));
         });
 
         int counters = 0;
@@ -2531,7 +2481,7 @@ int main()
 
         irt::i32 cell_number = 0;
 
-        const auto cg_id = mod.ids.write([&](auto& ids) noexcept {
+        const auto cg_id = mod.write([&](auto&, auto& ids) noexcept {
             auto  c1_id = ids.alloc_generic_component();
             auto& c1    = ids.components[c1_id];
             auto& s1    = ids.generic_components.get(c1.id.generic_id);
@@ -2588,9 +2538,8 @@ int main()
             return cg_id;
         });
 
-        mod.ids.read([&](const auto& ids, auto) {
-            mod.files.read(
-              [&](const auto& fs, auto) { expect(!!pj.set(ids, fs, cg_id)); });
+        mod.read([&](const auto& fs, const auto& ids) {
+            expect(!!pj.set(ids, fs, cg_id));
         });
 
         expect(eq(pj.tree_nodes_size().first, cell_number * 3 + 1));
@@ -2621,7 +2570,7 @@ int main()
             irt::project  pj;
             irt::i32      cell_number = 0;
 
-            const auto cg_id = mod.ids.write([&](auto& ids) {
+            const auto cg_id = mod.write([&](auto&, auto& ids) {
                 auto  compo_counter_id = ids.alloc_generic_component();
                 auto& compo_counter    = ids.components[compo_counter_id];
                 auto& gen_counter      = ids.generic_components.get(
@@ -2690,10 +2639,8 @@ int main()
                 return cg_id;
             });
 
-            mod.ids.read([&](const auto& ids, auto) {
-                mod.files.read([&](const auto& fs, auto) {
-                    expect(!!pj.set(ids, fs, cg_id));
-                });
+            mod.read([&](const auto& fs, const auto& ids) {
+                expect(!!pj.set(ids, fs, cg_id));
             });
 
             expect(eq(pj.tree_nodes_size().first, cell_number * 3 + 1));
@@ -2723,7 +2670,7 @@ int main()
         irt::modeling mod;
         irt::project  pj;
 
-        const auto cg_id = mod.ids.write([&](auto& ids) {
+        const auto cg_id = mod.write([&](auto&, auto& ids) {
             auto  c1_id = ids.alloc_generic_component();
             auto& c1    = ids.components[c1_id];
             auto& s1    = ids.generic_components.get(c1.id.generic_id);
@@ -2766,13 +2713,10 @@ int main()
             return cg_id;
         });
 
-        mod.ids.read([&](const auto& ids, auto) {
-            mod.files.read([&](const auto& fs, auto) {
-                expect(
-                  pj.set(ids, fs, cg_id).has_error()); /* Fail to build the
-                                project since the constant models can not be
-                                initialized with dyn.port equals to 17. */
-            });
+        mod.read([&](const auto& fs, const auto& ids) {
+            expect(pj.set(ids, fs, cg_id).has_error()); /* Fail to build the
+                                 project since the constant models can not be
+                                 initialized with dyn.port equals to 17. */
         });
 
         irt::on_error_callback = old_error_callback;
@@ -2797,7 +2741,7 @@ int main()
         irt::project  pj;
         irt::i32      cell_number = 0;
 
-        const auto cg_id = mod.ids.write([&](auto& ids) {
+        const auto cg_id = mod.write([&](auto&, auto& ids) {
             auto  compo_id = ids.alloc_generic_component();
             auto& compo    = ids.components[compo_id];
             auto& gen      = ids.generic_components.get(compo.id.generic_id);
@@ -2841,9 +2785,8 @@ int main()
         });
 
         pj.native_sum_ports = false;
-        mod.ids.read([&](const auto& ids, auto) {
-            mod.files.read(
-              [&](const auto& fs, auto) { expect(!!pj.set(ids, fs, cg_id)); });
+        mod.read([&](const auto& fs, const auto& ids) {
+            expect(!!pj.set(ids, fs, cg_id));
         });
 
         int nb_sum_model      = 0;
@@ -2871,10 +2814,8 @@ int main()
         // A sum port of the simulation for the counter of each cell, fed by
         // its neighbours: 4 in the middle, 3 on the borders, 2 in the corners.
         irt::project native;
-        mod.ids.read([&](const auto& ids, auto) {
-            mod.files.read([&](const auto& fs, auto) {
-                expect(!!native.set(ids, fs, cg_id));
-            });
+        mod.read([&](const auto& fs, const auto& ids) {
+            expect(!!native.set(ids, fs, cg_id));
         });
 
         expect(eq(native.sim.models.ssize(), 2 * cell_number));
@@ -2889,7 +2830,7 @@ int main()
                 irt::project  pj;
                 pj.native_sum_ports = native;
 
-                const auto root_id = mod.ids.write([&](auto& ids) {
+                const auto root_id = mod.write([&](auto&, auto& ids) {
                     const auto c_id = ids.alloc_generic_component();
                     auto&      c    = ids.components[c_id];
                     auto& c_gen = ids.generic_components.get(c.id.generic_id);
@@ -2918,10 +2859,8 @@ int main()
                     return root_id;
                 });
 
-                mod.ids.read([&](const auto& ids, auto) {
-                    mod.files.read([&](const auto& fs, auto) {
-                        expect(fatal(pj.set(ids, fs, root_id).has_value()));
-                    });
+                mod.read([&](const auto& fs, const auto& ids) {
+                    expect(fatal(pj.set(ids, fs, root_id).has_value()));
                 });
 
                 auto sums = 0;
@@ -2988,7 +2927,7 @@ int main()
         irt::project  pj;
         irt::i32      cell_number = 0;
 
-        const auto cg_id = mod.ids.write([&](auto& ids) {
+        const auto cg_id = mod.write([&](auto&, auto& ids) {
             auto  compo_id = ids.alloc_generic_component();
             auto& compo    = ids.components[compo_id];
             auto& gen      = ids.generic_components.get(compo.id.generic_id);
@@ -3032,9 +2971,8 @@ int main()
         });
 
         pj.native_sum_ports = false;
-        mod.ids.read([&](const auto& ids, auto) {
-            mod.files.read(
-              [&](const auto& fs, auto) { expect(!!pj.set(ids, fs, cg_id)); });
+        mod.read([&](const auto& fs, const auto& ids) {
+            expect(!!pj.set(ids, fs, cg_id));
         });
 
         int nb_sum_model      = 0;
@@ -3085,7 +3023,7 @@ int main()
             irt::component_id compo_id{ 0 };
             irt::child_id     counter_child_id{ 0 };
 
-            const auto root_id = mod.ids.write([&](auto& ids) {
+            const auto root_id = mod.write([&](auto&, auto& ids) {
                 compo_id    = ids.alloc_generic_component();
                 auto& compo = ids.components[compo_id];
                 auto& gen   = ids.generic_components.get(compo.id.generic_id);
@@ -3137,10 +3075,8 @@ int main()
                 return root_id;
             });
 
-            mod.ids.read([&](const auto& ids, auto) {
-                mod.files.read([&](const auto& fs, auto) {
-                    expect(!!pj.set(ids, fs, root_id));
-                });
+            mod.read([&](const auto& fs, const auto& ids) {
+                expect(!!pj.set(ids, fs, root_id));
             });
 
             int nb_sum_model      = 0;
@@ -3174,7 +3110,7 @@ int main()
             // We replace the output-connection in grid with a
             // connection-pack.
 
-            mod.ids.write([&](auto& ids) {
+            mod.write([&](auto&, auto& ids) {
                 auto& cg = ids.components[cg_id];
                 auto& g  = ids.grid_components.get(cg.id.grid_id);
 
@@ -3188,10 +3124,8 @@ int main()
             });
 
             pj.native_sum_ports = false;
-            mod.ids.read([&](const auto& ids, auto) {
-                mod.files.read([&](const auto& fs, auto) {
-                    expect(!!pj.set(ids, fs, root_id));
-                });
+            mod.read([&](const auto& fs, const auto& ids) {
+                expect(!!pj.set(ids, fs, root_id));
             });
 
             nb_sum_model      = 0;
@@ -3221,7 +3155,7 @@ int main()
                         + 25u      // The connection-pack.
                       ));
 
-            mod.ids.read([&](const auto& ids, auto) noexcept {
+            mod.read([&](const auto&, const auto& ids) noexcept {
                 expect(eq(get_input_connection_number(
                             pj.sim,
                             pj.tree_nodes.try_to_get(pj.tn_head())
@@ -3238,7 +3172,7 @@ int main()
                        irt::port_option::classic);
             });
 
-            mod.ids.write([&](auto& ids) noexcept {
+            mod.write([&](auto&, auto& ids) noexcept {
                 auto& cg = ids.components[cg_id];
 
                 expect(cg.y.template get<irt::port_option>(cg_output_port_id) ==
@@ -3252,10 +3186,8 @@ int main()
             });
 
             pj.native_sum_ports = false;
-            mod.ids.read([&](const auto& ids, auto) {
-                mod.files.read([&](const auto& fs, auto) {
-                    expect(!!pj.set(ids, fs, root_id));
-                });
+            mod.read([&](const auto& fs, const auto& ids) {
+                expect(!!pj.set(ids, fs, root_id));
             });
 
             nb_sum_model      = 0;
@@ -3298,10 +3230,8 @@ int main()
 
             // A sum port of the simulation: the 25 constants and the counter.
             pj.native_sum_ports = true;
-            mod.ids.read([&](const auto& ids, auto) {
-                mod.files.read([&](const auto& fs, auto) {
-                    expect(!!pj.set(ids, fs, root_id));
-                });
+            mod.read([&](const auto& fs, const auto& ids) {
+                expect(!!pj.set(ids, fs, root_id));
             });
 
             expect(eq(pj.sim.models.ssize(), 5 * 5 * 2 + 1));
@@ -3332,7 +3262,7 @@ int main()
         irt::component_id cg_id{ 0 };
         irt::component_id compo_id{ 0 };
 
-        mod.ids.write([&](auto& ids) {
+        mod.write([&](auto&, auto& ids) {
             compo_id    = ids.alloc_generic_component();
             auto& compo = ids.components[compo_id];
             auto& gen   = ids.generic_components.get(compo.id.generic_id);
@@ -3391,7 +3321,7 @@ int main()
 
         irt::u32 edge_size{ 0 };
 
-        mod.ids.write([&](auto& ids) {
+        mod.write([&](auto&, auto& ids) {
             auto& cg = ids.components[cg_id];
             auto& g  = ids.graph_components.get(cg.id.graph_id);
             g.g      = *ret;
@@ -3404,9 +3334,8 @@ int main()
             edge_size = g.g.edges.size() * 2u * 2u;
         });
 
-        mod.ids.read([&](const auto& ids, auto) {
-            mod.files.read(
-              [&](const auto& fs, auto) { expect(!!pj.set(ids, fs, cg_id)); });
+        mod.read([&](const auto& fs, const auto& ids) {
+            expect(!!pj.set(ids, fs, cg_id));
         });
 
         expect(eq(pj.sim.models.ssize(), 3 * 4));
@@ -3432,7 +3361,7 @@ int main()
         irt::component_id compo_id{ 0 };
         irt::component_id cg_id{ 0 };
 
-        mod.ids.write([&](auto& ids) noexcept {
+        mod.write([&](auto&, auto& ids) noexcept {
             compo_id    = ids.alloc_generic_component();
             auto& compo = ids.components[compo_id];
             auto& gen   = ids.generic_components.get(compo.id.generic_id);
@@ -3500,7 +3429,7 @@ int main()
         expect(table.get("C"sv) >> fatal);
 
         irt::u32 edge_size = 0;
-        mod.ids.write([&](auto& ids) {
+        mod.write([&](auto&, auto& ids) {
             auto& cg = ids.components[cg_id];
             auto& g  = ids.graph_components.get(cg.id.graph_id);
 
@@ -3514,9 +3443,8 @@ int main()
         });
 
         pj.native_sum_ports = false;
-        mod.ids.read([&](const auto& ids, auto) {
-            mod.files.read(
-              [&](const auto& fs, auto) { expect(!!pj.set(ids, fs, cg_id)); });
+        mod.read([&](const auto& fs, const auto& ids) {
+            expect(!!pj.set(ids, fs, cg_id));
         });
 
         // Six components plus 2 automatic 4 sum models (5 input models
@@ -3583,7 +3511,7 @@ int main()
         irt::component_id head_id{ 0 };
         irt::port_id      p_cg_m_out{ 0 };
 
-        mod.ids.write([&](auto& ids) noexcept {
+        mod.write([&](auto&, auto& ids) noexcept {
             compo_id    = ids.alloc_generic_component();
             auto& compo = ids.components[compo_id];
             auto& gen   = ids.generic_components.get(compo.id.generic_id);
@@ -3663,7 +3591,7 @@ int main()
 
         irt::u32 edge_size{ 0 };
 
-        mod.ids.write([&](auto& ids) noexcept {
+        mod.write([&](auto&, auto& ids) noexcept {
             auto& cg = ids.components[cg_id];
             auto& g  = ids.graph_components.get(cg.id.graph_id);
 
@@ -3692,10 +3620,8 @@ int main()
         });
 
         pj.native_sum_ports = false;
-        mod.ids.read([&](const auto& ids, auto) {
-            mod.files.read([&](const auto& fs, auto) {
-                expect(!!pj.set(ids, fs, head_id));
-            });
+        mod.read([&](const auto& fs, const auto& ids) {
+            expect(!!pj.set(ids, fs, head_id));
         });
 
         // Six components plus 2 automatic 4 sum models (5 input models
@@ -3726,7 +3652,7 @@ int main()
 
         irt::modeling mod;
 
-        const auto dir_id = mod.files.write([&](auto& fs) {
+        const auto dir_id = mod.write([&](auto& fs, auto&) {
             const auto reg_id                   = fs.alloc_registred("temp", 0);
             fs.registred_paths.get(reg_id).path = temp_path.sv();
 
@@ -3737,7 +3663,7 @@ int main()
             return dir_id;
         });
 
-        const auto compo_id = mod.ids.write([&](auto& ids) {
+        const auto compo_id = mod.write([&](auto& fs, auto& ids) {
             const auto compo_id = ids.alloc_generic_component();
             auto&      compo    = ids.components[compo_id];
             auto&      gen = ids.generic_components.get(compo.id.generic_id);
@@ -3746,19 +3672,17 @@ int main()
             c.flags = irt::child_flags::observable;
             gen.children_names[gen.children.get_id(c)] = "cnt";
 
-            mod.files.write([&](auto& fs) {
+            {
                 ids.component_file_paths[compo_id].file = fs.alloc_file(
                   dir_id, "plot.irt", irt::file_type::component_file);
-            });
+            }
             return compo_id;
         });
 
         irt::project pj;
-        mod.ids.read([&](const auto& ids, auto) {
-            mod.files.read([&](const auto& fs, auto) {
-                expect(fatal(mod.save(ids, fs, compo_id).has_value()));
-                expect(fatal(pj.set(ids, fs, compo_id).has_value()));
-            });
+        mod.read([&](const auto& fs, const auto& ids) {
+            expect(fatal(mod.save(ids, fs, compo_id).has_value()));
+            expect(fatal(pj.set(ids, fs, compo_id).has_value()));
         });
 
         const auto tn_id  = pj.tn_head();
@@ -3776,23 +3700,21 @@ int main()
         tn.variable_observer_ids.set(uid, pj.variable_observers.get_id(vobs));
 
         irt::vector<char> buffer;
-        mod.files.read([&](const auto& files, auto) {
-            mod.ids.read([&](const auto& ids, auto) {
-                auto ret = irt::save_project(pj, files, ids);
-                expect(fatal(ret.has_value()));
-                buffer = std::move(*ret);
-            });
+        mod.read([&](const auto& files, const auto& ids) {
+            auto ret = irt::save_project(pj, files, ids);
+            expect(fatal(ret.has_value()));
+            buffer = std::move(*ret);
         });
 
         irt::project loaded;
-        mod.files.read([&](const auto& files, auto) {
-            mod.ids.read([&](const auto& ids, auto) {
+        mod
+          .read(
+            [&](const auto& files, const auto& ids) {
                 expect(fatal(irt::load_project(loaded, files, ids,
                                                std::span<const char>(
                                                  buffer.data(), buffer.size()))
                                .has_value()));
             });
-        });
 
         expect(fatal(eq(loaded.variable_observers.size(), 1u)));
         const auto& loaded_vobs = *loaded.variable_observers.begin();
@@ -3812,7 +3734,7 @@ int main()
 
         irt::modeling mod;
 
-        const auto dir_id = mod.files.write([&](auto& fs) {
+        const auto dir_id = mod.write([&](auto& fs, auto&) {
             const auto reg_id                   = fs.alloc_registred("temp", 0);
             fs.registred_paths.get(reg_id).path = temp_path.sv();
 
@@ -3823,7 +3745,7 @@ int main()
             return dir_id;
         });
 
-        const auto compo_id = mod.ids.write([&](auto& ids) {
+        const auto compo_id = mod.write([&](auto& fs, auto& ids) {
             const auto compo_id = ids.alloc_generic_component();
             auto&      compo    = ids.components[compo_id];
             auto&      gen = ids.generic_components.get(compo.id.generic_id);
@@ -3834,10 +3756,10 @@ int main()
             gen.children_names[k_id] = "k";
             gen.children_parameters[k_id].set_constant(1.0, 0.0);
 
-            mod.files.write([&](auto& fs) {
+            {
                 ids.component_file_paths[compo_id].file = fs.alloc_file(
                   dir_id, "param.irt", irt::file_type::component_file);
-            });
+            }
             return compo_id;
         });
 
@@ -3854,11 +3776,9 @@ int main()
         };
 
         irt::project pj;
-        mod.ids.read([&](const auto& ids, auto) {
-            mod.files.read([&](const auto& fs, auto) {
-                expect(fatal(mod.save(ids, fs, compo_id).has_value()));
-                expect(fatal(pj.set(ids, fs, compo_id).has_value()));
-            });
+        mod.read([&](const auto& fs, const auto& ids) {
+            expect(fatal(mod.save(ids, fs, compo_id).has_value()));
+            expect(fatal(pj.set(ids, fs, compo_id).has_value()));
         });
 
         const auto* tn = pj.tree_nodes.try_to_get(pj.tn_head());
@@ -3872,23 +3792,21 @@ int main()
         expect(eq(constant_value(pj), 5.0));
 
         irt::vector<char> buffer;
-        mod.files.read([&](const auto& files, auto) {
-            mod.ids.read([&](const auto& ids, auto) {
-                auto ret = irt::save_project(pj, files, ids);
-                expect(fatal(ret.has_value()));
-                buffer = std::move(*ret);
-            });
+        mod.read([&](const auto& files, const auto& ids) {
+            auto ret = irt::save_project(pj, files, ids);
+            expect(fatal(ret.has_value()));
+            buffer = std::move(*ret);
         });
 
         irt::project loaded;
-        mod.files.read([&](const auto& files, auto) {
-            mod.ids.read([&](const auto& ids, auto) {
+        mod
+          .read(
+            [&](const auto& files, const auto& ids) {
                 expect(fatal(irt::load_project(loaded, files, ids,
                                                std::span<const char>(
                                                  buffer.data(), buffer.size()))
                                .has_value()));
             });
-        });
 
         expect(fatal(loaded.simulation_init(mod).has_value()));
         expect(eq(constant_value(loaded), 5.0));
@@ -3900,7 +3818,7 @@ int main()
 
         irt::modeling mod;
 
-        const auto dir_id = mod.files.write([&](auto& fs) {
+        const auto dir_id = mod.write([&](auto& fs, auto&) {
             const auto reg_id                   = fs.alloc_registred("temp", 0);
             fs.registred_paths.get(reg_id).path = temp_path.sv();
 
@@ -3911,7 +3829,7 @@ int main()
             return dir_id;
         });
 
-        const auto compo_id = mod.ids.write([&](auto& ids) {
+        const auto compo_id = mod.write([&](auto& fs, auto& ids) {
             const auto compo_id = ids.alloc_generic_component();
             auto&      compo    = ids.components[compo_id];
             auto&      gen = ids.generic_components.get(compo.id.generic_id);
@@ -3931,19 +3849,17 @@ int main()
             gen.children_parameters[gen.children.get_id(k)].set_constant(1.0,
                                                                          0.0);
 
-            mod.files.write([&](auto& fs) {
+            {
                 ids.component_file_paths[compo_id].file = fs.alloc_file(
                   dir_id, "param.irt", irt::file_type::component_file);
-            });
+            }
             return compo_id;
         });
 
         irt::project pj;
-        mod.ids.read([&](const auto& ids, auto) {
-            mod.files.read([&](const auto& fs, auto) {
-                expect(fatal(mod.save(ids, fs, compo_id).has_value()));
-                expect(fatal(pj.set(ids, fs, compo_id).has_value()));
-            });
+        mod.read([&](const auto& fs, const auto& ids) {
+            expect(fatal(mod.save(ids, fs, compo_id).has_value()));
+            expect(fatal(pj.set(ids, fs, compo_id).has_value()));
         });
 
         auto* tn = pj.tree_nodes.try_to_get(pj.tn_head());
@@ -3978,12 +3894,10 @@ int main()
                        irt::color{ 0.9f, 0.1f, 1.0f, 0.0f });
 
         irt::vector<char> buffer;
-        mod.files.read([&](const auto& files, auto) {
-            mod.ids.read([&](const auto& ids, auto) {
-                auto ret = irt::save_project(pj, files, ids);
-                expect(fatal(ret.has_value()));
-                buffer = std::move(*ret);
-            });
+        mod.read([&](const auto& files, const auto& ids) {
+            auto ret = irt::save_project(pj, files, ids);
+            expect(fatal(ret.has_value()));
+            buffer = std::move(*ret);
         });
 
         const auto text = std::string_view(buffer.data(), buffer.size());
@@ -3998,14 +3912,14 @@ int main()
         expect(text.find(R"("type":"line")"sv) == std::string_view::npos);
 
         irt::project loaded;
-        mod.files.read([&](const auto& files, auto) {
-            mod.ids.read([&](const auto& ids, auto) {
+        mod
+          .read(
+            [&](const auto& files, const auto& ids) {
                 expect(fatal(irt::load_project(loaded, files, ids,
                                                std::span<const char>(
                                                  buffer.data(), buffer.size()))
                                .has_value()));
             });
-        });
 
         const auto* ltn = loaded.tree_nodes.try_to_get(loaded.tn_head());
         expect(fatal(ltn != nullptr));
@@ -4038,14 +3952,14 @@ int main()
           std::string_view(R"("parameters":{"global":[)").size(),
           R"("parameters":{"global":[{"name":"b","access":["b"],"parameter":{"real":[2.0,0.25,0.0,0.0],"integer":[0,0,0,0]}},)");
         irt::project former;
-        mod.files.read([&](const auto& files, auto) {
-            mod.ids.read([&](const auto& ids, auto) {
+        mod
+          .read(
+            [&](const auto& files, const auto& ids) {
                 expect(fatal(irt::load_project(
                                former, files, ids,
                                std::span<const char>(old.data(), old.size()))
                                .has_value()));
             });
-        });
         const auto* ftn = former.tree_nodes.try_to_get(former.tn_head());
         expect(fatal(ftn != nullptr));
         const auto* fb = ftn->parameters_ids.get("b"sv);
@@ -4063,12 +3977,12 @@ int main()
         irt::modeling          mod;
         irt::registred_path_id reg_id{ 0 };
 
-        mod.files.write([&](auto& fs) {
+        mod.write([&](auto& fs, auto&) {
             reg_id                              = fs.alloc_registred("temp", 0);
             fs.registred_paths.get(reg_id).path = temp_path.sv();
         });
 
-        const auto compo_id = mod.ids.write([&](auto& ids) {
+        const auto compo_id = mod.write([&](auto&, auto& ids) {
             const auto compo_id = ids.alloc_generic_component();
             auto&      compo    = ids.components[compo_id];
             auto&      gen = ids.generic_components.get(compo.id.generic_id);
@@ -4088,10 +4002,8 @@ int main()
         });
 
         irt::project pj;
-        mod.ids.read([&](const auto& ids, auto) {
-            mod.files.read([&](const auto& fs, auto) {
-                expect(fatal(pj.set(ids, fs, compo_id).has_value()));
-            });
+        mod.read([&](const auto& fs, const auto& ids) {
+            expect(fatal(pj.set(ids, fs, compo_id).has_value()));
         });
 
         pj.name            = "obs";
@@ -4275,7 +4187,7 @@ int main()
     "json: the sources survive a round trip"_test = [] {
         irt::modeling mod;
 
-        const auto id = mod.ids.write([&](auto& ids) {
+        const auto id = mod.write([&](auto&, auto& ids) {
             const auto id    = ids.alloc_generic_component();
             auto&      compo = ids.components[id];
             compo.srcs.data.reserve(4);
@@ -4297,7 +4209,7 @@ int main()
           mod, std::string_view(first.data(), first.size()));
         expect(fatal(read.has_value()));
 
-        mod.ids.read([&](const auto& ids, auto) {
+        mod.read([&](const auto&, const auto& ids) {
             const auto& srcs = ids.components[*read].srcs.data;
             expect(eq(srcs.size(), 2u));
 
@@ -4320,7 +4232,7 @@ int main()
     "json: the connections between incompatible ports are skipped"_test = [] {
         irt::modeling mod;
 
-        const auto id = mod.ids.write([&](auto& ids) {
+        const auto id = mod.write([&](auto&, auto& ids) {
             const auto id  = ids.alloc_generic_component();
             auto&      gen = ids.generic_components.get(
               ids.components[id].id.generic_id);
@@ -4362,7 +4274,7 @@ int main()
 
         expect(fatal(read.has_value()));
 
-        mod.ids.read([&](const auto& ids, auto) {
+        mod.read([&](const auto&, const auto& ids) {
             const auto& gen = ids.generic_components.get(
               ids.components[*read].id.generic_id);
             expect(eq(gen.children.size(), 3u));
@@ -4374,7 +4286,7 @@ int main()
         irt::modeling mod;
         constexpr int children = 300;
 
-        const auto id = mod.ids.write([&](auto& ids) {
+        const auto id = mod.write([&](auto&, auto& ids) {
             const auto id  = ids.alloc_generic_component();
             auto&      gen = ids.generic_components.get(
               ids.components[id].id.generic_id);
@@ -4394,7 +4306,7 @@ int main()
           mod, std::string_view(first.data(), first.size()));
         expect(fatal(read.has_value()));
 
-        mod.ids.read([&](const auto& ids, auto) {
+        mod.read([&](const auto&, const auto& ids) {
             const auto& gen = ids.generic_components.get(
               ids.components[*read].id.generic_id);
             expect(fatal(eq(gen.children.ssize(), children)));
@@ -4412,7 +4324,7 @@ int main()
           irt::modeling mod;
           constexpr int children = 300;
 
-          const auto id = mod.ids.write([&](auto& ids) {
+          const auto id = mod.write([&](auto&, auto& ids) {
               const auto id  = ids.alloc_generic_component();
               auto&      c   = ids.components[id];
               auto&      gen = ids.generic_components.get(c.id.generic_id);
@@ -4454,7 +4366,7 @@ int main()
             mod, std::string_view(first.data(), first.size()));
           expect(fatal(read.has_value()));
 
-          mod.ids.read([&](const auto& ids, auto) {
+          mod.read([&](const auto&, const auto& ids) {
               const auto& gen = ids.generic_components.get(
                 ids.components[*read].id.generic_id);
               expect(eq(gen.connections.ssize(), children - 1));
@@ -4466,7 +4378,7 @@ int main()
     "json: the parameters of a logical_clock survive a round trip"_test = [] {
         irt::modeling mod;
 
-        const auto id = mod.ids.write([&](auto& ids) {
+        const auto id = mod.write([&](auto&, auto& ids) {
             const auto id  = ids.alloc_generic_component();
             auto&      gen = ids.generic_components.get(
               ids.components[id].id.generic_id);
@@ -4483,7 +4395,7 @@ int main()
           mod, std::string_view(first.data(), first.size()));
         expect(fatal(read.has_value()));
 
-        mod.ids.read([&](const auto& ids, auto) {
+        mod.read([&](const auto&, const auto& ids) {
             const auto& gen = ids.generic_components.get(
               ids.components[*read].id.generic_id);
             expect(fatal(eq(gen.children.ssize(), 1)));
@@ -4500,7 +4412,7 @@ int main()
     "json: the logical_xor_2 survives a round trip"_test = [] {
         irt::modeling mod;
 
-        const auto id = mod.ids.write([&](auto& ids) {
+        const auto id = mod.write([&](auto&, auto& ids) {
             const auto id  = ids.alloc_generic_component();
             auto&      gen = ids.generic_components.get(
               ids.components[id].id.generic_id);
@@ -4518,7 +4430,7 @@ int main()
           mod, std::string_view(first.data(), first.size()));
         expect(fatal(read.has_value()));
 
-        mod.ids.read([&](const auto& ids, auto) {
+        mod.read([&](const auto&, const auto& ids) {
             const auto& gen = ids.generic_components.get(
               ids.components[*read].id.generic_id);
             expect(eq(gen.connections.size(), 1u));
@@ -4535,7 +4447,7 @@ int main()
     "json: the hsm source and constants survive a round trip"_test = [] {
         irt::modeling mod;
 
-        const auto id = mod.ids.write([&](auto& ids) {
+        const auto id = mod.write([&](auto&, auto& ids) {
             const auto id    = ids.alloc_hsm_component();
             auto&      compo = ids.components[id];
             auto&      hsm   = ids.hsm_components.get(compo.id.hsm_id);
@@ -4556,7 +4468,7 @@ int main()
           mod, std::string_view(first.data(), first.size()));
         expect(fatal(read.has_value()));
 
-        mod.ids.read([&](const auto& ids, auto) {
+        mod.read([&](const auto&, const auto& ids) {
             const auto& compo = ids.components[*read];
             const auto& hsm   = ids.hsm_components.get(compo.id.hsm_id);
 
@@ -4573,7 +4485,7 @@ int main()
     "json: the priority selections survive a round trip"_test = [] {
         irt::modeling mod;
 
-        const auto id = mod.ids.write([&](auto& ids) {
+        const auto id = mod.write([&](auto&, auto& ids) {
             const auto id    = ids.alloc_generic_component();
             auto&      compo = ids.components[id];
             auto&      gen   = ids.generic_components.get(compo.id.generic_id);
@@ -4594,7 +4506,7 @@ int main()
         const auto read = json_load_component(mod, text);
         expect(fatal(read.has_value()));
 
-        mod.ids.read([&](const auto& ids, auto) {
+        mod.read([&](const auto&, const auto& ids) {
             const auto& compo = ids.components[*read];
             const auto& gen   = ids.generic_components.get(compo.id.generic_id);
             expect(fatal(eq(gen.children.ssize(), 1)));
@@ -4628,7 +4540,7 @@ int main()
         expect(json_load_component(mod, R"({"name": "b", "type": "simple"})"sv)
                  .has_value());
 
-        mod.ids.read([&](const auto& ids, auto) {
+        mod.read([&](const auto&, const auto& ids) {
             expect(eq(ids.generic_components.size(), 1u));
         });
 
@@ -4638,7 +4550,7 @@ int main()
     "json: the grid options survive a round trip"_test = [] {
         irt::modeling mod;
 
-        const auto id = mod.ids.write([&](auto& ids) {
+        const auto id = mod.write([&](auto&, auto& ids) {
             const auto id = ids.alloc_grid_component();
             auto& grid = ids.grid_components.get(ids.components[id].id.grid_id);
             grid.resize(2, 3, irt::undefined<irt::component_id>());
@@ -4652,7 +4564,7 @@ int main()
           mod, std::string_view(first.data(), first.size()));
         expect(fatal(read.has_value()));
 
-        mod.ids.read([&](const auto& ids, auto) {
+        mod.read([&](const auto&, const auto& ids) {
             const auto& grid = ids.grid_components.get(
               ids.components[*read].id.grid_id);
             expect(eq(grid.row(), 2));
@@ -4667,7 +4579,7 @@ int main()
     "json: the wrappers without component are valid json"_test = [] {
         irt::modeling mod;
 
-        const auto id = mod.ids.write([&](auto& ids) {
+        const auto id = mod.write([&](auto&, auto& ids) {
             const auto id  = ids.alloc_generic_component();
             auto&      gen = ids.generic_components.get(
               ids.components[id].id.generic_id);
@@ -4691,14 +4603,14 @@ int main()
                                "examples")
                                 .string();
 
-        mod.files.write([&](auto& fs) {
+        mod.write([&](auto& fs, auto&) {
             const auto reg_id = fs.alloc_registred("system", 0);
             fs.registred_paths.get(reg_id).path = irt::path{ examples };
         });
 
         expect(fatal(mod.fill_components().has_value()));
 
-        mod.ids.read([&](const auto& ids, auto) {
+        mod.read([&](const auto&, const auto& ids) {
             expect(eq(ids.ssize(), 4));
 
             for (const auto id : ids)
@@ -4733,7 +4645,7 @@ int main()
         write("uses-bad.irt", child_of("bad.irt"));
 
         irt::modeling mod;
-        mod.files.write([&](auto& fs) {
+        mod.write([&](auto& fs, auto&) {
             const auto reg_id                   = fs.alloc_registred("temp", 0);
             fs.registred_paths.get(reg_id).path = temp_path.sv();
         });
@@ -4757,8 +4669,9 @@ int main()
         }
         expect(eq(errors, 2));
 
-        mod.files.read([&](const auto& fs, auto) {
-            mod.ids.read([&](const auto& ids, auto) {
+        mod
+          .read(
+            [&](const auto& fs, const auto& ids) {
                 expect(eq(ids.ssize(), 4));
 
                 for (const auto id : ids) {
@@ -4774,7 +4687,6 @@ int main()
                       << f->path.sv();
                 }
             });
-        });
 
         irt::on_error_callback = callback;
     };
@@ -4832,14 +4744,14 @@ int main()
                "destination": 2, "port-destination": 0}]})");
 
         irt::modeling mod;
-        mod.files.write([&](auto& fs) {
+        mod.write([&](auto& fs, auto&) {
             const auto reg_id                   = fs.alloc_registred("temp", 0);
             fs.registred_paths.get(reg_id).path = temp_path.sv();
         });
         expect(fatal(mod.fill_components().has_value()));
 
         irt::project pj;
-        mod.ids.read([&](const auto& ids, auto) {
+        mod.read([&](const auto& fs, const auto& ids) {
             auto top = irt::undefined<irt::component_id>();
             for (const auto id : ids)
                 if (ids.components[id].name.sv() == "top")
@@ -4847,9 +4759,9 @@ int main()
 
             expect(fatal(irt::is_defined(top)));
 
-            mod.files.read([&](const auto& fs, auto) {
+            {
                 expect(fatal(pj.set(ids, fs, top).has_value()));
-            });
+            }
         });
 
         pj.sim.limits.set_bound(0_t, 5_t);
@@ -4959,7 +4871,7 @@ int main()
 
         irt::modeling mod;
 
-        mod.files.write([&](auto& fs) {
+        mod.write([&](auto& fs, auto&) {
             const auto reg                   = fs.alloc_registred("temp", 0);
             fs.registred_paths.get(reg).path = temp_path.sv();
 
@@ -5012,7 +4924,7 @@ int main()
             irt::modeling mod;
             irt::project  pj;
 
-            const auto top = mod.ids.write([&](auto& ids) {
+            const auto top = mod.write([&](auto&, auto& ids) {
                 const auto hsm_id  = ids.alloc_hsm_component();
                 auto&      machine = ids.hsm_components
                                        .get(ids.components[hsm_id].id.hsm_id)
@@ -5043,9 +4955,8 @@ int main()
             });
 
             irt::status ret = irt::success();
-            mod.ids.read([&](const auto& ids, auto) {
-                mod.files.read(
-                  [&](const auto& fs, auto) { ret = pj.set(ids, fs, top); });
+            mod.read([&](const auto& fs, const auto& ids) {
+                ret = pj.set(ids, fs, top);
             });
             return ret;
         };
@@ -5064,7 +4975,7 @@ int main()
     "json: the scale of the ta of a generator survives a round trip"_test = [] {
         irt::modeling mod;
 
-        const auto id = mod.ids.write([&](auto& ids) {
+        const auto id = mod.write([&](auto&, auto& ids) {
             const auto id    = ids.alloc_generic_component();
             auto&      compo = ids.components[id];
             auto&      gen   = ids.generic_components.get(compo.id.generic_id);
@@ -5093,7 +5004,7 @@ int main()
           mod, std::string_view(first.data(), first.size()));
         expect(fatal(read.has_value()));
 
-        mod.ids.read([&](const auto& ids, auto) {
+        mod.read([&](const auto&, const auto& ids) {
             const auto& gen = ids.generic_components.get(
               ids.components[*read].id.generic_id);
 
@@ -5123,7 +5034,7 @@ int main()
     "json: the fifo of the queues survives a round trip"_test = [] {
         irt::modeling mod;
 
-        const auto id = mod.ids.write([&](auto& ids) {
+        const auto id = mod.write([&](auto&, auto& ids) {
             const auto id    = ids.alloc_generic_component();
             auto&      compo = ids.components[id];
             auto&      gen   = ids.generic_components.get(compo.id.generic_id);
@@ -5151,7 +5062,7 @@ int main()
           mod, std::string_view(first.data(), first.size()));
         expect(fatal(read.has_value()));
 
-        mod.ids.read([&](const auto& ids, auto) {
+        mod.read([&](const auto&, const auto& ids) {
             const auto& gen = ids.generic_components.get(
               ids.components[*read].id.generic_id);
 
@@ -5192,7 +5103,7 @@ int main()
     "json: a connection to an unknown port of a model is refused"_test = [] {
         irt::modeling mod;
 
-        const auto id = mod.ids.write([&](auto& ids) {
+        const auto id = mod.write([&](auto&, auto& ids) {
             const auto id  = ids.alloc_generic_component();
             auto&      gen = ids.generic_components.get(
               ids.components[id].id.generic_id);
@@ -5268,7 +5179,7 @@ int main()
 
         irt::modeling mod;
 
-        const auto compo_id = mod.ids.write([&](auto& ids) {
+        const auto compo_id = mod.write([&](auto&, auto& ids) {
             const auto compo_id = ids.alloc_generic_component();
             auto&      compo    = ids.components[compo_id];
             auto&      gen = ids.generic_components.get(compo.id.generic_id);
@@ -5287,10 +5198,8 @@ int main()
         });
 
         irt::project pj;
-        mod.ids.read([&](const auto& ids, auto) {
-            mod.files.read([&](const auto& fs, auto) {
-                expect(fatal(pj.set(ids, fs, compo_id).has_value()));
-            });
+        mod.read([&](const auto& fs, const auto& ids) {
+            expect(fatal(pj.set(ids, fs, compo_id).has_value()));
         });
 
         pj.sim.limits.set_bound(0_t, 100_t);
@@ -5427,7 +5336,7 @@ int main()
 
         irt::modeling mod;
 
-        const auto compo_id = mod.ids.write([&](auto& ids) {
+        const auto compo_id = mod.write([&](auto&, auto& ids) {
             const auto compo_id = ids.alloc_generic_component();
             auto&      compo    = ids.components[compo_id];
             auto&      gen = ids.generic_components.get(compo.id.generic_id);
@@ -5447,10 +5356,8 @@ int main()
         });
 
         irt::project pj;
-        mod.ids.read([&](const auto& ids, auto) {
-            mod.files.read([&](const auto& fs, auto) {
-                expect(fatal(pj.set(ids, fs, compo_id).has_value()));
-            });
+        mod.read([&](const auto& fs, const auto& ids) {
+            expect(fatal(pj.set(ids, fs, compo_id).has_value()));
         });
 
         pj.sim.limits.set_bound(0_t, 100_t);
@@ -5692,7 +5599,7 @@ int main()
     "graph name_suffix ignores duplicated edges"_test = [] {
         irt::modeling mod;
 
-        mod.ids.write([&](auto& ids) {
+        mod.write([&](auto&, auto& ids) {
             const auto c_id = ids.alloc_generic_component();
             auto&      c    = ids.components[c_id];
             c.get_or_add_y("M");

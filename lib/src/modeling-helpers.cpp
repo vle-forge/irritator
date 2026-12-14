@@ -22,7 +22,7 @@ expected<registred_path_id> make_registred_dir(
   const std::string_view name,
   const std::string_view dir) noexcept
 {
-    return mod.files.write([&](auto& fs) -> expected<registred_path_id> {
+    return mod.write([&](auto& fs, auto&) -> expected<registred_path_id> {
         const auto id = fs.alloc_registred(name, 0);
         if (is_undefined(id))
             return make_error(modeling_errc::memory_error);
@@ -40,7 +40,7 @@ expected<dir_path_id> make_dir(modeling&               mod,
                                const registred_path_id reg,
                                const std::string_view  name) noexcept
 {
-    return mod.files.write([&](auto& fs) -> expected<dir_path_id> {
+    return mod.write([&](auto& fs, auto&) -> expected<dir_path_id> {
         const auto id = fs.alloc_dir(reg, name);
         if (is_undefined(id))
             return make_error(modeling_errc::memory_error);
@@ -96,14 +96,12 @@ expected<file_path_id> save_component(modeling&              mod,
                                       const component_id     id,
                                       const std::string_view file) noexcept
 {
-    const auto file_id = mod.files.write([&](auto& fs) {
-        return fs.alloc_file(dir, file, file_type::component_file);
-    });
+    return mod.write([&](auto& fs, auto& ids) -> expected<file_path_id> {
+        const auto file_id = fs.alloc_file(dir, file,
+                                           file_type::component_file);
+        if (is_undefined(file_id))
+            return make_error(modeling_errc::file_error);
 
-    if (is_undefined(file_id))
-        return make_error(modeling_errc::file_error);
-
-    return mod.ids.write([&](auto& ids) -> expected<file_path_id> {
         ids.component_file_paths[id].file = file_id;
 
         constexpr color white = { 1.f, 1.f, 1.f, 1.f };
@@ -111,8 +109,7 @@ expected<file_path_id> save_component(modeling&              mod,
             ids.component_colors[id] = component_color(
               file.substr(0, file.rfind('.')));
 
-        irt_check(mod.files.read(
-          [&](const auto& fs, auto) { return mod.save(ids, fs, id); }));
+        irt_check(mod.save(ids, fs, id));
 
         return file_id;
     });
@@ -122,8 +119,8 @@ status write_file(modeling&                 mod,
                   const file_path_id        id,
                   const std::span<const u8> bytes) noexcept
 {
-    const auto filename = mod.files.read(
-      [&](const auto& fs, auto) { return make_file(fs, id); });
+    const auto filename = mod.read(
+      [&](const auto& fs, const auto&) { return make_file(fs, id); });
 
     if (not filename)
         return make_error(modeling_errc::file_error);

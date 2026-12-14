@@ -72,7 +72,7 @@ static void update_child_component_task(
             tab->uniq_component_children.write_only([&](auto& vec) noexcept {
                 vec.clear();
 
-                app.mod.ids.read([&](const auto& ids, auto) noexcept {
+                app.mod.read([&](const auto&, const auto& ids) noexcept {
                     if (not ids.exists(tab->id))
                         return;
 
@@ -464,7 +464,7 @@ static bool display_binary_source(
                 }
             }
 
-            u += app.mod.files.read([&](const auto& fs, auto) noexcept -> int {
+            u += app.mod.read([&](const auto& fs, const auto&) noexcept -> int {
                 if (const auto* f = fs.file_paths.try_to_get(tab.file.file)) {
                     if (fs.dir_paths.try_to_get(f->parent)) {
                         const auto old = bin.file;
@@ -514,7 +514,7 @@ static bool display_text_source(
                 }
             }
 
-            u += app.mod.files.read([&](const auto& fs, auto) noexcept -> int {
+            u += app.mod.read([&](const auto& fs, const auto&) noexcept -> int {
                 if (const auto* f = fs.file_paths.try_to_get(tab.file.file)) {
                     if (fs.dir_paths.try_to_get(f->parent)) {
                         const auto old = txt.file;
@@ -1984,9 +1984,9 @@ static component_editor_result display_component_editor_subtable(
         if (ImGui::BeginMenuBar()) {
             if (ImGui::BeginMenu("File")) {
                 if (ImGui::BeginMenu("Save")) {
-                    action |= app.mod.files.read(
+                    action |= app.mod.read(
                       [&](const auto& fs,
-                          auto) noexcept -> component_editor_result {
+                          const auto&) noexcept -> component_editor_result {
                           const auto selected = tab.file_select.combobox(
                             app, fs, file_type::component_file,
                             file_selector::flags(
@@ -2156,7 +2156,8 @@ static component_editor_result display_component_editor_subtable(
                             ImGui::TreePop();
                         }
 
-                        app.mod.ids.read([&](const auto& ids, auto) noexcept {
+                        app.mod.read([&](const auto&,
+                                         const auto& ids) noexcept {
                             if (ImGui::TreeNode("Connections")) {
                                 if (show_input_connections(ids, tab))
                                     action |= component_editor_result_type::
@@ -2203,7 +2204,7 @@ static component_editor_result display_component_editor_subtable(
             action |= component_editor_result_type::do_store_component;
         }
 
-        if (app.mod.ids.read([&](const auto& ids, auto) noexcept -> bool {
+        if (app.mod.read([&](const auto&, const auto& ids) noexcept -> bool {
                 return element.show_selected_nodes(ed, ids, tab.compo);
             }))
             action |= component_editor_result_type::do_store_component;
@@ -2211,7 +2212,7 @@ static component_editor_result display_component_editor_subtable(
         ImGui::EndChild();
 
         ImGui::TableSetColumnIndex(1);
-        if (app.mod.ids.read([&](const auto& ids, auto) noexcept -> bool {
+        if (app.mod.read([&](const auto&, const auto& ids) noexcept -> bool {
                 return element.show(ed, ids, tab.compo);
             }))
             action |= component_editor_result_type::do_store_component;
@@ -2231,8 +2232,9 @@ static auto display_component_editor(component_editor&      ed,
 {
     auto& app = container_of(&ed, &application::component_ed);
 
-    const auto do_close = app.mod.ids.read(
-      [&](const auto& ids, const auto version) noexcept -> bool {
+    const auto do_close = app.mod.read(
+      [&](const auto&, const auto& ids) noexcept -> bool {
+          const auto version = app.mod.version();
           if (version != tab.version) {
               tab.version = version;
 
@@ -2275,8 +2277,8 @@ static auto display_component_editor(component_editor&      ed,
         action |= display_component_editor_subtable(app, *element, tab);
 
         if (is_defined(tab.file.file)) {
-            const auto is_valid_filename = app.mod.files.read(
-              [&](const auto& fs, auto) noexcept -> bool {
+            const auto is_valid_filename = app.mod.read(
+              [&](const auto& fs, const auto&) noexcept -> bool {
                   if (const auto* f = fs.file_paths.try_to_get(tab.file.file))
                       return is_valid_irt_filename(f->path.sv());
 
@@ -2292,12 +2294,13 @@ static auto display_component_editor(component_editor&      ed,
         if (action.any()) {
             const auto tab_id = ed.tabs.get_id(tab);
 
-            app.add_gui_task([&app, tab_id, action]() {
-                auto* tab = app.component_ed.tabs.try_to_get(tab_id);
-                if (not tab)
-                    return;
+            app
+              .post_modeling_write(
+                [&app, tab_id, action](auto& fs, auto& ids) noexcept {
+                    auto* tab = app.component_ed.tabs.try_to_get(tab_id);
+                    if (not tab)
+                        return;
 
-                app.mod.ids.write([&](auto& ids) {
                     if (not ids.exists(tab->id))
                         return;
 
@@ -2308,7 +2311,7 @@ static auto display_component_editor(component_editor&      ed,
                         ids.component_file_paths[tab->id]   = tab->file;
                         ids.component_descriptions[tab->id] = tab->desc;
 
-                        app.mod.files.read([&](const auto& fs, auto) noexcept {
+                        {
                             if (auto ret = app.mod.save(ids, fs, tab->id);
                                 not ret) {
                                 log(log_level::error, [&](auto& msg) {
@@ -2327,7 +2330,7 @@ static auto display_component_editor(component_editor&      ed,
                                            tab->compo.name.sv());
                                 });
                             }
-                        });
+                        }
 
                         return;
                     }
@@ -2357,10 +2360,9 @@ static auto display_component_editor(component_editor&      ed,
                                  do_store_external_source])
                         ids.components[tab->id]
                           .file_status = component_file_status::modified;
-                });
-            });
 
-            app.component_sel.task_update();
+                    app.component_sel.task_update();
+                });
         }
     }
 
@@ -2493,17 +2495,17 @@ void component_editor::request_to_open(const component_id id) noexcept
 {
     auto& app = container_of(this, &application::component_ed);
 
-    app.mod.ids.read([&](const auto& ids, auto) noexcept {
+    app.mod.read([&](const auto&, const auto& ids) noexcept {
         const auto& compo  = ids.components[id];
         const auto  tab_id = find_in_tabs(tabs, id);
 
         if (tabs.try_to_get(tab_id)) {
             ImGui::SetWindowFocus(make_title(compo.name.sv(), id).c_str());
         } else {
-            const auto file_access = app.mod.files.read(
+            const auto file_access = app.mod.read(
               [id = ids.component_file_paths[id].file](
                 const auto& fs,
-                auto) noexcept -> file_access::full_file_access_result {
+                const auto&) noexcept -> file_access::full_file_access_result {
                   return fs.get_full_access(id);
               });
 
@@ -2590,14 +2592,12 @@ void component_editor::add_generic_component_data() noexcept
 {
     auto& app = container_of(this, &application::component_ed);
 
-    app.add_gui_task([&]() {
-        app.mod.ids.write([&](auto& ids) noexcept {
-            if (const auto compo_id = ids.alloc_generic_component();
-                is_defined(compo_id)) {
-                request_to_open(compo_id);
-                app.component_sel.update();
-            }
-        });
+    app.post_modeling_write([&](auto&, auto& ids) noexcept {
+        if (const auto compo_id = ids.alloc_generic_component();
+            is_defined(compo_id)) {
+            request_to_open(compo_id);
+            app.component_sel.update();
+        }
     });
 }
 
@@ -2605,14 +2605,12 @@ void component_editor::add_grid_component_data() noexcept
 {
     auto& app = container_of(this, &application::component_ed);
 
-    app.add_gui_task([&]() {
-        app.mod.ids.write([&](auto& ids) noexcept {
-            if (const auto compo_id = ids.alloc_grid_component();
-                is_defined(compo_id)) {
-                request_to_open(compo_id);
-                app.component_sel.update();
-            }
-        });
+    app.post_modeling_write([&](auto&, auto& ids) noexcept {
+        if (const auto compo_id = ids.alloc_grid_component();
+            is_defined(compo_id)) {
+            request_to_open(compo_id);
+            app.component_sel.update();
+        }
     });
 }
 
@@ -2620,14 +2618,12 @@ void component_editor::add_graph_component_data() noexcept
 {
     auto& app = container_of(this, &application::component_ed);
 
-    app.add_gui_task([&]() {
-        app.mod.ids.write([&](auto& ids) noexcept {
-            if (const auto compo_id = ids.alloc_graph_component();
-                is_defined(compo_id)) {
-                request_to_open(compo_id);
-                app.component_sel.update();
-            }
-        });
+    app.post_modeling_write([&](auto&, auto& ids) noexcept {
+        if (const auto compo_id = ids.alloc_graph_component();
+            is_defined(compo_id)) {
+            request_to_open(compo_id);
+            app.component_sel.update();
+        }
     });
 }
 
@@ -2635,14 +2631,12 @@ void component_editor::add_hsm_component_data() noexcept
 {
     auto& app = container_of(this, &application::component_ed);
 
-    app.add_gui_task([&]() {
-        app.mod.ids.write([&](auto& ids) noexcept {
-            if (const auto compo_id = ids.alloc_hsm_component();
-                is_defined(compo_id)) {
-                request_to_open(compo_id);
-                app.component_sel.update();
-            }
-        });
+    app.post_modeling_write([&](auto&, auto& ids) noexcept {
+        if (const auto compo_id = ids.alloc_hsm_component();
+            is_defined(compo_id)) {
+            request_to_open(compo_id);
+            app.component_sel.update();
+        }
     });
 }
 
@@ -2650,14 +2644,12 @@ void component_editor::add_simulation_component_data() noexcept
 {
     auto& app = container_of(this, &application::component_ed);
 
-    app.add_gui_task([&]() {
-        app.mod.ids.write([&](auto& ids) noexcept {
-            if (const auto compo_id = ids.alloc_sim_component();
-                is_defined(compo_id)) {
-                request_to_open(compo_id);
-                app.component_sel.update();
-            }
-        });
+    app.post_modeling_write([&](auto&, auto& ids) noexcept {
+        if (const auto compo_id = ids.alloc_sim_component();
+            is_defined(compo_id)) {
+            request_to_open(compo_id);
+            app.component_sel.update();
+        }
     });
 }
 

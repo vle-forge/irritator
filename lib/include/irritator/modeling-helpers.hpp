@@ -249,26 +249,24 @@ expected<file_path_id> save_project(modeling&              mod,
                                     const time             end,
                                     Observe&&              observe) noexcept
 {
-    const auto file_id = mod.files.write([&](auto& fs) {
+    const auto file_id = mod.write([&](auto& fs, auto&) {
         return fs.alloc_file(dir, file, file_type::project_file);
     });
 
     if (is_undefined(file_id))
         return make_error(modeling_errc::file_error);
 
-    return mod.ids.read([&](const auto& ids, auto) {
-        return mod.files.read(
-          [&](const auto& fs, auto) -> expected<file_path_id> {
-              project pj;
-              pj.project_file = file_id;
-              pj.sim.limits.set_bound(time_domain::zero, end);
-              irt_check(pj.set(ids, fs, top));
-              irt_check(observe(pj));
-              irt_check(pj.save(fs, ids));
+    return mod.read(
+      [&](const auto& fs, const auto& ids) -> expected<file_path_id> {
+          project pj;
+          pj.project_file = file_id;
+          pj.sim.limits.set_bound(time_domain::zero, end);
+          irt_check(pj.set(ids, fs, top));
+          irt_check(observe(pj));
+          irt_check(pj.save(fs, ids));
 
-              return file_id;
-          });
-    });
+          return file_id;
+      });
 }
 
 } // namespace irt

@@ -578,11 +578,9 @@ public:
     bench_simulation(irt::modeling& mod, const bench& b) noexcept
       : m_bench(b)
     {
-        mod.ids.read([&](const auto& ids, auto) {
-            mod.files.read([&](const auto& fs, auto) {
-                boost::ut::expect(
-                  boost::ut::fatal(m_pj.set(ids, fs, b.id).has_value()));
-            });
+        mod.read([&](const auto& fs, const auto& ids) {
+            boost::ut::expect(
+              boost::ut::fatal(m_pj.set(ids, fs, b.id).has_value()));
         });
     }
 
@@ -698,7 +696,7 @@ bench load_bench(irt::modeling&         mod,
                  const int              inputs,
                  const int              outputs)
 {
-    mod.files.write([&](auto& fs) {
+    mod.write([&](auto& fs, auto&) {
         const auto reg                   = fs.alloc_registred("circuits", 0);
         fs.registred_paths.get(reg).path = dir;
     });
@@ -710,8 +708,8 @@ bench load_bench(irt::modeling&         mod,
                .outputs = irt::vector<irt::child_id>(outputs,
                                                      irt::reserve_tag) };
 
-    mod.ids.read([&](const auto& ids, auto) {
-        mod.files.read([&](const auto& fs, auto) {
+    mod.read([&](const auto& fs, const auto& ids) {
+        {
             for (const auto id : ids) {
                 const auto* f = fs.file_paths.try_to_get(
                   ids.component_file_paths[id].file);
@@ -722,7 +720,7 @@ bench load_bench(irt::modeling&         mod,
                 if (f and f->path.sv() == file)
                     ret.id = id;
             }
-        });
+        }
 
         boost::ut::expect(boost::ut::fatal(ids.exists(ret.id)));
         const auto& gen = ids.generic_components.get(
@@ -1061,13 +1059,13 @@ int main(int argc, const char* argv[])
 
         irt::modeling mod;
         const auto    dir_id = make_circuits_dir(mod, temp.c_str());
-        const auto    bin    = mod.files.write([&](auto& fs) {
+        const auto    bin    = mod.write([&](auto& fs, auto&) {
             return fs.alloc_file(dir_id, "functional.bin",
                                  irt::file_type::binary_file);
         });
         expect(fatal(irt::write_file(mod, bin, image).has_value()));
 
-        const auto b = mod.ids.write([&](auto& ids) {
+        const auto b = mod.write([&](auto&, auto& ids) {
             auto parts   = make_cpu_parts(ids, {});
             parts.memory = make_memory(ids, image, bin);
             return make_bench(ids, make_cpu(ids, parts));
@@ -1288,7 +1286,7 @@ int main(int argc, const char* argv[])
     "adder-4-bits-every-addition"_test = [] {
         irt::modeling mod;
 
-        const auto b = mod.ids.write([&](auto& ids) {
+        const auto b = mod.write([&](auto&, auto& ids) {
             const auto fa = make_full_adder(ids);
             return make_bench(ids, as_circuit(make_adder<4>(ids, fa)));
         });
@@ -1306,7 +1304,7 @@ int main(int argc, const char* argv[])
     "alu-8-bits-follows-the-6502-operations"_test = [] {
         irt::modeling mod;
 
-        const auto b = mod.ids.write([&](auto& ids) {
+        const auto b = mod.write([&](auto&, auto& ids) {
             const auto fa = make_full_adder(ids);
             return make_bench(ids, make_alu(ids, make_adder<8>(ids, fa)));
         });
@@ -1318,8 +1316,9 @@ int main(int argc, const char* argv[])
     "counter-8-bits-counts-the-rising-edges"_test = [] {
         irt::modeling mod;
 
-        const auto b = mod.ids.write(
-          [&](auto& ids) { return make_bench(ids, make_counter<8>(ids)); });
+        const auto b = mod.write([&](auto&, auto& ids) {
+            return make_bench(ids, make_counter<8>(ids));
+        });
 
         bench_simulation sim(mod, b);
 
@@ -1333,8 +1332,9 @@ int main(int argc, const char* argv[])
     "register-8-bits-loads-only-when-load-is-true"_test = [] {
         irt::modeling mod;
 
-        const auto b = mod.ids.write(
-          [&](auto& ids) { return make_bench(ids, make_register<8>(ids)); });
+        const auto b = mod.write([&](auto&, auto& ids) {
+            return make_bench(ids, make_register<8>(ids));
+        });
 
         bench_simulation sim(mod, b);
         std::mt19937     gen(4321u);
@@ -1356,7 +1356,7 @@ int main(int argc, const char* argv[])
     "accumulator-loads-the-result-of-the-alu"_test = [] {
         irt::modeling mod;
 
-        const auto b = mod.ids.write([&](auto& ids) {
+        const auto b = mod.write([&](auto&, auto& ids) {
             const auto fa  = make_full_adder(ids);
             const auto alu = make_alu(ids, make_adder<8>(ids, fa));
             const auto reg = make_register<8>(ids);
@@ -1394,7 +1394,7 @@ int main(int argc, const char* argv[])
     "execution-unit-keeps-the-flags-of-the-loaded-results"_test = [] {
         irt::modeling mod;
 
-        const auto b = mod.ids.write([&](auto& ids) {
+        const auto b = mod.write([&](auto&, auto& ids) {
             const auto fa  = make_full_adder(ids);
             const auto alu = make_alu(ids, make_adder<8>(ids, fa));
             const auto acc = make_accumulator(ids, alu, make_register<8>(ids));
@@ -1438,7 +1438,7 @@ int main(int argc, const char* argv[])
     "program-counter-increments-and-jumps"_test = [] {
         irt::modeling mod;
 
-        const auto b = mod.ids.write([&](auto& ids) {
+        const auto b = mod.write([&](auto&, auto& ids) {
             return make_bench(ids, make_program_counter(ids));
         });
 
@@ -1470,7 +1470,7 @@ int main(int argc, const char* argv[])
     "stack-pointer-loads-increments-and-decrements"_test = [] {
         irt::modeling mod;
 
-        const auto b = mod.ids.write([&](auto& ids) {
+        const auto b = mod.write([&](auto&, auto& ids) {
             return make_bench(ids,
                               make_stack_pointer(ids, make_register<8>(ids)));
         });
@@ -1506,8 +1506,8 @@ int main(int argc, const char* argv[])
     "memory-reads-what-was-written"_test = [] {
         irt::modeling mod;
 
-        const auto b = mod.ids.write(
-          [&](auto& ids) { return make_bench(ids, make_memory(ids)); });
+        const auto b = mod.write(
+          [&](auto&, auto& ids) { return make_bench(ids, make_memory(ids)); });
 
         bench_simulation sim(mod, b);
         std::mt19937     gen(8642u);
@@ -1588,7 +1588,7 @@ int main(int argc, const char* argv[])
     "memory-starts-with-its-content"_test = [] {
         const auto    content = random_bytes(300, 1357u);
         irt::modeling mod;
-        const auto    b = mod.ids.write([&](auto& ids) {
+        const auto    b = mod.write([&](auto&, auto& ids) {
             return make_bench(ids, make_memory(ids, content));
         });
 
@@ -1656,7 +1656,7 @@ int main(int argc, const char* argv[])
         const auto content = random_bytes(200, 2468u);
         {
             irt::modeling mod;
-            const auto    compo = mod.ids.write([&](auto& ids) {
+            const auto    compo = mod.write([&](auto&, auto& ids) {
                 const auto mem = make_memory(ids, content);
                 const auto b   = make_bench(ids, mem);
                 return std::array{ mem.id, b.id };
@@ -1691,8 +1691,8 @@ int main(int argc, const char* argv[])
         };
 
         irt::modeling mod;
-        const auto    b = mod.ids.write(
-          [&](auto& ids) { return make_cpu_bench(ids, program); });
+        const auto    b = mod.write(
+          [&](auto&, auto& ids) { return make_cpu_bench(ids, program); });
 
         bench_simulation sim(mod, b);
         check_cpu(sim, program, 40);
@@ -1724,8 +1724,8 @@ int main(int argc, const char* argv[])
         put(0x0100, { 0xd0, 0xf0 });       // BNE $00F2, previous page
 
         irt::modeling mod;
-        const auto    b = mod.ids.write(
-          [&](auto& ids) { return make_cpu_bench(ids, program); });
+        const auto    b = mod.write(
+          [&](auto&, auto& ids) { return make_cpu_bench(ids, program); });
 
         bench_simulation sim(mod, b);
         const auto       run = check_cpu(sim, program, 60);
@@ -1750,8 +1750,8 @@ int main(int argc, const char* argv[])
         };
 
         irt::modeling mod;
-        const auto    b = mod.ids.write(
-          [&](auto& ids) { return make_cpu_bench(ids, program); });
+        const auto    b = mod.write(
+          [&](auto&, auto& ids) { return make_cpu_bench(ids, program); });
 
         bench_simulation sim(mod, b);
         const auto       run = check_cpu(sim, program, 33);
@@ -1798,8 +1798,8 @@ int main(int argc, const char* argv[])
         put(0x01f0, { 0x4c, 0x06, 0x00 }); // JMP $0006
 
         irt::modeling mod;
-        const auto    b = mod.ids.write(
-          [&](auto& ids) { return make_cpu_bench(ids, program); });
+        const auto    b = mod.write(
+          [&](auto&, auto& ids) { return make_cpu_bench(ids, program); });
 
         bench_simulation sim(mod, b);
         const auto       run = check_cpu(sim, program, 70);
@@ -1832,8 +1832,8 @@ int main(int argc, const char* argv[])
         put(0x0030, { 0x80, 0x05, 0xf1 });
 
         irt::modeling mod;
-        const auto    b = mod.ids.write(
-          [&](auto& ids) { return make_cpu_bench(ids, program); });
+        const auto    b = mod.write(
+          [&](auto&, auto& ids) { return make_cpu_bench(ids, program); });
 
         bench_simulation sim(mod, b);
         const auto       run = check_cpu(sim, program, 40);
@@ -1873,8 +1873,8 @@ int main(int argc, const char* argv[])
         put(0x0040, { 0x07 });
 
         irt::modeling mod;
-        const auto    b = mod.ids.write(
-          [&](auto& ids) { return make_cpu_bench(ids, program); });
+        const auto    b = mod.write(
+          [&](auto&, auto& ids) { return make_cpu_bench(ids, program); });
 
         bench_simulation sim(mod, b);
         const auto       run = check_cpu(sim, program, 40);
@@ -1901,8 +1901,8 @@ int main(int argc, const char* argv[])
         };
 
         irt::modeling mod;
-        const auto    b = mod.ids.write(
-          [&](auto& ids) { return make_cpu_bench(ids, program); });
+        const auto    b = mod.write(
+          [&](auto&, auto& ids) { return make_cpu_bench(ids, program); });
 
         bench_simulation sim(mod, b);
         check_cpu(sim, program, 60);
@@ -1933,8 +1933,8 @@ int main(int argc, const char* argv[])
         };
 
         irt::modeling mod;
-        const auto    b = mod.ids.write(
-          [&](auto& ids) { return make_cpu_bench(ids, program); });
+        const auto    b = mod.write(
+          [&](auto&, auto& ids) { return make_cpu_bench(ids, program); });
 
         bench_simulation sim(mod, b);
         check_cpu(sim, program, 60);
@@ -1963,8 +1963,8 @@ int main(int argc, const char* argv[])
         };
 
         irt::modeling mod;
-        const auto    b = mod.ids.write(
-          [&](auto& ids) { return make_cpu_bench(ids, program); });
+        const auto    b = mod.write(
+          [&](auto&, auto& ids) { return make_cpu_bench(ids, program); });
 
         bench_simulation sim(mod, b);
         const auto       run = check_cpu(sim, program, 50);
@@ -2010,8 +2010,8 @@ int main(int argc, const char* argv[])
         put(0x01ff, { 0x50 });
 
         irt::modeling mod;
-        const auto    b = mod.ids.write(
-          [&](auto& ids) { return make_cpu_bench(ids, program); });
+        const auto    b = mod.write(
+          [&](auto&, auto& ids) { return make_cpu_bench(ids, program); });
 
         bench_simulation sim(mod, b);
         const auto       run = check_cpu(sim, program, 60);
@@ -2056,8 +2056,8 @@ int main(int argc, const char* argv[])
         put(0x00ff, { 0xc0 });
 
         irt::modeling mod;
-        const auto    b = mod.ids.write(
-          [&](auto& ids) { return make_cpu_bench(ids, program); });
+        const auto    b = mod.write(
+          [&](auto&, auto& ids) { return make_cpu_bench(ids, program); });
 
         bench_simulation sim(mod, b);
         const auto       run = check_cpu(sim, program, 60);
@@ -2102,8 +2102,8 @@ int main(int argc, const char* argv[])
         std::copy(code.begin(), code.end(), program.begin());
 
         irt::modeling mod;
-        const auto    b = mod.ids.write(
-          [&](auto& ids) { return make_cpu_bench(ids, program); });
+        const auto    b = mod.write(
+          [&](auto&, auto& ids) { return make_cpu_bench(ids, program); });
 
         bench_simulation sim(mod, b);
         const auto       run = check_cpu(sim, program, 60);
@@ -2141,8 +2141,8 @@ int main(int argc, const char* argv[])
         put(0x0047, { 0x40 });             // RTI: 6 cycles
 
         irt::modeling mod;
-        const auto    b = mod.ids.write(
-          [&](auto& ids) { return make_cpu_bench(ids, program); });
+        const auto    b = mod.write(
+          [&](auto&, auto& ids) { return make_cpu_bench(ids, program); });
 
         bench_simulation sim(mod, b);
         const auto       run = check_cpu(sim, program, 60);
@@ -2200,8 +2200,8 @@ int main(int argc, const char* argv[])
         }
 
         irt::modeling mod;
-        const auto    b = mod.ids.write(
-          [&](auto& ids) { return make_cpu_bench(ids, program); });
+        const auto    b = mod.write(
+          [&](auto&, auto& ids) { return make_cpu_bench(ids, program); });
 
         bench_simulation sim(mod, b);
         const auto       run = check_cpu(sim, program, 250, lines);
@@ -2425,8 +2425,8 @@ int main(int argc, const char* argv[])
             program[store_pointer + 1] = 0x10;
 
             irt::modeling mod;
-            const auto    b = mod.ids.write(
-              [&](auto& ids) { return make_cpu_bench(ids, program); });
+            const auto    b = mod.write(
+              [&](auto&, auto& ids) { return make_cpu_bench(ids, program); });
 
             bench_simulation sim(mod, b);
             const auto       run = check_cpu(sim, program, 300);
@@ -2485,7 +2485,7 @@ int main(int argc, const char* argv[])
         };
         {
             irt::modeling mod;
-            const auto    compo = mod.ids.write([&](auto& ids) {
+            const auto    compo = mod.write([&](auto&, auto& ids) {
                 const auto      fa      = make_full_adder(ids);
                 const auto      adder_8 = make_adder<8>(ids, fa);
                 const auto      alu     = make_alu(ids, adder_8);
@@ -2551,7 +2551,7 @@ int main(int argc, const char* argv[])
                                              1357u);
         irt::modeling mod;
         const auto    dir_id = make_circuits_dir(mod, temp.c_str());
-        const auto    compo  = mod.ids.write([&](auto& ids) {
+        const auto    compo  = mod.write([&](auto&, auto& ids) {
             const auto mem = make_memory(ids, content);
             return std::array{ mem.id, make_bench(ids, mem).id };
         });
@@ -2559,17 +2559,15 @@ int main(int argc, const char* argv[])
                                    { { compo[0], "screen-memory.irt" },
                                      { compo[1], "screen-bench.irt" } })
                        .has_value()));
-        const auto project_file = mod.files.write([&](auto& fs) {
+        const auto project_file = mod.write([&](auto& fs, auto&) {
             return fs.alloc_file(dir_id, "screen.pirt",
                                  irt::file_type::project_file);
         });
 
         irt::project pj;
         pj.project_file = project_file;
-        mod.ids.read([&](const auto& ids, auto) {
-            mod.files.read([&](const auto& fs, auto) {
-                expect(fatal(pj.set(ids, fs, compo[1]).has_value()));
-            });
+        mod.read([&](const auto& fs, const auto& ids) {
+            expect(fatal(pj.set(ids, fs, compo[1]).has_value()));
         });
 
         irt::unique_id_path path;
@@ -2612,16 +2610,12 @@ int main(int argc, const char* argv[])
         screen.address = 0x0100;
 
         screen.scale_max = 255.f;
-        const auto saved = mod.ids.read([&](const auto& ids, auto) {
-            return mod.files.read(
-              [&](const auto& fs, auto) { return pj.save(fs, ids); });
-        });
+        const auto saved = mod.read(
+          [&](const auto& fs, const auto& ids) { return pj.save(fs, ids); });
         expect(fatal(saved.has_value()));
 
-        auto loaded = mod.ids.read([&](const auto& ids, auto) {
-            return mod.files.read([&](const auto& fs, auto) {
-                return irt::project::load(fs, ids, project_file);
-            });
+        auto loaded = mod.read([&](const auto& fs, const auto& ids) {
+            return irt::project::load(fs, ids, project_file);
         });
         expect(fatal(loaded.has_value()));
         expect(fatal(eq(loaded->memory_observers.size(), 1u)));
@@ -2662,15 +2656,13 @@ int main(int argc, const char* argv[])
         check_cpu(sim, demo_program(), 200);
 
         // The project of the screen draws the memory of its CPU.
-        auto pj = mod.ids.read([&](const auto& ids, auto) {
-            return mod.files.read([&](const auto& fs, auto) {
-                irt::file_path_id file = irt::undefined<irt::file_path_id>();
-                for (const auto& f : fs.file_paths)
-                    if (f.path.sv() == screen_project_file)
-                        file = fs.file_paths.get_id(f);
+        auto pj = mod.read([&](const auto& fs, const auto& ids) {
+            irt::file_path_id file = irt::undefined<irt::file_path_id>();
+            for (const auto& f : fs.file_paths)
+                if (f.path.sv() == screen_project_file)
+                    file = fs.file_paths.get_id(f);
 
-                return irt::project::load(fs, ids, file);
-            });
+            return irt::project::load(fs, ids, file);
         });
         expect(fatal(pj.has_value()));
         expect(fatal(eq(pj->memory_observers.size(), 1u)));
@@ -2681,15 +2673,13 @@ int main(int argc, const char* argv[])
 
         // The project of the demonstration draws its numbers, after a long
         // enough simulation.
-        auto demo = mod.ids.read([&](const auto& ids, auto) {
-            return mod.files.read([&](const auto& fs, auto) {
-                irt::file_path_id file = irt::undefined<irt::file_path_id>();
-                for (const auto& f : fs.file_paths)
-                    if (f.path.sv() == demo_project_file)
-                        file = fs.file_paths.get_id(f);
+        auto demo = mod.read([&](const auto& fs, const auto& ids) {
+            irt::file_path_id file = irt::undefined<irt::file_path_id>();
+            for (const auto& f : fs.file_paths)
+                if (f.path.sv() == demo_project_file)
+                    file = fs.file_paths.get_id(f);
 
-                return irt::project::load(fs, ids, file);
-            });
+            return irt::project::load(fs, ids, file);
         });
         expect(fatal(demo.has_value()));
         expect(fatal(eq(demo->memory_observers.size(), 1u)));
@@ -2730,10 +2720,8 @@ int main(int argc, const char* argv[])
                                   55);
 
         irt::project pj;
-        mod.ids.read([&](const auto& ids, auto) {
-            mod.files.read([&](const auto& fs, auto) {
-                expect(fatal(pj.set(ids, fs, b.id).has_value()));
-            });
+        mod.read([&](const auto& fs, const auto& ids) {
+            expect(fatal(pj.set(ids, fs, b.id).has_value()));
         });
         pj.sim.limits.set_bound(0_t, 100_t);
         expect(fatal(pj.simulation_init(mod).has_value()));
@@ -2793,7 +2781,7 @@ int main(int argc, const char* argv[])
 
         {
             irt::modeling mod;
-            const auto    compo = mod.ids.write([&](auto& ids) {
+            const auto    compo = mod.write([&](auto&, auto& ids) {
                 const auto fa    = make_full_adder(ids);
                 const auto adder = make_adder<8>(ids, fa);
                 const auto alu   = make_alu(ids, adder);

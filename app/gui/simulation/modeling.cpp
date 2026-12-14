@@ -626,46 +626,41 @@ bool simulation_component_editor_data::show(component_editor& ed,
     }
 
     const auto old_file_id = m_sim.file_id;
-    m_sim.file_id          = mod.files.read(
-      [&](const auto& fs, const auto /*vers*/) noexcept {
-          const auto* file        = fs.file_paths.try_to_get(m_sim.file_id);
-          const auto* preview     = file ? file->path.c_str() : "-";
-          auto        new_file_id = m_sim.file_id;
+    m_sim.file_id = mod.read([&](const auto& fs, const auto&) noexcept {
+        const auto* file        = fs.file_paths.try_to_get(m_sim.file_id);
+        const auto* preview     = file ? file->path.c_str() : "-";
+        auto        new_file_id = m_sim.file_id;
 
-          if (ImGui::BeginCombo("Select project file", preview)) {
-              if (ImGui::Selectable("-", file == nullptr)) {
-                  new_file_id = undefined<file_path_id>();
-              }
+        if (ImGui::BeginCombo("Select project file", preview)) {
+            if (ImGui::Selectable("-", file == nullptr)) {
+                new_file_id = undefined<file_path_id>();
+            }
 
-              for (const auto& f : fs.file_paths) {
-                  if (f.type == file_type::project_file) {
-                      const auto f_id       = fs.file_paths.get_id(f);
-                      const auto f_selected = f_id == m_sim.file_id;
+            for (const auto& f : fs.file_paths) {
+                if (f.type == file_type::project_file) {
+                    const auto f_id       = fs.file_paths.get_id(f);
+                    const auto f_selected = f_id == m_sim.file_id;
 
-                      if (ImGui::Selectable(f.path.c_str(), f_selected)) {
-                          new_file_id = fs.file_paths.get_id(f);
-                      }
-                  }
-              }
+                    if (ImGui::Selectable(f.path.c_str(), f_selected)) {
+                        new_file_id = fs.file_paths.get_id(f);
+                    }
+                }
+            }
 
-              ImGui::EndCombo();
-          }
+            ImGui::EndCombo();
+        }
 
-          return new_file_id;
-      });
+        return new_file_id;
+    });
 
     if (old_file_id != m_sim.file_id) {
         if (m_task_project.try_request()) {
             app.add_gui_task([&app, this, f = m_sim.file_id]() {
-                app.mod.files.read([&](const auto& fs,
-                                       const auto /*vers*/) noexcept {
-                    app.mod.ids.read([&](const auto& ids,
-                                         const auto /*vers*/) noexcept {
-                        auto exp_pj = project::load(fs, ids, f);
+                app.mod.read([&](const auto& fs, const auto& ids) noexcept {
+                    auto exp_pj = project::load(fs, ids, f);
 
-                        m_task_project.fulfill(
-                          exp_pj.has_value() ? std::move(*exp_pj) : project{});
-                    });
+                    m_task_project.fulfill(
+                      exp_pj.has_value() ? std::move(*exp_pj) : project{});
                 });
             });
         }
@@ -694,7 +689,9 @@ bool simulation_component_editor_data::show(component_editor& ed,
 void simulation_component_editor_data::read(application& app,
                                             component&   compo) noexcept
 {
-    app.mod.ids.read([&](const auto& ids, auto version) noexcept {
+    app.mod.read([&](const auto&, const auto& ids) noexcept {
+        const auto version = app.mod.version();
+
         if (m_version == version)
             return;
 
@@ -718,23 +715,21 @@ void simulation_component_editor_data::write(application& app,
     auto c_ptr = std::make_unique<component>(compo);
     auto g_ptr = std::make_unique<simulation_component>(m_sim);
 
-    app.add_gui_task(
-      [&app, c = std::move(c_ptr), g = std::move(g_ptr), id = m_id]() {
-          app.mod.ids.write([&](auto& ids) {
-              if (not ids.exists(id))
-                  return;
+    app.post_modeling_write([c = std::move(c_ptr), g = std::move(g_ptr),
+                             id = m_id](auto&, auto& ids) {
+        if (not ids.exists(id))
+            return;
 
-              ids.components[id] = std::move(*c);
+        ids.components[id] = std::move(*c);
 
-              if (c->type == component_type::simulation) {
-                  const auto sim_id = c->id.sim_id;
+        if (c->type == component_type::simulation) {
+            const auto sim_id = c->id.sim_id;
 
-                  if (auto* sim = ids.sim_components.try_to_get(sim_id)) {
-                      *sim = std::move(*g);
-                  }
-              }
-          });
-      });
+            if (auto* sim = ids.sim_components.try_to_get(sim_id)) {
+                *sim = std::move(*g);
+            }
+        }
+    });
 }
 
 } // namespace irt

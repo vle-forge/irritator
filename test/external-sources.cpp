@@ -1661,7 +1661,7 @@ int main()
             irt::modeling mod;
             irt::project  pj;
 
-            const auto compo_id = mod.ids.write([&](auto& ids) {
+            const auto compo_id = mod.write([&](auto& fs, auto& ids) {
                 expect(boost::ut::fatal(ids.can_alloc_component(1) or
                                         ids.components.reserve(1)));
                 auto  component_id = ids.alloc_generic_component();
@@ -1736,7 +1736,7 @@ int main()
                 generic.children_parameters[dyn_id].set_dynamic_queue_ta(
                   dyn_src_id);
 
-                mod.files.write([&](auto& fs) {
+                {
                     auto reg_id = fs.alloc_registred("temp", 0);
                     fs.registred_paths.get(reg_id).path = temp_path.sv();
 
@@ -1754,21 +1754,19 @@ int main()
                       irt::file_type::component_file);
 
                     ids.component_file_paths[component_id].file = file_id;
-                });
+                }
 
                 return component_id;
             });
 
-            mod.ids.read([&](const auto& ids, auto) {
-                mod.files.read([&](const auto& fs, auto) {
-                    expect(mod.save(ids, fs, compo_id).has_value());
+            mod.read([&](const auto& fs, const auto& ids) {
+                expect(mod.save(ids, fs, compo_id).has_value());
 
-                    expect(eq(ids.size(), 1u));
-                    expect(eq(ids.generic_components.size(), 1u));
+                expect(eq(ids.size(), 1u));
+                expect(eq(ids.generic_components.size(), 1u));
 
-                    expect(boost::ut::fatal(
-                      mod.save(ids, fs, compo_id).has_value()));
-                });
+                expect(
+                  boost::ut::fatal(mod.save(ids, fs, compo_id).has_value()));
             });
         }
 
@@ -1776,38 +1774,29 @@ int main()
             irt::modeling mod;
             irt::project  pj;
 
-            mod.files.write([&](auto& fs) {
+            mod.write([&](auto& fs, auto&) {
                 auto  reg_id = fs.alloc_registred("temp", 0);
                 auto& reg    = fs.registred_paths.get(reg_id);
                 reg.path     = temp_path.sv();
                 fs.browse_registreds();
             });
 
-            mod.ids.read([&](const auto& ids, auto) {
+            mod.read([&](const auto&, const auto& ids) {
                 expect(eq(ids.size(), 0u));
                 expect(eq(ids.generic_components.size(), 0u));
             });
 
             expect(boost::ut::fatal(mod.fill_components().has_value()));
 
-            mod.ids.read([&](auto& ids, auto) {
+            mod.read([&](const auto& fs, auto& ids) {
                 expect(ge(ids.size(), 1u));
                 expect(ge(ids.generic_components.size(), 1u));
 
-                const auto p_id = mod.files.read(
-                  [&](const irt::file_access& fs,
-                      const auto /*vers*/) noexcept {
-                      return fs.find_directory("test"sv);
-                  });
-
+                const auto p_id = fs.find_directory("test"sv);
                 expect(boost::ut::fatal(irt::is_defined(p_id)));
 
-                const auto f_id = mod.files.read(
-                  [&](const irt::file_access& fs,
-                      const auto /*vers*/) noexcept {
-                      return fs.find_file_in_directory(p_id,
-                                                       "external-source.irt");
-                  });
+                const auto f_id = fs.find_file_in_directory(
+                  p_id, "external-source.irt");
 
                 expect(boost::ut::fatal(irt::is_defined(f_id)));
 
@@ -1866,12 +1855,12 @@ int main()
 
                 for (const auto& id : cids)
                     expect(irt::is_defined(id));
+            });
 
-                mod.files.write([&](auto& fs) noexcept {
-                    while (not fs.dir_paths.empty())
-                        fs.remove_directory(
-                          fs.dir_paths.get_id(*fs.dir_paths.begin()));
-                });
+            mod.write([&](auto& fs, auto&) noexcept {
+                while (not fs.dir_paths.empty())
+                    fs.remove_directory(
+                      fs.dir_paths.get_id(*fs.dir_paths.begin()));
             });
         }
     };

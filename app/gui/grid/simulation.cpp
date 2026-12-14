@@ -169,8 +169,8 @@ bool grid_simulation_editor::display(application& app,
         current_id = grid_id;
     }
 
-    return app.mod.ids.read(
-      [&](const component_access& ids, auto) noexcept -> bool {
+    return app.mod.read(
+      [&](const auto&, const component_access& ids) noexcept -> bool {
           if (auto* g = ids.grid_components.try_to_get(grid_id))
               return display_grid_simulation(app, *this, tn, *g);
 

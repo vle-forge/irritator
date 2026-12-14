@@ -31,7 +31,7 @@ struct registries {
     {
         using namespace boost::ut;
 
-        mod.files.write([&](auto& fs) {
+        mod.write([&](auto& fs, auto&) {
             const auto make = [&](const std::string_view name, const int prio) {
                 files f;
                 f.reg = fs.alloc_registred(name, prio);
@@ -49,7 +49,7 @@ struct registries {
             user   = make("user", 0);
         });
 
-        mod.ids.write([&](auto& ids) {
+        mod.write([&](auto&, auto& ids) {
             for (auto* f : { &system, &user }) {
                 f->cell_compo = ids.alloc_generic_component();
                 ids.components[f->cell_compo]
@@ -63,7 +63,7 @@ struct registries {
     irt::component_id make_top(const irt::file_path_id file,
                                const irt::component_id child) noexcept
     {
-        return mod.ids.write([&](auto& ids) {
+        return mod.write([&](auto&, auto& ids) {
             const auto id = ids.alloc_generic_component();
             auto&      g  = ids.generic_components.get(
               ids.components[id].id.generic_id);
@@ -75,12 +75,10 @@ struct registries {
 
     irt::vector<char> save(const irt::component_id id) noexcept
     {
-        return mod.ids.read([&](const auto& ids, auto) {
-            return mod.files.read([&](const auto& fs, auto) {
-                auto ret = irt::save_component(fs, ids, id);
-                boost::ut::expect(boost::ut::fatal(ret.has_value()));
-                return std::move(*ret);
-            });
+        return mod.read([&](const auto& fs, const auto& ids) {
+            auto ret = irt::save_component(fs, ids, id);
+            boost::ut::expect(boost::ut::fatal(ret.has_value()));
+            return std::move(*ret);
         });
     }
 
@@ -89,8 +87,9 @@ struct registries {
     irt::component_id load_child(const irt::vector<char>& json,
                                  const irt::file_path_id  file) noexcept
     {
-        return mod.ids.write([&](auto& ids) {
-            return mod.files.read([&](const auto& fs, auto) {
+        return mod
+          .write(
+            [&](const auto& fs, auto& ids) {
                 const auto id                     = ids.alloc_component();
                 ids.component_file_paths[id].file = file;
 
@@ -104,7 +103,6 @@ struct registries {
                 boost::ut::expect(boost::ut::fatal(g.children.size() == 1u));
                 return g.children.begin()->id.compo_id;
             });
-        });
     }
 };
 
@@ -127,7 +125,7 @@ int main()
     "find-file-relative-to-a-registry"_test = [] {
         registries r;
 
-        r.mod.files.read([&](const auto& fs, auto) {
+        r.mod.read([&](const auto& fs, const auto&) {
             expect(fs.registry_of(r.user.cell) == r.user.reg);
             expect(fs.find_file("", "leaf", "cell.irt") == r.system.cell);
             expect(fs.find_file("", "leaf", "cell.irt", r.user.reg) ==
@@ -168,28 +166,24 @@ int main()
 
         constexpr auto buf = R"(graph G { a [component="leaf:cell.irt"]; })"sv;
 
-        r.mod.files.read([&](const auto& fs, auto) {
-            r.mod.ids.read([&](const auto& ids, auto) {
-                auto g = irt::parse_dot_buffer(fs, ids, buf, r.user.reg);
-                expect(fatal(g.has_value()));
-                const auto a = *g->nodes.begin();
-                expect(g->node_components[irt::get_index(a)] ==
-                       r.user.cell_compo);
+        r.mod.read([&](const auto& fs, const auto& ids) {
+            auto g = irt::parse_dot_buffer(fs, ids, buf, r.user.reg);
+            expect(fatal(g.has_value()));
+            const auto a = *g->nodes.begin();
+            expect(g->node_components[irt::get_index(a)] == r.user.cell_compo);
 
-                auto same = irt::write_dot_buffer(fs, ids, *g, r.user.reg);
-                expect(fatal(same.has_value()));
-                expect(contains(*same, R"(component="leaf:cell.irt")"));
+            auto same = irt::write_dot_buffer(fs, ids, *g, r.user.reg);
+            expect(fatal(same.has_value()));
+            expect(contains(*same, R"(component="leaf:cell.irt")"));
 
-                auto other = irt::write_dot_buffer(fs, ids, *g, r.system.reg);
-                expect(fatal(other.has_value()));
-                expect(contains(*other, R"(component="user:leaf:cell.irt")"));
+            auto other = irt::write_dot_buffer(fs, ids, *g, r.system.reg);
+            expect(fatal(other.has_value()));
+            expect(contains(*other, R"(component="user:leaf:cell.irt")"));
 
-                auto sys = irt::parse_dot_buffer(fs, ids, buf);
-                expect(fatal(sys.has_value()));
-                expect(
-                  sys->node_components[irt::get_index(*sys->nodes.begin())] ==
-                  r.system.cell_compo);
-            });
+            auto sys = irt::parse_dot_buffer(fs, ids, buf);
+            expect(fatal(sys.has_value()));
+            expect(sys->node_components[irt::get_index(*sys->nodes.begin())] ==
+                   r.system.cell_compo);
         });
     };
 }

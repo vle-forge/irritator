@@ -385,11 +385,9 @@ expected<graph> read_leaf(modeling&               mod,
         text.insert(text.end(), node.begin(), node.end());
     }
 
-    return mod.files.read([&](const auto& fs, auto) {
-        return mod.ids.read([&](const auto& ids, auto) {
-            return parse_dot_buffer(
-              fs, ids, std::string_view(text.data(), text.size()), reg);
-        });
+    return mod.read([&](const auto& fs, const auto& ids) {
+        return parse_dot_buffer(
+          fs, ids, std::string_view(text.data(), text.size()), reg);
     });
 }
 
@@ -488,33 +486,33 @@ status generate(const std::string_view dir, const parameters& p) noexcept
         return success();
     };
 
-    const auto automaton = mod.ids.write(
-      [&](auto& ids) { return build_automaton(ids); });
+    const auto automaton = mod.write(
+      [&](auto&, auto& ids) { return build_automaton(ids); });
     irt_check(save(automaton, "cell-automaton.irt"));
 
     for (std::size_t i = 0; i < cell_type_count; ++i) {
         const auto type = static_cast<cell_type>(i);
-        const auto cell = mod.ids.write(
-          [&](auto& ids) { return build_cell(ids, automaton, type); });
+        const auto cell = mod.write(
+          [&](auto&, auto& ids) { return build_cell(ids, automaton, type); });
         irt_check(save(cell, format_n<32>("{}.irt", cell_type_names[i]).sv()));
     }
 
-    const auto attack = mod.ids.write(
-      [&](auto& ids) { return build_attack(ids); });
+    const auto attack = mod.write(
+      [&](auto&, auto& ids) { return build_attack(ids); });
     irt_check(save(attack, "attack.irt"));
 
     auto leaf = read_leaf(mod, *reg, p);
     if (not leaf)
         return leaf.error();
 
-    const auto dot_file = mod.files.write([&](auto& fs) {
+    const auto dot_file = mod.write([&](auto& fs, auto&) {
         return fs.alloc_file(*dir_id, "leaf.dot", file_type::dot_file);
     });
     if (is_undefined(dot_file))
         return make_error(modeling_errc::file_error);
 
     vector<name_str> observed;
-    const auto       top = mod.ids.write([&](auto& ids) {
+    const auto       top = mod.write([&](auto&, auto& ids) {
         const auto compo_id = ids.alloc_graph_component();
         auto&      compo    = ids.components[compo_id];
         auto&      g        = ids.graph_components.get(compo.id.graph_id);

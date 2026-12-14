@@ -19,6 +19,8 @@
 #include <array>
 #include <atomic>
 #include <optional>
+#include <shared_mutex>
+#include <thread>
 #include <utility>
 
 namespace irt {
@@ -1287,7 +1289,15 @@ public:
                          simulation_status::finishing);
     }
 
-    status simulation_init_observation(const modeling& mod) noexcept;
+    status simulation_init_observation(const component_access& ids) noexcept;
+
+    /// Builds the simulation from the components: for a caller that holds the
+    /// modeling (see @c modeling::read()).
+    status simulation_init(const file_access&      fs,
+                           const component_access& ids) noexcept;
+
+    /// Reads the modeling then builds the simulation: it waits for the lock,
+    /// a thread that must not wait uses the other overload in a @c try_read().
     status simulation_init(const modeling& mod) noexcept;
 
     /// Applies all the commands of the queue to the simulation, between two
@@ -1589,13 +1599,8 @@ public:
 
     fraction timestep = { 1, 10 }; /**< Affect resampler::m_dt. */
 
-    /**
-     * @brief Allocate or reuse existing observer for each model.
-     * @param pj
-     * @param mod
-     * @param sim
-     */
-    status init(project& pj, const modeling& mod) noexcept;
+    /// Allocates or reuses an observer for each model.
+    status init(project& pj, const component_access& ids) noexcept;
 
     /**
      * @brief For each observer in @c observers get the last observed value
@@ -1687,13 +1692,8 @@ public:
 
     fraction timestep = { 1, 10 }; /**< Affect resampler::m_dt. */
 
-    /**
-     * @brief Allocate or reuse existing observer for each model.
-     * @param pj
-     * @param mod
-     * @param sim
-     */
-    status init(project& pj, const modeling& mod) noexcept;
+    /// Allocates or reuses an observer for each model.
+    status init(project& pj, const component_access& ids) noexcept;
 
     /**
      * @brief For each observer in @c observers get the last observed value
@@ -2011,6 +2011,17 @@ struct file_access {
       const file_path_id file_id) const noexcept;
 };
 
+/**
+ * The components and the files of the user.
+ *
+ * The owner thread, the thread that builds the modeling (the thread of the
+ * GUI, the game thread of Unreal Engine, the command line tools), is its only
+ * writer:
+ * - the owner reads without lock, its reads and writes may nest;
+ * - another thread only reads, under a shared lock, and never nests its
+ *   reads: a callback passes its references instead. A task that changes the
+ *   modeling posts the change to the owner.
+ */
 class modeling
 {
 public:
@@ -2018,26 +2029,127 @@ public:
      * Ctor parameters are used to initialized the default stock of all
      * data-array and observations objects.
      *
-     * \todo Remove the journal attributes.
-     *
      * \param res A definition of capacity for all containers.
      */
     modeling(const modeling_reserve_definition& res =
                modeling_reserve_definition()) noexcept;
 
-    /**
-     * Browse the file system then reads the content of all components.
-     */
+    /// Browse the file system then reads the content of all components.
     status fill_components() noexcept;
 
     status save(const component_access& ids,
                 const file_access&      fs,
                 const component_id      id) noexcept;
 
-    shared_buffer<component_access> ids;
-    shared_buffer<file_access>      files;
+    /// Runs `fn(const file_access&, const component_access&)`.
+    template<typename Fn>
+    auto read(Fn&& fn) const noexcept -> std::decay_t<
+      std::invoke_result_t<Fn, const file_access&, const component_access&>>
+    {
+        if (is_owner_thread())
+            return std::invoke(std::forward<Fn>(fn), m_files, m_ids);
+
+        const reader_guard guard;
+        std::shared_lock   lock(m_mutex);
+        return std::invoke(std::forward<Fn>(fn), m_files, m_ids);
+    }
+
+    /// Owner thread only: waits for the readers of the other threads, then
+    /// runs `fn(file_access&, component_access&)`.
+    template<typename Fn>
+    auto write(Fn&& fn) noexcept
+      -> std::decay_t<std::invoke_result_t<Fn, file_access&, component_access&>>
+    {
+        debug::ensure(is_owner_thread() and not m_writing);
+
+        std::unique_lock   lock(m_mutex);
+        const writer_guard guard(*this);
+        return std::invoke(std::forward<Fn>(fn), m_files, m_ids);
+    }
+
+    /**
+     * Owner thread only: runs `fn(file_access&, component_access&)` if no
+     * other thread reads, without waiting.
+     * @return @c bool for a void callback, otherwise a @c std::optional of the
+     * result: false or empty if another thread reads.
+     */
+    template<typename Fn>
+    auto try_write(Fn&& fn) noexcept
+    {
+        using result_type = std::decay_t<
+          std::invoke_result_t<Fn, file_access&, component_access&>>;
+
+        debug::ensure(is_owner_thread() and not m_writing);
+
+        std::unique_lock lock(m_mutex, std::try_to_lock);
+
+        if constexpr (std::is_void_v<result_type>) {
+            if (not lock.owns_lock())
+                return false;
+
+            const writer_guard guard(*this);
+            std::invoke(std::forward<Fn>(fn), m_files, m_ids);
+            return true;
+        } else {
+            if (not lock.owns_lock())
+                return std::optional<result_type>{};
+
+            const writer_guard guard(*this);
+            return std::optional<result_type>{ std::invoke(std::forward<Fn>(fn),
+                                                           m_files, m_ids) };
+        }
+    }
+
+    bool is_owner_thread() const noexcept
+    {
+        return std::this_thread::get_id() == m_owner;
+    }
+
+    /// Incremented by each write: a reader compares it to skip an unchanged
+    /// modeling.
+    u64 version() const noexcept
+    {
+        return m_version.load(std::memory_order_acquire);
+    }
 
     modeling_status state = modeling_status::unmodified;
+
+private:
+    // Counts the reads of the calling thread: they must not nest, a shared
+    // lock taken twice deadlocks behind a waiting writer.
+    struct reader_guard {
+        reader_guard() noexcept;
+        ~reader_guard() noexcept;
+    };
+
+    // The version changes before the unlock: a reader that sees the new
+    // modeling also sees the new version.
+    struct writer_guard {
+        explicit writer_guard(modeling& m) noexcept
+          : mod(m)
+        {
+            mod.m_writing = true;
+        }
+
+        ~writer_guard() noexcept
+        {
+            mod.m_writing = false;
+            mod.m_version.fetch_add(1, std::memory_order_acq_rel);
+        }
+
+        modeling& mod;
+    };
+
+    void fill_graphs() noexcept;
+    void fill_pending_components() noexcept;
+
+    std::thread::id           m_owner = std::this_thread::get_id();
+    mutable std::shared_mutex m_mutex;
+    std::atomic<u64>          m_version{ 0 };
+    bool                      m_writing = false;
+
+    file_access      m_files;
+    component_access m_ids;
 };
 
 /* ------------------------------------------------------------------

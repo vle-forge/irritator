@@ -158,8 +158,8 @@ irt::status generate(const std::string_view dir) noexcept
 
         const auto top = build_closed_loop(mod, *dir_id, e.cfg);
 
-        mod.ids.write(
-          [&](auto& ids) { ids.components[top].name = e.cfg.name; });
+        mod.write(
+          [&](auto&, auto& ids) { ids.components[top].name = e.cfg.name; });
 
         irt_check(save_project(mod, *dir_id, top));
     }

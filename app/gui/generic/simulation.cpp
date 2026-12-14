@@ -584,16 +584,16 @@ static void show_dynamics_values(application& /*app*/,
 
 static auto get_state_name(application&       app,
                            project_editor&    pj_ed,
-                           const hsm_wrapper& dyn) noexcept -> std::string_view
+                           const hsm_wrapper& dyn) noexcept -> name_str
 {
-    return app.mod.ids.read(
-      [&](const auto& ids, const auto /*v*/) noexcept -> std::string_view {
+    return app.mod.read(
+      [&](const auto&, const auto& ids) noexcept -> name_str {
           if (const auto* sim_hsm = pj_ed.pj.sim.hsms.try_to_get(dyn.id))
               if (const auto* mod_hsm = ids.hsm_components.try_to_get(
                     enum_cast<hsm_component_id>(sim_hsm->parent_id)))
-                  return mod_hsm->names[dyn.exec.current_state].sv();
+                  return mod_hsm->names[dyn.exec.current_state];
 
-          return std::string_view();
+          return name_str();
       });
 }
 
@@ -606,7 +606,8 @@ static void show_dynamics_values(application&       app,
     if (name.empty())
         ImGui::LabelFormat("state", "{}", dyn.exec.current_state);
     else
-        ImGui::LabelFormat("state", "{} ({})", name, dyn.exec.current_state);
+        ImGui::LabelFormat("state", "{} ({})", name.sv(),
+                           dyn.exec.current_state);
 
     ImGui::LabelFormat("i1", "{}", dyn.exec.i1);
     ImGui::LabelFormat("i2", "{}", dyn.exec.i2);

@@ -741,7 +741,7 @@ void flat_simulation_editor::compute_rects(application&    app,
         bool             read_sibling = false;
     };
 
-    app.mod.ids.read([&](const auto& ids, auto) noexcept {
+    app.mod.read([&](const auto&, const auto& ids) noexcept {
         vector<stack_elem> stack(max_component_stack_size, reserve_tag);
         stack.push_back(stack_elem{
           .tn = pj_ed.pj.tree_nodes.try_to_get(pj_ed.pj.tn_head()) });

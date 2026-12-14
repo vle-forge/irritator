@@ -100,39 +100,37 @@ static void build_grid_observer(grid_observer&  grid_obs,
     }
 }
 
-status grid_observer::init(project& pj, const modeling& mod) noexcept
+status grid_observer::init(project& pj, const component_access& ids) noexcept
 {
-    return mod.ids.read([&](const auto& ids, auto) noexcept -> status {
-        auto* tn = pj.tree_nodes.try_to_get(parent_id);
+    auto* tn = pj.tree_nodes.try_to_get(parent_id);
 
-        if (not tn or not ids.exists(tn->id) or
-            ids.components[tn->id].type != component_type::grid)
-            return success();
-
-        observers.clear();
-        values.clear();
-
-        if (auto* grid = ids.grid_components.try_to_get(
-              ids.components[tn->id].id.grid_id)) {
-
-            const auto len = grid->cells_number();
-
-            debug::ensure(len);
-
-            if (not observers.resize(len) or not values.resize(len))
-                return make_error(simulation_errc::observers_container_full);
-
-            std::ranges::fill(observers, undefined<observer_id>());
-            std::ranges::fill(values, zero);
-
-            rows = grid->row();
-            cols = grid->column();
-
-            build_grid_observer(*this, pj, *tn, *grid);
-        }
-
+    if (not tn or not ids.exists(tn->id) or
+        ids.components[tn->id].type != component_type::grid)
         return success();
-    });
+
+    observers.clear();
+    values.clear();
+
+    if (auto* grid = ids.grid_components.try_to_get(
+          ids.components[tn->id].id.grid_id)) {
+
+        const auto len = grid->cells_number();
+
+        debug::ensure(len);
+
+        if (not observers.resize(len) or not values.resize(len))
+            return make_error(simulation_errc::observers_container_full);
+
+        std::ranges::fill(observers, undefined<observer_id>());
+        std::ranges::fill(values, zero);
+
+        rows = grid->row();
+        cols = grid->column();
+
+        build_grid_observer(*this, pj, *tn, *grid);
+    }
+
+    return success();
 }
 
 void grid_observer::update(const project& pj) noexcept

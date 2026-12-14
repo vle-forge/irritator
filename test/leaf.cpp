@@ -375,11 +375,11 @@ int main()
 
         irt::modeling                                        mod;
         std::array<irt::component_id, leaf::cell_type_count> compos{};
-        mod.files.write([&](auto& fs) {
+        mod.write([&](auto& fs, auto& ids) {
             const auto reg = fs.alloc_registred("temp", 0);
             const auto dir = fs.alloc_dir(reg, "leafcells");
 
-            mod.ids.write([&](auto& ids) {
+            {
                 for (std::size_t i = 0; i < compos.size(); ++i) {
                     irt::small_string<32> file(leaf::cell_type_names[i]);
                     file.append(".irt");
@@ -388,14 +388,12 @@ int main()
                     compos[i] = ids.alloc_generic_component();
                     ids.component_file_paths[compos[i]].file = file_id;
                 }
-            });
+            }
         });
 
-        const auto graph = mod.files.read([&](const auto& fs, auto) {
-            return mod.ids.read([&](const auto& ids, auto) {
-                return irt::parse_dot_buffer(
-                  fs, ids, std::string_view(text.data(), text.size()));
-            });
+        const auto graph = mod.read([&](const auto& fs, const auto& ids) {
+            return irt::parse_dot_buffer(
+              fs, ids, std::string_view(text.data(), text.size()));
         });
         expect(fatal(graph.has_value()));
 
@@ -503,7 +501,7 @@ int main()
         expect(fatal(leaf::generate(user_dir.sv(), small_leaf()).has_value()));
 
         irt::modeling mod;
-        const auto [sys, user] = mod.files.write([&](auto& fs) {
+        const auto [sys, user] = mod.write([&](auto& fs, auto&) {
             const auto s                   = fs.alloc_registred("system", 20);
             const auto u                   = fs.alloc_registred("user", 0);
             fs.registred_paths.get(s).path = sys_dir.c_str();
@@ -513,16 +511,14 @@ int main()
         expect(fatal(mod.fill_components().has_value()));
 
         const auto cells = [&](const irt::registred_path_id reg) {
-            auto pj = mod.ids.read([&](const auto& ids, auto) {
-                return mod.files.read([&](const auto& fs, auto) {
-                    auto file = irt::undefined<irt::file_path_id>();
-                    for (const auto& f : fs.file_paths)
-                        if (f.path.sv() == "leaf.pirt" and
-                            fs.registry_of(fs.file_paths.get_id(f)) == reg)
-                            file = fs.file_paths.get_id(f);
+            auto pj = mod.read([&](const auto& fs, const auto& ids) {
+                auto file = irt::undefined<irt::file_path_id>();
+                for (const auto& f : fs.file_paths)
+                    if (f.path.sv() == "leaf.pirt" and
+                        fs.registry_of(fs.file_paths.get_id(f)) == reg)
+                        file = fs.file_paths.get_id(f);
 
-                    return irt::project::load(fs, ids, file);
-                });
+                return irt::project::load(fs, ids, file);
             });
             expect(fatal(pj.has_value()));
 
@@ -595,20 +591,18 @@ int main()
           fatal(edit_file_all(pirt, R"(["root", )", R"(["root", "leaf", )")));
 
         irt::modeling mod;
-        mod.files.write([&](auto& fs) {
+        mod.write([&](auto& fs, auto&) {
             const auto reg                   = fs.alloc_registred("system", 0);
             fs.registred_paths.get(reg).path = temp.c_str();
         });
         expect(fatal(mod.fill_components().has_value()));
 
         auto pj = std::make_unique<irt::project>();
-        mod.ids.read([&](const auto& ids, auto) {
-            mod.files.read([&](const auto& fs, auto) {
-                for (const auto& f : fs.file_paths)
-                    if (f.path.sv() == "leaf.pirt")
-                        pj->project_file = fs.file_paths.get_id(f);
-                expect(fatal(pj->load(fs, ids).has_value()));
-            });
+        mod.read([&](const auto& fs, const auto& ids) {
+            for (const auto& f : fs.file_paths)
+                if (f.path.sv() == "leaf.pirt")
+                    pj->project_file = fs.file_paths.get_id(f);
+            expect(fatal(pj->load(fs, ids).has_value()));
         });
 
         // A graph observer of the s of the cells of one type: the
@@ -687,21 +681,19 @@ int main()
 
         // The project keeps the scale of its graph observer.
         graph_obs.color_map = 2;
-        mod.ids.read([&](const auto& ids, auto) {
-            mod.files.read([&](const auto& fs, auto) {
-                expect(fatal(pj->save(fs, ids).has_value()));
+        mod.read([&](const auto& fs, const auto& ids) {
+            expect(fatal(pj->save(fs, ids).has_value()));
 
-                irt::project copy;
-                copy.project_file = pj->project_file;
-                expect(fatal(copy.load(fs, ids).has_value()));
-                expect(fatal(eq(copy.graph_observers.size(), 1u)));
+            irt::project copy;
+            copy.project_file = pj->project_file;
+            expect(fatal(copy.load(fs, ids).has_value()));
+            expect(fatal(eq(copy.graph_observers.size(), 1u)));
 
-                for (const auto& g : copy.graph_observers) {
-                    expect(not g.auto_scale);
-                    expect(eq(g.scale_min, 0.f) and eq(g.scale_max, 15.f));
-                    expect(eq(g.color_map, 2));
-                }
-            });
+            for (const auto& g : copy.graph_observers) {
+                expect(not g.auto_scale);
+                expect(eq(g.scale_min, 0.f) and eq(g.scale_max, 15.f));
+                expect(eq(g.color_map, 2));
+            }
         });
 
         const auto model_of = [&](const char* name) -> const irt::model& {
@@ -773,29 +765,27 @@ int main()
         }
 
         irt::modeling mod;
-        mod.files.write([&](auto& fs) {
+        mod.write([&](auto& fs, auto&) {
             const auto reg                   = fs.alloc_registred("system", 0);
             fs.registred_paths.get(reg).path = temp.c_str();
         });
         expect(fatal(mod.fill_components().has_value()));
 
-        auto pj = mod.ids.read([&](const auto& ids, auto) {
-            return mod.files.read([&](const auto& fs, auto) {
-                std::size_t components = 0;
-                for (const auto id : ids) {
-                    expect(irt::is_loaded(ids.components[id].file_status))
-                      << ids.components[id].name.sv();
-                    ++components;
-                }
-                expect(eq(components, leaf::cell_type_count + 3u));
+        auto pj = mod.read([&](const auto& fs, const auto& ids) {
+            std::size_t components = 0;
+            for (const auto id : ids) {
+                expect(irt::is_loaded(ids.components[id].file_status))
+                  << ids.components[id].name.sv();
+                ++components;
+            }
+            expect(eq(components, leaf::cell_type_count + 3u));
 
-                auto file = irt::undefined<irt::file_path_id>();
-                for (const auto& f : fs.file_paths)
-                    if (f.path.sv() == "leaf.pirt")
-                        file = fs.file_paths.get_id(f);
+            auto file = irt::undefined<irt::file_path_id>();
+            for (const auto& f : fs.file_paths)
+                if (f.path.sv() == "leaf.pirt")
+                    file = fs.file_paths.get_id(f);
 
-                return irt::project::load(fs, ids, file);
-            });
+            return irt::project::load(fs, ids, file);
         });
         expect(fatal(pj.has_value()));
         expect(eq(pj->variable_observers.size(), 2u));
@@ -837,7 +827,7 @@ int main()
                        : -1.0;
         };
 
-        const auto cells = mod.ids.read([&](const auto& ids, auto) {
+        const auto cells = mod.read([&](const auto&, const auto& ids) {
             irt::vector<irt::name_str> names;
             for (const auto& g : ids.graph_components) {
                 const auto& gr = g.g;

@@ -1821,7 +1821,7 @@ irt::status save_circuits(
 {
     for (const auto& [compo_id, name] : files) {
         const std::string_view file = name;
-        mod.ids.write([&](auto& ids) {
+        mod.write([&](auto&, auto& ids) {
             ids.components[compo_id].name = file.substr(0, file.rfind('.'));
         });
 
@@ -2012,7 +2012,7 @@ irt::status generate(const std::string_view dir) noexcept
     if (irt::is_undefined(dir_id))
         return irt::make_error(irt::modeling_errc::directory_error);
 
-    const auto files = mod.files.write([&](auto& fs) {
+    const auto files = mod.write([&](auto& fs, auto&) {
         return std::array{ fs.alloc_file(dir_id, demo_program_file,
                                          irt::file_type::binary_file),
                            fs.alloc_file(dir_id, screen_program_file,
@@ -2021,7 +2021,7 @@ irt::status generate(const std::string_view dir) noexcept
     irt_check(irt::write_file(mod, files[0], demo_program()));
     irt_check(irt::write_file(mod, files[1], screen_program()));
 
-    const auto compo = mod.ids.write([&](auto& ids) {
+    const auto compo = mod.write([&](auto&, auto& ids) {
         const auto fa      = make_full_adder(ids);
         const auto adder_8 = make_adder<8>(ids, fa);
         const auto alu     = make_alu(ids, adder_8);

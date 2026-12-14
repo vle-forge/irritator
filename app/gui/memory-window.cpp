@@ -21,13 +21,13 @@ void memory_window::show() noexcept
 
     if (ImGui::CollapsingHeader("Component usage",
                                 ImGuiTreeNodeFlags_DefaultOpen)) {
-        app.mod.ids.read([&](const auto& ids, const auto /*vers*/) noexcept {
+        app.mod.read([&](const auto&, const auto& ids) noexcept {
             ImGui::TextFormat("descriptions: {} / {}",
                               ids.components.size(),
                               ids.components.capacity());
         });
 
-        app.mod.files.read([&](const auto& fs, const auto /*vers*/) noexcept {
+        app.mod.read([&](const auto& fs, const auto&) noexcept {
             ImGui::TextFormat("registred_paths: {} / {} / {}",
                               fs.registred_paths.size(),
                               fs.registred_paths.max_used(),
@@ -44,7 +44,7 @@ void memory_window::show() noexcept
     }
 
     if (ImGui::CollapsingHeader("Graph")) {
-        app.mod.ids.read([&](const auto& ids, const auto /*vers*/) noexcept {
+        app.mod.read([&](const auto&, const auto& ids) noexcept {
             for (const auto& g : ids.graphs) {
                 const auto id = ids.graphs.get_id(g);
 
@@ -59,7 +59,7 @@ void memory_window::show() noexcept
     }
 
     if (ImGui::CollapsingHeader("HSM")) {
-        app.mod.ids.read([&](const auto& ids, const auto /*vers*/) noexcept {
+        app.mod.read([&](const auto&, const auto& ids) noexcept {
             for (const auto& g : ids.hsms) {
                 const auto id = ids.hsms.get_id(g);
 
@@ -117,7 +117,7 @@ void memory_window::show() noexcept
     }
 
     if (ImGui::CollapsingHeader("Components")) {
-        app.mod.ids.read([&](const auto& ids, auto) noexcept {
+        app.mod.read([&](const auto& fs, const auto& ids) noexcept {
             for (const auto id : ids) {
                 const auto& compo = ids.components[id];
 
@@ -160,7 +160,7 @@ void memory_window::show() noexcept
                     const auto& file    = ids.component_file_paths[id];
                     const auto  file_id = file.file;
 
-                    app.mod.files.read([&](const auto& fs, auto) {
+                    {
                         if (const auto* fp =
                               fs.file_paths.try_to_get(file_id)) {
                             ImGui::LabelFormat("File", "{}", fp->path.sv());
@@ -175,7 +175,7 @@ void memory_window::show() noexcept
                                 }
                             }
                         }
-                    });
+                    }
 
                     const auto& desc = ids.component_descriptions[id];
                     ImGui::LabelFormat("Description", "{}", desc.size());
@@ -194,7 +194,7 @@ void memory_window::show() noexcept
 
             ImGui::TableHeadersRow();
 
-            app.mod.files.read([&](const auto& fs, const auto /*vers*/) {
+            app.mod.read([&](const auto& fs, const auto&) {
                 const registred_path* dir = nullptr;
                 while (fs.registred_paths.next(dir)) {
                     ImGui::TableNextRow();
@@ -218,7 +218,7 @@ void memory_window::show() noexcept
                                     ImGuiTableColumnFlags_WidthStretch);
 
             ImGui::TableHeadersRow();
-            app.mod.files.read([&](const auto& fs, const auto /*vers*/) {
+            app.mod.read([&](const auto& fs, const auto&) {
                 const dir_path* dir = nullptr;
                 while (fs.dir_paths.next(dir)) {
                     ImGui::TableNextRow();
@@ -241,7 +241,7 @@ void memory_window::show() noexcept
                                     ImGuiTableColumnFlags_WidthStretch);
 
             ImGui::TableHeadersRow();
-            app.mod.files.read([&](const auto& fs, const auto /*vers*/) {
+            app.mod.read([&](const auto& fs, const auto&) {
                 const file_path* file = nullptr;
                 while (fs.file_paths.next(file)) {
                     ImGui::TableNextRow();

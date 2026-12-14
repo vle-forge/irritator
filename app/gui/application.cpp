@@ -62,20 +62,17 @@ static void new_file_task(application&                        app,
                           std::unique_ptr<directory_path_str> filename,
                           std::atomic<file_path_id>&          file_b) noexcept
 {
-    app.add_gui_task(
-      [&app, dir_id, name = std::move(filename), type, &file_b]() {
-          app.mod.files.write([&](auto& fs) {
-              auto file_id = fs.alloc_file(dir_id, name->sv(), type);
-              if (is_undefined(file_id)) {
-                  log(log_level::error, [&](auto& m) {
-                      format(m,
-                             "irritator: fail to allocate a new file (max: {})",
-                             fs.file_paths.size());
-                  });
-              } else {
-                  file_b = file_id;
-              }
-          });
+    app.post_modeling_write(
+      [dir_id, name = std::move(filename), type, &file_b](auto& fs, auto&) {
+          auto file_id = fs.alloc_file(dir_id, name->sv(), type);
+          if (is_undefined(file_id)) {
+              log(log_level::error, [&](auto& m) {
+                  format(m, "irritator: fail to allocate a new file (max: {})",
+                         fs.file_paths.size());
+              });
+          } else {
+              file_b = file_id;
+          }
       });
 }
 
@@ -84,8 +81,9 @@ static void new_directory_task(application&                        app,
                                std::unique_ptr<directory_path_str> dirname,
                                std::atomic<dir_path_id>& dir_b) noexcept
 {
-    app.add_gui_task([&app, reg_id, name = std::move(dirname), &dir_b]() {
-        app.mod.files.write([&](auto& fs) {
+    app
+      .post_modeling_write(
+        [reg_id, name = std::move(dirname), &dir_b](auto& fs, auto&) {
             auto dir_id = fs.alloc_dir(reg_id, name->sv());
             if (is_undefined(dir_id)) {
                 log(log_level::error, [&](auto& m) {
@@ -109,7 +107,6 @@ static void new_directory_task(application&                        app,
 
             dir_b = dir_id;
         });
-    });
 }
 
 void file_selector::combobox_dir(application&       app,
@@ -364,16 +361,18 @@ auto file_selector::combobox_ro(const file_access& fs,
 }
 
 auto get_component_color(const application& app, const component_id id) noexcept
-  -> const std::span<const float, 4>
+  -> color
 {
     return app.config.vars.colors.read(
-      [&](const auto& colors,
-          const auto /*version*/) noexcept -> const std::span<const float, 4> {
-          return app.mod.ids.read([&](const auto& ids, auto) noexcept
-                                    -> const std::span<const float, 4> {
-              return ids.exists(id) ? ids.component_colors[id]
-                                    : colors[style_color::component_undefined];
-          });
+      [&](const auto& colors, const auto /*version*/) noexcept -> color {
+          return app.mod.read(
+            [&](const auto&, const auto& ids) noexcept -> color {
+                if (ids.exists(id))
+                    return ids.component_colors[id];
+
+                const auto c = colors[style_color::component_undefined];
+                return color{ c[0], c[1], c[2], c[3] };
+            });
       });
 }
 
@@ -514,25 +513,23 @@ void application::try_set_component_as_project(const file_access& /*files*/,
     if (ids.exists(id)) {
         add_gui_task([this, id]() {
             if (new_project_req.try_request()) {
-                mod.ids.read([&](const auto& ids, auto) noexcept {
-                    mod.files.read([&](const auto& fs, auto) noexcept {
-                        auto pj = std::make_unique<project>();
+                mod.read([&](const auto& fs, const auto& ids) noexcept {
+                    auto pj = std::make_unique<project>();
 
-                        if (const auto ret = pj->set(ids, fs, id);
-                            ret.has_error()) {
-                            log(log_level::error, [&](auto& m) {
-                                format(m, "project: error during import ({})",
-                                       ret.error());
-                            });
+                    if (const auto ret = pj->set(ids, fs, id);
+                        ret.has_error()) {
+                        log(log_level::error, [&](auto& m) {
+                            format(m, "project: error during import ({})",
+                                   ret.error());
+                        });
 
-                            // Otherwise the request stays pending and no other
-                            // project can be opened.
-                            new_project_req.fail();
-                            return;
-                        }
+                        // Otherwise the request stays pending and no other
+                        // project can be opened.
+                        new_project_req.fail();
+                        return;
+                    }
 
-                        new_project_req.fulfill(std::move(pj));
-                    });
+                    new_project_req.fulfill(std::move(pj));
                 });
             }
         });
@@ -566,25 +563,43 @@ void application::try_open_project_window(const file_access& /*files*/,
                 auto pj          = std::make_unique<project>();
                 pj->project_file = file_id;
 
-                mod.files.read([&](const auto& fs, auto) noexcept {
-                    mod.ids.read([&](const auto& ids, auto) noexcept {
-                        if (const auto ret = pj->load(fs, ids);
-                            ret.has_error()) {
-                            log(log_level::error, [&](auto& m) {
-                                format(m, "project: error during import ({})",
-                                       ret.error());
-                            });
+                mod.read([&](const auto& fs, const auto& ids) noexcept {
+                    if (const auto ret = pj->load(fs, ids); ret.has_error()) {
+                        log(log_level::error, [&](auto& m) {
+                            format(m, "project: error during import ({})",
+                                   ret.error());
+                        });
 
-                            new_project_req.fail();
-                            return;
-                        }
+                        new_project_req.fail();
+                        return;
+                    }
 
-                        new_project_req.fulfill(std::move(pj));
-                    });
+                    new_project_req.fulfill(std::move(pj));
                 });
             }
         });
     }
+}
+
+void application::apply_modeling_writes() noexcept
+{
+    if (m_task_writes_mutex.try_lock()) {
+        for (auto& fn : m_task_writes)
+            m_main_writes.emplace_back(std::move(fn));
+        m_task_writes.clear();
+        m_task_writes_mutex.unlock();
+    }
+
+    if (m_main_writes.empty())
+        return;
+
+    const auto applied = mod.try_write([&](auto& fs, auto& ids) noexcept {
+        for (auto& fn : m_main_writes)
+            fn(fs, ids);
+    });
+
+    if (applied)
+        m_main_writes.clear();
 }
 
 void application::close_project_window(const project_id pj_id) noexcept
@@ -600,12 +615,9 @@ void application::free_project_window(const project_id pj_id) noexcept
     if (const auto* pj = pjs.try_to_get(pj_id)) {
         const auto file_id = pj->pj.project_file;
 
-        add_gui_task([&, file_id]() {
-            mod.files.write([&](auto& fs) {
-                if (auto* file = fs.file_paths.try_to_get(file_id)) {
-                    fs.remove_file(file_id);
-                }
-            });
+        post_modeling_write([file_id](auto& fs, auto&) noexcept {
+            if (fs.file_paths.try_to_get(file_id))
+                fs.remove_file(file_id);
         });
 
         output_ed.remove_project(pj_id);
@@ -621,7 +633,7 @@ bool application::init() noexcept
         const auto& names = conf.recs.template get<recorded_paths::name_str>();
         const auto& priorities = conf.recs.template get<i8>();
 
-        mod.files.write([&](auto& fs) {
+        mod.write([&](auto& fs, auto&) {
             if (not(fs.registred_paths.can_alloc(conf.recs.size()) or
                     fs.registred_paths.template grow<2, 1>()))
                 return;
@@ -652,8 +664,7 @@ bool application::init() noexcept
         });
     }
 
-    // Update the component selector in task.
-    add_gui_task([&]() noexcept { this->component_sel.update(); });
+    component_sel.update();
 
     return true;
 }
@@ -762,8 +773,8 @@ void application::show_dock() noexcept
             });
         } else {
             if (auto* pj_released = new_pj->release()) {
-                const auto opened = mod.files.read(
-                  [&](const auto& fs, auto) noexcept -> bool {
+                const auto opened = mod.read(
+                  [&](const auto& fs, const auto&) noexcept -> bool {
                       const auto  f_id = pj_released->project_file;
                       const auto* f    = fs.file_paths.try_to_get(f_id);
 
@@ -880,6 +891,11 @@ void application::show_dock() noexcept
 
     if (library_wnd.is_open)
         library_wnd.show();
+
+    for (const auto id : projects_to_close)
+        close_project_window(id);
+
+    projects_to_close.clear();
 }
 
 bool application::needs_frames() const noexcept
@@ -896,6 +912,8 @@ bool application::needs_frames() const noexcept
 
 auto application::show() noexcept -> show_result_t
 {
+    apply_modeling_writes();
+
     for (auto& ed : pjs) {
         ed.sim_player.frame_lock = ed.sim_player.player.try_lock_structure();
         ed.sim_player.curves.receive();
@@ -1156,14 +1174,13 @@ window_status text_file_viewer::show(application& app,
         content = std::move(*vec);
     }
 
-    app.mod.files.read([&](const auto& fs, auto) noexcept {
-        if (const auto* f = fs.file_paths.try_to_get(file_id)) {
+    app.mod.read([&](const auto& fs, const auto&) noexcept {
+        if (const auto* f = fs.file_paths.try_to_get(file_id))
             ImGui::TextFormat("File name: {}", f->path.sv());
-        }
-
-        ImGui::TextWrapped("%.*s", static_cast<int>(content.size()),
-                           content.data());
     });
+
+    ImGui::TextWrapped("%.*s", static_cast<int>(content.size()),
+                       content.data());
 
     ImGui::End();
 
@@ -1174,8 +1191,8 @@ void text_file_viewer::update(application&       app,
                               const file_path_id file_id_) noexcept
 {
     app.add_gui_task([&, file_id_]() noexcept {
-        const auto filename = app.mod.files.read(
-          [&](const auto& fs, auto) noexcept {
+        const auto filename = app.mod.read(
+          [&](const auto& fs, const auto&) noexcept {
               return make_file(fs, file_id_);
           });
 

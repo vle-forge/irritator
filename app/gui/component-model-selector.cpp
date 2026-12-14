@@ -26,7 +26,7 @@ static void try_append(const application&                             app,
           out.end(),
           [&](const auto& elem) noexcept { return elem.second == tn.id; });
         it == out.end()) {
-        app.mod.ids.read([&](const auto& ids, auto) noexcept {
+        app.mod.read([&](const auto&, const auto& ids) noexcept {
             if (ids.exists(tn.id)) {
                 out.emplace_back(
                   std::make_pair(pj.tree_nodes.get_id(tn), tn.id));
@@ -103,7 +103,7 @@ void component_model_selector::observable_model_treenode(
 {
     auto& app = container_of(this, &application::component_model_sel);
 
-    app.mod.ids.read([&](const auto& ids, auto) noexcept {
+    app.mod.read([&](const auto&, const auto& ids) noexcept {
         if (ids.exists(tn.id)) {
             const auto& compo = ids.components[tn.id];
             const auto  label =

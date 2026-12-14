@@ -69,7 +69,7 @@ void project_editor::select(application& app, tree_node_id id) noexcept
         m_selected_tree_node = undefined<tree_node_id>();
 
         if (auto* tree = pj.tree_nodes.try_to_get(id)) {
-            app.mod.ids.read([&](const auto& ids, auto) noexcept {
+            app.mod.read([&](const auto&, const auto& ids) noexcept {
                 if (ids.exists(tree->id)) {
                     auto& compo          = ids.components[tree->id];
                     m_selected_tree_node = id;
@@ -423,7 +423,7 @@ static bool show_local_simulation_specific_observers(application&    app,
                                                      project_editor& ed,
                                                      tree_node& tn) noexcept
 {
-    return app.mod.ids.read([&](const auto& ids, auto) noexcept {
+    return app.mod.read([&](const auto&, const auto& ids) noexcept {
         if (ids.exists(tn.id)) {
             const auto& compo = ids.components[tn.id];
 
@@ -1217,8 +1217,8 @@ static void show_simulation_editor_treenode(application&    app,
                                             project_editor& ed,
                                             tree_node&      tn) noexcept
 {
-    const auto ret = app.mod.ids.read(
-      [&](const auto& ids, auto) noexcept
+    const auto ret = app.mod.read(
+      [&](const auto&, const auto& ids) noexcept
         -> std::optional<std::pair<component_type, component::sub_id>> {
           if (ids.exists(tn.id)) {
               const auto type   = ids.components[tn.id].type;
@@ -1283,7 +1283,7 @@ static void show_scope_breadcrumb(application& app, project_editor& ed) noexcept
          tn and path.can_alloc(1); tn = tn->tree.get_parent())
         path.emplace_back(tn);
 
-    app.mod.ids.read([&](const auto& ids, auto) noexcept {
+    app.mod.read([&](const auto&, const auto& ids) noexcept {
         for (auto i = static_cast<int>(path.size()) - 1; i >= 0; --i) {
             const auto& tn = *path[i];
 
@@ -1326,8 +1326,10 @@ auto project_editor::show(application& app) noexcept -> show_result_t
     // Before the window of the project: its early returns do not skip it.
     if (show_observations_window) {
         ImGui::SetNextWindowSize(ImVec2(600.f, 400.f), ImGuiCond_FirstUseEver);
-        if (ImGui::Begin(observations_title.c_str(), &show_observations_window))
+        if (ImGui::Begin(observations_title.c_str(),
+                         &show_observations_window)) {
             show_observations_window_content(app);
+        }
         ImGui::End();
     }
 

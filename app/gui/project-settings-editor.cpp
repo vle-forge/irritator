@@ -22,8 +22,8 @@ static tree_node_id show_project_hierarchy(application&    app,
                                            tree_node&      root,
                                            tree_node_id    selection) noexcept
 {
-    return app.mod.ids.read(
-      [&](const auto& ids, auto) noexcept -> tree_node_id {
+    return app.mod.read(
+      [&](const auto&, const auto& ids) noexcept -> tree_node_id {
           struct elem {
               explicit constexpr elem(const tree_node_id id) noexcept
                 : tn(id)
@@ -137,7 +137,10 @@ static bool show_registred_obseravation_path(application&    app,
     static auto show_registred_path = false;
     const auto  old_observation_dir = ed.pj.observation_dir;
 
-    app.mod.files.read([&](const auto& fs, const auto /*vers*/) {
+    if (const auto id = ed.observation_dir_request.try_take(); id.has_value())
+        ed.pj.observation_dir = *id;
+
+    app.mod.read([&](const auto& fs, const auto&) {
         const auto* reg_dir = fs.registred_paths.try_to_get(
           ed.pj.observation_dir);
         const auto preview = reg_dir ? reg_dir->name.c_str() : "-";
@@ -172,25 +175,33 @@ static bool show_registred_obseravation_path(application&    app,
     if (show_registred_path) {
         ImGui::OpenPopup("Select new output path");
         if (app.f_dialog.show_select_directory("Select new output path")) {
-            if (app.f_dialog.state == file_dialog::status::ok) {
-                app.mod.files.write([&](auto& fs) {
-                    if (fs.registred_paths.can_alloc(1)) {
-                        auto& path            = fs.registred_paths.alloc();
-                        ed.pj.observation_dir = fs.registred_paths.get_id(path);
-                        path.path             = reinterpret_cast<const char*>(
-                          app.f_dialog.result.u8string().c_str());
-                        path.name = app.f_dialog.result.has_stem()
-                                      ? reinterpret_cast<const char*>(
-                                          app.f_dialog.result.stem()
-                                            .u8string()
-                                            .c_str())
-                                      : reinterpret_cast<const char*>(
-                                          app.f_dialog.result.parent_path()
-                                            .stem()
-                                            .u8string()
-                                            .c_str());
-                    }
-                });
+            if (app.f_dialog.state == file_dialog::status::ok and
+                ed.observation_dir_request.try_request()) {
+                const auto& result      = app.f_dialog.result;
+                ed.observation_dir_path = reinterpret_cast<const char*>(
+                  result.u8string().c_str());
+                ed.observation_dir_name = reinterpret_cast<const char*>(
+                  result.has_stem()
+                    ? result.stem().u8string().c_str()
+                    : result.parent_path().stem().u8string().c_str());
+
+                app.post_modeling_write(
+                  [&app, pj_id = app.pjs.get_id(ed)](auto& fs, auto&) noexcept {
+                      auto* pj_ed = app.pjs.try_to_get(pj_id);
+                      if (not pj_ed)
+                          return;
+
+                      if (not fs.registred_paths.can_alloc(1)) {
+                          pj_ed->observation_dir_request.fail();
+                          return;
+                      }
+
+                      auto& reg = fs.registred_paths.alloc();
+                      reg.path  = pj_ed->observation_dir_path;
+                      reg.name  = pj_ed->observation_dir_name;
+                      pj_ed->observation_dir_request.fulfill(
+                        fs.registred_paths.get_id(reg));
+                  });
             }
             show_registred_path = false;
             app.f_dialog.clear();
@@ -205,8 +216,8 @@ static bool show_registred_obseravation_path(application&    app,
 static std::optional<path> journal_file(application&          app,
                                         const project_editor& ed) noexcept
 {
-    return app.mod.files.read(
-      [&](const auto& fs, auto) noexcept -> std::optional<path> {
+    return app.mod.read(
+      [&](const auto& fs, const auto&) noexcept -> std::optional<path> {
           const auto pirt = make_file(fs, ed.pj.project_file);
           if (not pirt.has_value())
               return std::nullopt;
@@ -802,7 +813,7 @@ static bool show_project_simulation_settings(application&    app,
         }
     }
 
-    app.mod.files.read([&](const auto& fs, auto) noexcept {
+    app.mod.read([&](const auto& fs, const auto&) noexcept {
         const auto selected = ed.file_select.combobox(
           app, fs, file_type::project_file,
           file_selector::flags(file_selector::flag::show_save_button));
@@ -816,27 +827,27 @@ static bool show_project_simulation_settings(application&    app,
                 // The task of the simulation can add a model to a tree node.
                 const auto structure = ed.sim_player.player.lock_structure();
 
-                app.mod.files.read([&](const auto& fs, auto) noexcept {
-                    app.mod.ids.read([&](const auto& ids, auto) noexcept {
-                        if (auto ret = ed.pj.save(fs, ids); ret) {
-                            log(log_level::info, [&](auto& msg) noexcept {
-                                app.mod.files.read([&](const auto& fs,
-                                                       const auto /*vers*/) {
+                app.mod.read([&](const auto& fs, const auto& ids) noexcept {
+                    if (auto ret = ed.pj.save(fs, ids); ret) {
+                        log(log_level::info,
+                            [&](auto& msg) noexcept {
+                                {
                                     format(
                                       msg,
                                       "project: saving project file {} success",
                                       fs.file_paths.get(ed.pj.project_file)
                                         .path.sv());
-                                });
+                                }
                             });
-                        } else {
-                            log(log_level::error, [&](auto& msg) noexcept {
-                                const path name = app.mod.files.read(
-                                  [&](const auto& fs, const auto /*vers*/) {
+                    } else {
+                        log(log_level::error,
+                            [&](auto& msg) noexcept {
+                                const path name = app.mod.read(
+                                  [&](const auto& fs, const auto&) -> path {
                                       const auto* f = fs.file_paths.try_to_get(
                                         ed.pj.project_file);
-                                      return f ? f->path.sv()
-                                               : std::string_view{ "-" };
+                                      return path(f ? f->path.sv()
+                                                    : std::string_view{ "-" });
                                   });
 
                                 format(
@@ -844,10 +855,9 @@ static bool show_project_simulation_settings(application&    app,
                                   "project: saving project file {} error {}",
                                   name.sv(), ret.error());
                             });
-                        }
+                    }
 
-                        ed.save_in_progress.clear();
-                    });
+                    ed.save_in_progress.clear();
                 });
             });
         }

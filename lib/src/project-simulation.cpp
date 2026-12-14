@@ -88,21 +88,19 @@ struct irtb_files {
     path binary_path;
 };
 
-static path open_dir_name(const modeling&         mod,
+static path open_dir_name(const file_access&      fs,
                           const registred_path_id reg_id) noexcept
 {
-    return mod.files.read([&](auto& fs, auto) noexcept -> path {
-        if (auto* r = fs.registred_paths.try_to_get(reg_id))
-            return r->path;
+    if (auto* r = fs.registred_paths.try_to_get(reg_id))
+        return r->path;
 
-        auto        ec       = std::error_code{};
-        auto        std_path = std::filesystem::current_path(ec);
-        const auto  u8       = std_path.u8string();
-        const auto* ptr      = reinterpret_cast<const char*>(u8.data());
-        const auto  len      = u8.size();
+    auto        ec       = std::error_code{};
+    auto        std_path = std::filesystem::current_path(ec);
+    const auto  u8       = std_path.u8string();
+    const auto* ptr      = reinterpret_cast<const char*>(u8.data());
+    const auto  len      = u8.size();
 
-        return path{ std::string_view(ptr, len) };
-    });
+    return path{ std::string_view(ptr, len) };
 }
 
 static expected<irtb_files> open_irtb_file(
@@ -252,14 +250,15 @@ static status finalize_json_irtb(const observers_type& observers,
     return success();
 }
 
-status project::simulation_init_observation(const modeling& mod) noexcept
+status project::simulation_init_observation(
+  const component_access& ids) noexcept
 {
     for (auto& grid_obs : grid_observers)
-        if (auto r = grid_obs.init(*this, mod); r.has_error())
+        if (auto r = grid_obs.init(*this, ids); r.has_error())
             return r.error();
 
     for (auto& graph_obs : graph_observers)
-        if (auto r = graph_obs.init(*this, mod); r.has_error())
+        if (auto r = graph_obs.init(*this, ids); r.has_error())
             return r.error();
 
     for (auto& v_obs : variable_observers)
@@ -274,6 +273,14 @@ status project::simulation_init_observation(const modeling& mod) noexcept
 }
 
 status project::simulation_init(const modeling& mod) noexcept
+{
+    return mod.read([&](const auto& fs, const auto& ids) noexcept {
+        return simulation_init(fs, ids);
+    });
+}
+
+status project::simulation_init(const file_access&      fs,
+                                const component_access& ids) noexcept
 {
     using namespace std::literals;
 
@@ -294,7 +301,7 @@ status project::simulation_init(const modeling& mod) noexcept
     sim.clean();
     sim.observers.clear();
 
-    if (auto r = simulation_init_observation(mod); r.has_error()) {
+    if (auto r = simulation_init_observation(ids); r.has_error()) {
         simulation_state = simulation_status::not_started;
         log(log_level::error, "project: observation system failed"sv);
         return r.error();
@@ -304,7 +311,7 @@ status project::simulation_init(const modeling& mod) noexcept
     obs_files.bin_path.clear();
 
     if (flags[simulation_flag::write_irtb]) {
-        const auto dir   = open_dir_name(mod, observation_dir);
+        const auto dir   = open_dir_name(fs, observation_dir);
         auto       files = open_irtb_file(name.sv(), dir, m_simulation_id,
                                           m_simulation_run++);
 

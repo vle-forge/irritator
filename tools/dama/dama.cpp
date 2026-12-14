@@ -27,7 +27,7 @@ supervisor_model build_supervisor(irt::modeling&           mod,
 {
     // ---- LEVEL 1: arrivals Exp(1) * period -> queue Exp(1) / mu, and the
     // cost of the mode.
-    const auto gen_compo = mod.ids.write([&](auto& ids) {
+    const auto gen_compo = mod.write([&](auto&, auto& ids) {
         auto  compo_id = ids.alloc_generic_component();
         auto& compo    = ids.components[compo_id];
         auto& gen      = ids.generic_components.get(compo.id.generic_id);
@@ -120,16 +120,16 @@ supervisor_model build_supervisor(irt::modeling&           mod,
     int mu_pos     = -1;
     int nb_pos     = -1;
 
-    const auto sim_compo = mod.ids.write([&](auto& ids) {
+    const auto sim_compo = mod.write([&](auto& fs, auto& ids) {
         auto  compo_id = ids.alloc_sim_component();
         auto& compo    = ids.components[compo_id];
         auto& sim      = ids.sim_components.get(compo.id.sim_id);
 
-        mod.files.read([&](const auto& fs, auto) {
+        {
             auto exp_pj = irt::project::load(fs, ids, *project_file);
             irt::fatal::ensure((exp_pj.has_value()));
             irt::fatal::ensure((sim.assign(std::move(*exp_pj)).has_value()));
-        });
+        }
 
         irt::fatal::ensure(sim.factors.size() ==
                            (cfg.initial_clients ? 4u : 3u));
@@ -231,7 +231,7 @@ supervisor_result run_supervisor(const supervisor_config& cfg) noexcept
 
     // ---- LEVEL 3: the wrapper, lambda injected as the mean period.
 
-    const auto wrapper_compo = mod.ids.write([&](auto& ids) {
+    const auto wrapper_compo = mod.write([&](auto&, auto& ids) {
         auto  compo_id = ids.alloc_generic_component();
         auto& compo    = ids.components[compo_id];
         auto& gen      = ids.generic_components.get(compo.id.generic_id);
@@ -279,10 +279,8 @@ supervisor_result run_supervisor(const supervisor_config& cfg) noexcept
         .has_value());
 
     irt::project pj;
-    mod.ids.read([&](const auto& ids, auto) {
-        mod.files.read([&](const auto& fs, auto) {
-            irt::fatal::ensure((pj.set(ids, fs, wrapper_compo).has_value()));
-        });
+    mod.read([&](const auto& fs, const auto& ids) {
+        irt::fatal::ensure((pj.set(ids, fs, wrapper_compo).has_value()));
     });
 
     const auto begin = std::chrono::steady_clock::now();
@@ -391,7 +389,7 @@ static irt::component_id make_hsm_component(irt::modeling&         mod,
                                             const std::string_view description,
                                             Fill&& fill) noexcept
 {
-    const auto id = mod.ids.write([&](auto& ids) {
+    const auto id = mod.write([&](auto&, auto& ids) {
         auto  compo_id = ids.alloc_hsm_component();
         auto& compo    = ids.components[compo_id];
         auto& machine  = ids.hsm_components.get(compo.id.hsm_id).machine;
@@ -754,7 +752,7 @@ static policy_supervisor_model build_policy_supervisor(
 {
     using P = closed_loop_parameters;
 
-    const auto gen_compo = mod.ids.write([&](auto& ids) {
+    const auto gen_compo = mod.write([&](auto&, auto& ids) {
         auto  compo_id = ids.alloc_generic_component();
         auto& compo    = ids.components[compo_id];
         auto& gen      = ids.generic_components.get(compo.id.generic_id);
@@ -863,16 +861,16 @@ static policy_supervisor_model build_policy_supervisor(
 
     policy_supervisor_model r;
 
-    r.sim_compo = mod.ids.write([&](auto& ids) {
+    r.sim_compo = mod.write([&](auto& fs, auto& ids) {
         auto  compo_id = ids.alloc_sim_component();
         auto& compo    = ids.components[compo_id];
         auto& sim      = ids.sim_components.get(compo.id.sim_id);
 
-        mod.files.read([&](const auto& fs, auto) {
+        {
             auto exp_pj = irt::project::load(fs, ids, *project_file);
             irt::fatal::ensure((exp_pj.has_value()));
             irt::fatal::ensure((sim.assign(std::move(*exp_pj)).has_value()));
-        });
+        }
 
         irt::fatal::ensure(sim.factors.size() == 5u);
 
@@ -1490,7 +1488,7 @@ irt::component_id build_closed_loop(irt::modeling&            mod,
                                    : supervisor.lambda_pos;
     const auto sim_compo  = policy ? policies.sim_compo : supervisor.sim_compo;
 
-    const auto top = mod.ids.write([&](auto& ids) {
+    const auto top = mod.write([&](auto&, auto& ids) {
         auto  compo_id = ids.alloc_generic_component();
         auto& compo    = ids.components[compo_id];
         auto& gen      = ids.generic_components.get(compo.id.generic_id);
@@ -1848,10 +1846,8 @@ closed_loop_result run_closed_loop(closed_loop_model&        m,
     closed_loop_result r;
 
     irt::project pj;
-    m.mod.ids.read([&](const auto& ids, auto) {
-        m.mod.files.read([&](const auto& fs, auto) {
-            irt::fatal::ensure((pj.set(ids, fs, m.top).has_value()));
-        });
+    m.mod.read([&](const auto& fs, const auto& ids) {
+        irt::fatal::ensure((pj.set(ids, fs, m.top).has_value()));
     });
 
     // The replication: the seed of the environment and of the projections.

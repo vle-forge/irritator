@@ -468,11 +468,12 @@ static bool show_grid(const component_access&     ids,
             const auto pos = data.pos(ed.row, ed.col);
             const auto id  = data.children()[pos];
 
-            ed.hovered_component =
-              ids.exists(id) ? &ids.components[id] : nullptr;
+            ed.hovered_component = id;
         }
 
-        if (ed.hovered_component) {
+        if (const auto* hovered = ids.exists(ed.hovered_component)
+                                    ? &ids.components[ed.hovered_component]
+                                    : nullptr) {
             small_string<32> ss;
             format(ss, "Edit cell {},{}", ed.row, ed.col);
 
@@ -482,7 +483,7 @@ static bool show_grid(const component_access&     ids,
                       [&](const auto s_id, const auto& s_name) noexcept {
                           ImGui::PushID(ordinal(s_id));
 
-                          ed.hovered_component->x.for_each<port_str>(
+                          hovered->x.for_each<port_str>(
                             [&](auto id, auto& name) noexcept {
                                 ImGui::PushID(ordinal(id));
                                 small_string<128> str;
@@ -511,7 +512,7 @@ static bool show_grid(const component_access&     ids,
                 }
 
                 if (ImGui::BeginMenu("Connect from grid output port")) {
-                    ed.hovered_component->y.for_each<port_str>(
+                    hovered->y.for_each<port_str>(
                       [&](const auto s_id, const auto& s_name) noexcept {
                           ImGui::PushID(ordinal(s_id));
 
@@ -549,7 +550,7 @@ static bool show_grid(const component_access&     ids,
         }
         ImGui::EndPopup();
     } else {
-        ed.hovered_component = nullptr;
+        ed.hovered_component = undefined<component_id>();
     }
 
     return u > 0;
@@ -762,7 +763,9 @@ bool grid_component_editor_data::show_selected_nodes(
 void grid_component_editor_data::read(application& app,
                                       component&   compo) noexcept
 {
-    app.mod.ids.read([&](const auto& ids, auto version) noexcept {
+    app.mod.read([&](const auto&, const auto& ids) noexcept {
+        const auto version = app.mod.version();
+
         if (m_version != version)
             m_version = version;
 
@@ -783,22 +786,20 @@ void grid_component_editor_data::write(application& app,
     auto c_ptr = std::make_unique<component>(std::move(compo));
     auto g_ptr = std::make_unique<grid_component>(std::move(m_grid));
 
-    app.add_gui_task(
-      [&app, c = std::move(c_ptr), g = std::move(g_ptr), id = m_id]() {
-          app.mod.ids.write([&](auto& ids) {
-              if (not ids.exists(id))
-                  return;
+    app.post_modeling_write([c = std::move(c_ptr), g = std::move(g_ptr),
+                             id = m_id](auto&, auto& ids) {
+        if (not ids.exists(id))
+            return;
 
-              ids.components[id] = *c;
+        ids.components[id] = *c;
 
-              if (c->type == component_type::grid) {
-                  const auto grid_id = c->id.grid_id;
+        if (c->type == component_type::grid) {
+            const auto grid_id = c->id.grid_id;
 
-                  if (auto* grid = ids.grid_components.try_to_get(grid_id))
-                      *grid = *g;
-              }
-          });
-      });
+            if (auto* grid = ids.grid_components.try_to_get(grid_id))
+                *grid = *g;
+        }
+    });
 }
 
 } // namespace irt

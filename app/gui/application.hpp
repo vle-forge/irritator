@@ -107,10 +107,10 @@ bool show_random_distribution_input(
  *
  * @param mod To access components array.
  * @param id The ID to test and get.
- * @return A @a component_color.
+ * @return A copy: the colors may be reallocated by a writer.
  */
 auto get_component_color(const application& app, const component_id id) noexcept
-  -> const std::span<const float, 4>;
+  -> color;
 
 /** @brief Get the color of the component in the @a ImU32 format.
  * If the @a component identifier @a id is undefined this function returns the
@@ -122,6 +122,8 @@ auto get_component_color(const application& app, const component_id id) noexcept
  */
 auto get_component_u32color(const application& app,
                             const component_id id) noexcept -> ImU32;
+
+/// The placeholder of a window while a writer holds the modeling.
 
 /// The color of the last component asked: the nodes of a large graph drawn in
 /// a frame share a few components, and each lookup reads two shared buffers.
@@ -476,7 +478,7 @@ public:
     ImVec2           size{ 30.f, 30.f };
     ImVec2           scrolling{ 0.f, 0.f };
     float            zoom[2]{ 1.f, 1.f };
-    const component* hovered_component = nullptr;
+    component_id     hovered_component = undefined<component_id>();
 
     int row = 10;
     int col = 10;
@@ -1278,6 +1280,14 @@ public:
 
     std::atomic_flag save_in_progress;
     file_selector    file_select;
+
+    /// A new observation directory is registered in a task: the GUI thread
+    /// never writes the modeling. The GUI fills @c observation_dir_path and
+    /// @c observation_dir_name once @c try_request() succeeds, the task reads
+    /// them.
+    request_buffer<registred_path_id> observation_dir_request;
+    registred_path_str                observation_dir_path;
+    name_str                          observation_dir_name;
 };
 
 inline bool project_editor::can_edit() const noexcept
@@ -1698,6 +1708,16 @@ public:
     modeling       mod;
     log_history&   jn;
 
+    using modeling_write = lambda_function<void(file_access&,
+                                                component_access&),
+                                           64>;
+
+    /// The main thread is the only writer of the modeling: a task posts its
+    /// change `fn(file_access&, component_access&)`, applied at the start of
+    /// a next frame.
+    template<typename Fn>
+    void post_modeling_write(Fn&& fn) noexcept;
+
     data_array<project_editor, project_id>            pjs;
     data_array<text_file_viewer, text_file_viewer_id> file_viewers;
 
@@ -1765,9 +1785,28 @@ public:
     /// Free the @a project according to the @a project_id
     void free_project_window(const project_id id) noexcept;
 
+    /// Closes the project window at the end of the dock: the windows that ask
+    /// it read the modeling or browse the projects.
+    void request_close_project_window(const project_id id) noexcept
+    {
+        projects_to_close.emplace_back(id);
+    }
+
+    vector<project_id> projects_to_close;
+
     bool          init() noexcept;
     show_result_t show() noexcept;
 
+private:
+    // Applies the posted writes, without waiting: a frame keeps them when a
+    // task reads the modeling or posts a write.
+    void apply_modeling_writes() noexcept;
+
+    vector<modeling_write> m_main_writes;
+    vector<modeling_write> m_task_writes;
+    std::mutex             m_task_writes_mutex;
+
+public:
     /// A simulation plays, or a task of a project has a result to show: the
     /// main loop draws every frame instead of waiting for an event.
     bool needs_frames() const noexcept;
@@ -1894,6 +1933,17 @@ void application::add_simulation_task(T id, Fn&& fn) noexcept
     const auto idx = get_task_manager_list(id);
 
     task_mgr.ordered(idx).add(std::forward<Fn>(fn));
+}
+
+template<typename Fn>
+void application::post_modeling_write(Fn&& fn) noexcept
+{
+    if (mod.is_owner_thread()) {
+        m_main_writes.emplace_back(std::forward<Fn>(fn));
+    } else {
+        std::scoped_lock lock(m_task_writes_mutex);
+        m_task_writes.emplace_back(std::forward<Fn>(fn));
+    }
 }
 
 template<typename Fn>

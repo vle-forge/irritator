@@ -59,24 +59,21 @@ static void show_component_popup_menu(application&            app,
         ImGui::Separator();
 
         if (ImGui::MenuItem("Copy")) {
-            app.add_gui_task([&app, compo_id]() noexcept {
-                app.mod.ids.write([&](auto& ids) noexcept {
-                    if (not ids.can_alloc_component(1)) {
-                        log(
-                          log_level::error,
+            app.post_modeling_write(
+              [&app, compo_id](auto&, auto& ids) noexcept {
+                  if (not ids.can_alloc_component(1)) {
+                      log(log_level::error,
                           "library: fail to copy model: too many component"sv);
-                        return;
-                    }
+                      return;
+                  }
 
-                    const auto c = ids.copy(compo_id);
-                    if (c.has_error()) {
-                        log(log_level::error, "library: fail to copy model"sv);
-                        return;
-                    }
-                });
-            });
-
-            app.component_sel.task_update();
+                  const auto c = ids.copy(compo_id);
+                  if (c.has_error()) {
+                      log(log_level::error, "library: fail to copy model"sv);
+                      return;
+                  }
+                  app.component_sel.task_update();
+              });
         }
 
         if (ImGui::MenuItem("Open as text file")) {
@@ -94,23 +91,18 @@ static void show_component_popup_menu(application&            app,
             if (can_delete_component(app, compo_id)) {
                 app.component_ed.close(compo_id);
 
-                app.add_gui_task([&app, compo_id]() noexcept {
-                    app.mod.ids.write([&](auto& ids) noexcept {
-                        const auto& filep = ids.component_file_paths[compo_id];
-                        if (is_undefined(filep.file))
-                            return;
+                app.post_modeling_write(
+                  [&app, compo_id](auto& fs, auto& ids) noexcept {
+                      const auto& filep = ids.component_file_paths[compo_id];
+                      if (is_undefined(filep.file))
+                          return;
 
-                        // Also forgets the file, otherwise the library keeps
-                        // an entry to a file that no longer exists.
-                        app.mod.files.write([&](auto& fs) noexcept {
-                            fs.remove_file(filep.file);
-                        });
-
-                        ids.free(compo_id);
-                    });
-                });
-
-                app.component_sel.task_update();
+                      // Also forgets the file, otherwise the library keeps
+                      // an entry to a file that no longer exists.
+                      fs.remove_file(filep.file);
+                      ids.free(compo_id);
+                      app.component_sel.task_update();
+                  });
             }
         }
 
@@ -138,7 +130,7 @@ void library_window::show_file_project(const file_access&      fs,
     if (ImGui::BeginPopupContextItem()) {
         if (is_project_open) {
             if (ImGui::MenuItem("Close project")) {
-                app.close_project_window(target_file->pj_id);
+                app.request_close_project_window(target_file->pj_id);
             }
         } else {
             if (ImGui::MenuItem("Open project")) {
@@ -152,13 +144,12 @@ void library_window::show_file_project(const file_access&      fs,
             if (ImGui::MenuItem("Delete file")) {
                 if (is_project_open) {
                     if (auto* pj = app.pjs.try_to_get(target_file->pj_id)) {
-                        app.close_project_window(app.pjs.get_id(*pj));
+                        app.request_close_project_window(app.pjs.get_id(*pj));
                     }
                 }
 
-                app.add_gui_task([&app, file_id]() noexcept {
-                    app.mod.files.write(
-                      [&](auto& fs) noexcept { fs.remove_file(file_id); });
+                app.post_modeling_write([file_id](auto& fs, auto&) noexcept {
+                    fs.remove_file(file_id);
                 });
             }
         }
@@ -184,14 +175,12 @@ void library_window::show_file_component(const file_access&      fs,
                           ImGuiColorEditFlags_NoInputs |
                             ImGuiColorEditFlags_NoLabel)) {
         if (ids.exists(id)) {
-            app.add_gui_task([&app, id, im]() noexcept {
-                app.mod.ids.write([&](auto& ids) noexcept {
-                    if (ids.exists(id)) {
-                        ids.component_colors[id] = im;
-                        ids.components[id]
-                          .file_status = component_file_status::modified;
-                    }
-                });
+            app.post_modeling_write([id, im](auto&, auto& ids) noexcept {
+                if (ids.exists(id)) {
+                    ids.component_colors[id] = im;
+                    ids.components[id]
+                      .file_status = component_file_status::modified;
+                }
             });
         }
     }
@@ -265,13 +254,12 @@ void library_window::show_notsaved_content(
                 if (ImGui::ColorEdit4("Color selection", color.data(),
                                       ImGuiColorEditFlags_NoInputs |
                                         ImGuiColorEditFlags_NoLabel)) {
-                    app.add_gui_task([&app, id, color]() noexcept {
-                        app.mod.ids.write([&](auto& ids) noexcept {
-                            if (ids.exists(id)) {
-                                ids.component_colors[id] = color;
-                            }
-                        });
-                    });
+                    app.post_modeling_write(
+                      [id, color](auto&, auto& ids) noexcept {
+                          if (ids.exists(id)) {
+                              ids.component_colors[id] = color;
+                          }
+                      });
                 }
 
                 ImGui::SameLine(50.f);
@@ -292,8 +280,8 @@ void library_window::show_notsaved_content(
     if (flags[file_type::project_file]) {
         for (const auto& pj : app.pjs) {
             const auto pj_id     = app.pjs.get_id(pj);
-            const auto have_file = app.mod.files.read([&](const auto& fs,
-                                                          const auto /*vers*/) {
+            const auto have_file = app.mod.read([&](const auto& fs,
+                                                    const auto&) {
                 return fs.file_paths.try_to_get(pj.pj.project_file) != nullptr;
             });
 
@@ -305,7 +293,7 @@ void library_window::show_notsaved_content(
 
                 if (ImGui::BeginPopupContextItem()) {
                     if (ImGui::MenuItem("Close project")) {
-                        app.close_project_window(pj_id);
+                        app.request_close_project_window(pj_id);
                     }
 
                     ImGui::EndPopup();
@@ -482,8 +470,8 @@ auto library_window::is_component_deletable(const application& app,
                                             const component_id id) noexcept
   -> is_component_deletable_t
 {
-    return app.mod.ids.read(
-      [&](const auto& ids, auto) noexcept -> is_component_deletable_t {
+    return app.mod.read(
+      [&](const auto&, const auto& ids) noexcept -> is_component_deletable_t {
           return is_component_deletable(app, ids, id);
       });
 }
@@ -534,8 +522,9 @@ void library_window::show_menu() noexcept
         if (ImGui::BeginMenu("Examples")) {
             for (auto i = 0; i < internal_component_count; ++i) {
                 if (ImGui::MenuItem(internal_component_names[i])) {
-                    app.add_gui_task([&app, i]() noexcept {
-                        app.mod.ids.write([i](auto& ids) noexcept {
+                    app
+                      .post_modeling_write(
+                        [&app, i](auto&, auto& ids) noexcept {
                             const auto compo_id = ids.alloc_generic_component();
 
                             if (is_undefined(compo_id)) {
@@ -556,10 +545,8 @@ void library_window::show_menu() noexcept
                                            "component",
                                            internal_component_names[i]);
                                 });
+                            app.component_sel.task_update();
                         });
-                    });
-
-                    app.component_sel.task_update();
                 }
             }
             ImGui::EndMenu();
@@ -581,7 +568,7 @@ void library_window::show_file_treeview(
 
         if (ImGui::TreeNodeEx("Not saved", ImGuiTreeNodeFlags_DefaultOpen)) {
             auto& app = container_of(this, &application::library_wnd);
-            app.mod.ids.read([&](const auto& ids, auto) noexcept {
+            app.mod.read([&](const auto&, const auto& ids) noexcept {
                 show_notsaved_content(fs, ids, flags);
                 ImGui::TreePop();
             });
@@ -599,33 +586,31 @@ void library_window::show() noexcept
         return;
     }
 
-    show_menu();
-
     auto& app = container_of(this, &application::library_wnd);
 
-    app.mod.files.read([&](const auto& fs, const auto /*vers*/) noexcept {
-        app.mod.ids.read([&](const auto& ids, auto) noexcept {
-            if (ImGui::BeginTabBar("Library")) {
-                if (ImGui::BeginTabItem("Components")) {
-                    show_file_treeview(
-                      fs, ids, bitflags<file_type>(file_type::component_file));
-                    ImGui::EndTabItem();
-                }
+    show_menu();
 
-                if (ImGui::BeginTabItem("Projects")) {
-                    show_file_treeview(
-                      fs, ids, bitflags<file_type>(file_type::project_file));
-                    ImGui::EndTabItem();
-                }
-
-                if (ImGui::BeginTabItem("Files")) {
-                    show_file_treeview(fs, ids, flags);
-                    ImGui::EndTabItem();
-                }
-
-                ImGui::EndTabBar();
+    app.mod.read([&](const auto& fs, const auto& ids) noexcept {
+        if (ImGui::BeginTabBar("Library")) {
+            if (ImGui::BeginTabItem("Components")) {
+                show_file_treeview(
+                  fs, ids, bitflags<file_type>(file_type::component_file));
+                ImGui::EndTabItem();
             }
-        });
+
+            if (ImGui::BeginTabItem("Projects")) {
+                show_file_treeview(
+                  fs, ids, bitflags<file_type>(file_type::project_file));
+                ImGui::EndTabItem();
+            }
+
+            if (ImGui::BeginTabItem("Files")) {
+                show_file_treeview(fs, ids, flags);
+                ImGui::EndTabItem();
+            }
+
+            ImGui::EndTabBar();
+        }
     });
 
     ImGui::End();

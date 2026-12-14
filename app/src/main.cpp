@@ -204,7 +204,7 @@ public:
     {
         task_mgr.start();
 
-        mod.files.write([&](auto& fs) noexcept {
+        mod.write([&](auto& fs, auto&) noexcept {
             registred_path_add(fs);
             fs.browse_registreds();
         });
@@ -253,10 +253,8 @@ private:
         if (not file.has_value())
             return file.error();
 
-        return mod.ids.read([&](const auto& ids, auto) -> irt::status {
-            return mod.files.read([&](const auto& fs, auto) -> irt::status {
-                return irt::load_project(pj, fs, ids, *file, filename);
-            });
+        return mod.read([&](const auto& fs, const auto& ids) -> irt::status {
+            return irt::load_project(pj, fs, ids, *file, filename);
         });
     }
 
@@ -447,7 +445,7 @@ private:
             auto       ec = std::error_code();
 
             if (std::filesystem::is_directory(o, ec)) {
-                mod.files.write([&](auto& fs) {
+                mod.write([&](auto& fs, auto&) {
                     auto& dir  = fs.registred_paths.alloc();
                     output_dir = fs.registred_paths.get_id(dir);
                     dir.name   = "output-directory";

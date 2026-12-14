@@ -3,6 +3,7 @@
 // http://www.boost.org/LICENSE_1_0.txt)
 
 #include <irritator/core.hpp>
+#include <irritator/modeling.hpp>
 #include <irritator/thread.hpp>
 
 #include <atomic>
@@ -1054,6 +1055,108 @@ int main()
         });
         expect(eq(size, std::size_t{ 16 }));
         expect(eq(version, irt::u64{ 16 }));
+        tm.shutdown();
+    };
+
+    // -----------------------------------------------------------------------
+    // modeling: the owner thread is the only writer
+    // -----------------------------------------------------------------------
+
+    "modeling: the owner writes and reads, the version follows the writes"_test =
+      [] {
+          irt::modeling mod;
+          expect(mod.is_owner_thread());
+
+          const auto v0 = mod.version();
+          mod.write([](auto& fs, auto&) noexcept {
+              fs.registred_paths.alloc().name = "a";
+          });
+          expect(eq(mod.version(), v0 + 1));
+
+          // The owner reads inside its write without lock.
+          const auto n = mod.write([&](auto&, auto&) noexcept {
+              return mod.read([](const auto& fs, const auto&) noexcept {
+                  return fs.registred_paths.size();
+              });
+          });
+          expect(eq(n, 1u));
+          expect(eq(mod.version(), v0 + 2));
+      };
+
+    "modeling: another thread reads, the owner never waits for it"_test = [] {
+        irt::modeling mod;
+        mod.write([](auto& fs, auto&) noexcept {
+            fs.registred_paths.alloc().name = "a";
+        });
+
+        std::atomic_bool reading = false;
+        std::atomic_bool release = false;
+        bool             owner   = true;
+        unsigned         size    = 0;
+
+        std::thread reader([&] {
+            owner = mod.is_owner_thread();
+            size  = mod.read([&](const auto& fs, const auto&) noexcept {
+                reading = true;
+                while (not release)
+                    std::this_thread::yield();
+                return fs.registred_paths.size();
+            });
+        });
+
+        while (not reading)
+            std::this_thread::yield();
+
+        const auto v = mod.version();
+        expect(not mod.try_write([](auto&, auto&) noexcept {}));
+        expect(not mod.try_write([](auto&, auto&) noexcept { return 1; })
+                     .has_value());
+        expect(eq(mod.version(), v));
+
+        release = true;
+        reader.join();
+
+        expect(not owner);
+        expect(eq(size, 1u));
+
+        const auto r = mod.try_write([](auto&, auto&) noexcept { return 2; });
+        expect(r.has_value() and *r == 2);
+        expect(eq(mod.version(), v + 1));
+    };
+
+    "modeling: tasks read while the owner writes"_test = [] {
+        irt::task_manager tm(double_tm);
+        tm.start();
+
+        irt::modeling   mod;
+        std::atomic_int bad   = 0;
+        constexpr int   count = 64;
+
+        // A write names every registered path alike: a reader that sees two
+        // names sees a write in progress.
+        mod.write([](auto& fs, auto&) noexcept {
+            for (int i = 0; i < 8; ++i)
+                fs.registred_paths.alloc().name = "0";
+        });
+
+        for (int i = 0; i < count; ++i) {
+            tm.ordered(0).add([&] {
+                mod.read([&](const auto& fs, const auto&) noexcept {
+                    const auto first = fs.registred_paths.begin()->name;
+                    for (const auto& reg : fs.registred_paths)
+                        if (reg.name.sv() != first.sv())
+                            ++bad;
+                });
+            });
+
+            mod.write([&](auto& fs, auto&) noexcept {
+                for (auto& reg : fs.registred_paths)
+                    reg.name = (i % 2) ? "1" : "0";
+            });
+        }
+
+        tm.ordered(0).wait_empty();
+        expect(eq(bad.load(), 0));
         tm.shutdown();
     };
 }

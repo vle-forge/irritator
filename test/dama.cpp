@@ -83,7 +83,7 @@ int main(int argc, const char* argv[])
         irt::file_path_id      simulation_component_file_id{ 0 };
         irt::file_path_id      simulation_wrapper_file_id{ 0 };
 
-        mod.files.write([&](auto& fs) {
+        mod.write([&](auto& fs, auto&) {
             reg_id                              = fs.alloc_registred("temp", 0);
             fs.registred_paths.get(reg_id).path = temp_path.c_str();
 
@@ -103,7 +103,7 @@ int main(int argc, const char* argv[])
         });
 
         // ---- LEVEL 1: gen_compo -- SAME as before, mu fixed to 2.0 only ----
-        const auto gen_compo = mod.ids.write([&](auto& ids) {
+        const auto gen_compo = mod.write([&](auto& fs, auto& ids) {
             auto  compo_id = ids.alloc_generic_component();
             auto& compo    = ids.components[compo_id];
             auto& gen      = ids.generic_components.get(compo.id.generic_id);
@@ -137,41 +137,39 @@ int main(int argc, const char* argv[])
                               { .model = 0 });
 
             ids.component_file_paths[compo_id].file = gen_component_file_id;
-            mod.files.read([&](const auto& fs, auto) {
+            {
                 expect(mod.save(ids, fs, compo_id).has_value());
-            });
+            }
             return compo_id;
         });
 
-        mod.ids.write([&](auto& ids) {
-            mod.files.write([&](auto& fs) {
-                irt::project pj;
-                pj.project_file = project_file_id;
-                pj.sim.limits.set_bound(0_t, 20_t);
-                expect(pj.set(ids, fs, gen_compo).has_value());
-                expect(pj.save(fs, ids).has_value());
-            });
+        mod.write([&](auto& fs, auto& ids) {
+            irt::project pj;
+            pj.project_file = project_file_id;
+            pj.sim.limits.set_bound(0_t, 20_t);
+            expect(pj.set(ids, fs, gen_compo).has_value());
+            expect(pj.save(fs, ids).has_value());
         });
 
         expect(fatal(mod.fill_components().has_value()));
 
         // ---- LEVEL 2: sim_compo -- mu = fixed{2.0} (single branch),
         //      lambda = single{1.0} (the modelling-time default) ----
-        simulation_component_file_id = mod.files.write([&](auto& fs) {
+        simulation_component_file_id = mod.write([&](auto& fs, auto&) {
             return fs.alloc_file(dir_id, "sim-compo.irt",
                                  irt::file_type::component_file);
         });
 
-        const auto sim_compo = mod.ids.write([&](auto& ids) {
+        const auto sim_compo = mod.write([&](auto& fs, auto& ids) {
             auto  compo_id = ids.alloc_sim_component();
             auto& compo    = ids.components[compo_id];
             auto& sim      = ids.sim_components.get(compo.id.sim_id);
 
-            mod.files.read([&](const auto& fs, auto) {
+            {
                 auto exp_pj = irt::project::load(fs, ids, project_file_id);
                 expect(fatal(exp_pj.has_value()));
                 expect(fatal(sim.assign(std::move(*exp_pj)).has_value()));
-            });
+            }
 
             expect(fatal(eq(sim.factors.size(), 2u)));
 
@@ -217,9 +215,9 @@ int main(int argc, const char* argv[])
             ids.component_file_paths[compo_id]
               .file = simulation_component_file_id;
 
-            mod.files.read([&](const auto& fs, auto) {
+            {
                 expect(fatal(mod.save(ids, fs, compo_id).has_value()));
-            });
+            }
 
             return compo_id;
         });
@@ -228,12 +226,12 @@ int main(int argc, const char* argv[])
 
         // ---- LEVEL 3: sim_wrapper_compo -- WITH the x[2] lambda injection
         // ----
-        simulation_wrapper_file_id = mod.files.write([&](auto& fs) {
+        simulation_wrapper_file_id = mod.write([&](auto& fs, auto&) {
             return fs.alloc_file(dir_id, "sim-wrapper.irt",
                                  irt::file_type::component_file);
         });
 
-        const auto sim_wrapper_compo = mod.ids.write([&](auto& ids) {
+        const auto sim_wrapper_compo = mod.write([&](auto& fs, auto& ids) {
             auto  compo_id = ids.alloc_generic_component();
             auto& compo    = ids.components[compo_id];
             auto& gen      = ids.generic_components.get(compo.id.generic_id);
@@ -286,18 +284,16 @@ int main(int argc, const char* argv[])
 
             ids.component_file_paths[compo_id]
               .file = simulation_wrapper_file_id;
-            mod.files.read([&](const auto& fs, auto) {
+            {
                 expect(mod.save(ids, fs, compo_id).has_value());
-            });
+            }
             return compo_id;
         });
 
         // ---- Run and check ----
         irt::project pj;
-        mod.ids.read([&](const auto& ids, auto) {
-            mod.files.read([&](const auto& fs, auto) {
-                expect(fatal(pj.set(ids, fs, sim_wrapper_compo).has_value()));
-            });
+        mod.read([&](const auto& fs, const auto& ids) {
+            expect(fatal(pj.set(ids, fs, sim_wrapper_compo).has_value()));
         });
 
         pj.sim.limits.set_bound(0_t, 21_t);
@@ -334,7 +330,7 @@ int main(int argc, const char* argv[])
         irt::file_path_id      simulation_component_file_id{ 0 };
         irt::file_path_id      simulation_wrapper_file_id{ 0 };
 
-        mod.files.write([&](auto& fs) {
+        mod.write([&](auto& fs, auto&) {
             reg_id                              = fs.alloc_registred("temp", 0);
             fs.registred_paths.get(reg_id).path = temp_path.c_str();
 
@@ -355,7 +351,7 @@ int main(int argc, const char* argv[])
 
         // ---- LEVEL 1: arrivals -> single server queue -> throughput. The
         // service is Exp(1) divided by the rate of the queue: Exp(mu).
-        const auto gen_compo = mod.ids.write([&](auto& ids) {
+        const auto gen_compo = mod.write([&](auto& fs, auto& ids) {
             auto  compo_id = ids.alloc_generic_component();
             auto& compo    = ids.components[compo_id];
             auto& gen      = ids.generic_components.get(compo.id.generic_id);
@@ -395,27 +391,25 @@ int main(int argc, const char* argv[])
                               { .model = 0 });
 
             ids.component_file_paths[compo_id].file = gen_component_file_id;
-            mod.files.read([&](const auto& fs, auto) {
+            {
                 expect(mod.save(ids, fs, compo_id).has_value());
-            });
+            }
             return compo_id;
         });
 
-        mod.ids.write([&](auto& ids) {
-            mod.files.write([&](auto& fs) {
-                irt::project pj;
-                pj.project_file = project_file_id;
-                pj.sim.limits.set_bound(0_t, 2000_t);
-                expect(pj.set(ids, fs, gen_compo).has_value());
-                expect(pj.save(fs, ids).has_value());
-            });
+        mod.write([&](auto& fs, auto& ids) {
+            irt::project pj;
+            pj.project_file = project_file_id;
+            pj.sim.limits.set_bound(0_t, 2000_t);
+            expect(pj.set(ids, fs, gen_compo).has_value());
+            expect(pj.save(fs, ids).has_value());
         });
 
         expect(fatal(mod.fill_components().has_value()));
 
         // ---- LEVEL 2: mu = fixed{0.6, 1.2}, lambda = single{1.0} replaced by
         // the injection, selection: the maximal throughput.
-        simulation_component_file_id = mod.files.write([&](auto& fs) {
+        simulation_component_file_id = mod.write([&](auto& fs, auto&) {
             return fs.alloc_file(dir_id, "sim-compo.irt",
                                  irt::file_type::component_file);
         });
@@ -423,16 +417,16 @@ int main(int argc, const char* argv[])
         int mu_pos     = -1;
         int lambda_pos = -1;
 
-        const auto sim_compo = mod.ids.write([&](auto& ids) {
+        const auto sim_compo = mod.write([&](auto& fs, auto& ids) {
             auto  compo_id = ids.alloc_sim_component();
             auto& compo    = ids.components[compo_id];
             auto& sim      = ids.sim_components.get(compo.id.sim_id);
 
-            mod.files.read([&](const auto& fs, auto) {
+            {
                 auto exp_pj = irt::project::load(fs, ids, project_file_id);
                 expect(fatal(exp_pj.has_value()));
                 expect(fatal(sim.assign(std::move(*exp_pj)).has_value()));
-            });
+            }
 
             expect(fatal(eq(sim.factors.size(), 2u)));
 
@@ -487,9 +481,9 @@ int main(int argc, const char* argv[])
             ids.component_file_paths[compo_id]
               .file = simulation_component_file_id;
 
-            mod.files.read([&](const auto& fs, auto) {
+            {
                 expect(fatal(mod.save(ids, fs, compo_id).has_value()));
-            });
+            }
 
             return compo_id;
         });
@@ -498,12 +492,12 @@ int main(int argc, const char* argv[])
 
         // ---- LEVEL 3: the wrapper with lambda = 0.8 injected as the period
         // 1 / 0.8 = 1.25, a counter reads the selected mu.
-        simulation_wrapper_file_id = mod.files.write([&](auto& fs) {
+        simulation_wrapper_file_id = mod.write([&](auto& fs, auto&) {
             return fs.alloc_file(dir_id, "sim-wrapper.irt",
                                  irt::file_type::component_file);
         });
 
-        const auto sim_wrapper_compo = mod.ids.write([&](auto& ids) {
+        const auto sim_wrapper_compo = mod.write([&](auto& fs, auto& ids) {
             auto  compo_id = ids.alloc_generic_component();
             auto& compo    = ids.components[compo_id];
             auto& gen      = ids.generic_components.get(compo.id.generic_id);
@@ -555,17 +549,15 @@ int main(int argc, const char* argv[])
 
             ids.component_file_paths[compo_id]
               .file = simulation_wrapper_file_id;
-            mod.files.read([&](const auto& fs, auto) {
+            {
                 expect(mod.save(ids, fs, compo_id).has_value());
-            });
+            }
             return compo_id;
         });
 
         irt::project pj;
-        mod.ids.read([&](const auto& ids, auto) {
-            mod.files.read([&](const auto& fs, auto) {
-                expect(fatal(pj.set(ids, fs, sim_wrapper_compo).has_value()));
-            });
+        mod.read([&](const auto& fs, const auto& ids) {
+            expect(fatal(pj.set(ids, fs, sim_wrapper_compo).has_value()));
         });
 
         pj.sim.limits.set_bound(0_t, 21_t);
@@ -608,7 +600,7 @@ int main(int argc, const char* argv[])
         irt::file_path_id      hsm_component_file_id{ 0 };
         irt::file_path_id      simulation_wrapper_file_id{ 0 };
 
-        mod.files.write([&](auto& fs) {
+        mod.write([&](auto& fs, auto&) {
             reg_id                              = fs.alloc_registred("temp", 0);
             fs.registred_paths.get(reg_id).path = temp_path.c_str();
 
@@ -631,7 +623,7 @@ int main(int argc, const char* argv[])
         // LEVEL 1 -- M_sim(theta): generator("lambda") -> queue("mu")
         //            -> counter("throughput")   [unchanged pattern]
         // -----------------------------------------------------------
-        const auto gen_compo = mod.ids.write([&](auto& ids) {
+        const auto gen_compo = mod.write([&](auto& fs, auto& ids) {
             auto  compo_id = ids.alloc_generic_component();
             auto& compo    = ids.components[compo_id];
             auto& gen      = ids.generic_components.get(compo.id.generic_id);
@@ -668,20 +660,18 @@ int main(int argc, const char* argv[])
                 .has_value()));
 
             ids.component_file_paths[compo_id].file = gen_component_file_id;
-            mod.files.read([&](const auto& fs, auto) {
+            {
                 expect(mod.save(ids, fs, compo_id).has_value());
-            });
+            }
             return compo_id;
         });
 
-        mod.ids.write([&](auto& ids) {
-            mod.files.write([&](auto& fs) {
-                irt::project pj;
-                pj.project_file = project_file_id;
-                pj.sim.limits.set_bound(0_t, 20_t);
-                expect(pj.set(ids, fs, gen_compo).has_value());
-                expect(pj.save(fs, ids).has_value());
-            });
+        mod.write([&](auto& fs, auto& ids) {
+            irt::project pj;
+            pj.project_file = project_file_id;
+            pj.sim.limits.set_bound(0_t, 20_t);
+            expect(pj.set(ids, fs, gen_compo).has_value());
+            expect(pj.save(fs, ids).has_value());
         });
 
         expect(fatal(mod.fill_components().has_value()));
@@ -691,21 +681,21 @@ int main(int argc, const char* argv[])
         //            lambda left single{1.0} (the modelling-time
         //            default, to be overridden dynamically)
         // -----------------------------------------------------------
-        simulation_component_file_id = mod.files.write([&](auto& fs) {
+        simulation_component_file_id = mod.write([&](auto& fs, auto&) {
             return fs.alloc_file(dir_id, "sim-compo.irt",
                                  irt::file_type::component_file);
         });
 
-        const auto sim_compo = mod.ids.write([&](auto& ids) {
+        const auto sim_compo = mod.write([&](auto& fs, auto& ids) {
             auto  compo_id = ids.alloc_sim_component();
             auto& compo    = ids.components[compo_id];
             auto& sim      = ids.sim_components.get(compo.id.sim_id);
 
-            mod.files.read([&](const auto& fs, auto) {
+            {
                 auto exp_pj = irt::project::load(fs, ids, project_file_id);
                 expect(fatal(exp_pj.has_value()));
                 expect(fatal(sim.assign(std::move(*exp_pj)).has_value()));
-            });
+            }
 
             expect(fatal(eq(sim.factors.size(), 2u)));
 
@@ -751,9 +741,9 @@ int main(int argc, const char* argv[])
             ids.component_file_paths[compo_id]
               .file = simulation_component_file_id;
 
-            mod.files.read([&](const auto& fs, auto) {
+            {
                 expect(fatal(mod.save(ids, fs, compo_id).has_value()));
-            });
+            }
             return compo_id;
         });
 
@@ -763,12 +753,12 @@ int main(int argc, const char* argv[])
         // LEVEL 4 -- Omega_B: the validated 6-state revision chain,
         //            built at the modelling layer this time.
         // -----------------------------------------------------------
-        hsm_component_file_id = mod.files.write([&](auto& fs) {
+        hsm_component_file_id = mod.write([&](auto& fs, auto&) {
             return fs.alloc_file(dir_id, "omega-b.irt",
                                  irt::file_type::component_file);
         });
 
-        const auto hsm_compo = mod.ids.write([&](auto& ids) {
+        const auto hsm_compo = mod.write([&](auto& fs, auto& ids) {
             auto  compo_id = ids.alloc_hsm_component();
             auto& compo    = ids.components[compo_id];
             auto& hsm_c    = ids.hsm_components.get(compo.id.hsm_id);
@@ -815,21 +805,21 @@ int main(int argc, const char* argv[])
             machine.states[5u].if_transition = 1u;
 
             ids.component_file_paths[compo_id].file = hsm_component_file_id;
-            mod.files.read([&](const auto& fs, auto) {
+            {
                 expect(fatal(mod.save(ids, fs, compo_id).has_value()));
-            });
+            }
             return compo_id;
         });
 
         // -----------------------------------------------------------
         // LEVEL 3 -- Psi + Delta, WITH Omega_B feeding x[2] (lambda)
         // -----------------------------------------------------------
-        simulation_wrapper_file_id = mod.files.write([&](auto& fs) {
+        simulation_wrapper_file_id = mod.write([&](auto& fs, auto&) {
             return fs.alloc_file(dir_id, "sim-wrapper.irt",
                                  irt::file_type::component_file);
         });
 
-        const auto sim_wrapper_compo = mod.ids.write([&](auto& ids) {
+        const auto sim_wrapper_compo = mod.write([&](auto& fs, auto& ids) {
             auto  compo_id = ids.alloc_generic_component();
             auto& compo    = ids.components[compo_id];
             auto& gen      = ids.generic_components.get(compo.id.generic_id);
@@ -919,9 +909,9 @@ int main(int argc, const char* argv[])
 
             ids.component_file_paths[compo_id]
               .file = simulation_wrapper_file_id;
-            mod.files.read([&](const auto& fs, auto) {
+            {
                 expect(fatal(mod.save(ids, fs, compo_id).has_value()));
-            });
+            }
             return compo_id;
         });
 
@@ -929,10 +919,8 @@ int main(int argc, const char* argv[])
         // Run and check
         // -----------------------------------------------------------
         irt::project pj;
-        mod.ids.read([&](const auto& ids, auto) {
-            mod.files.read([&](const auto& fs, auto) {
-                expect(fatal(pj.set(ids, fs, sim_wrapper_compo).has_value()));
-            });
+        mod.read([&](const auto& fs, const auto& ids) {
+            expect(fatal(pj.set(ids, fs, sim_wrapper_compo).has_value()));
         });
 
         pj.sim.limits.set_bound(0_t, 22_t);
@@ -1502,27 +1490,25 @@ int main(int argc, const char* argv[])
         const auto expected_r = run_closed_loop(built, cfg, 1u, h, steps_only);
 
         closed_loop_model loaded;
-        loaded.mod.files.write([&](auto& fs) {
+        loaded.mod.write([&](auto& fs, auto&) {
             const auto reg                   = fs.alloc_registred("system", 0);
             fs.registred_paths.get(reg).path = temp.c_str();
         });
         expect(fatal(loaded.mod.fill_components().has_value()));
 
-        loaded.mod.ids.read([&](const auto& ids, auto) {
-            loaded.mod.files.read([&](const auto& fs, auto) {
-                for (const auto id : ids) {
-                    expect(irt::is_loaded(ids.components[id].file_status));
-                    expect(not ids.component_descriptions[id].empty())
-                      << ids.components[id].name.sv();
-                    const auto* f = fs.file_paths.try_to_get(
-                      ids.component_file_paths[id].file);
-                    const auto* d = f ? fs.dir_paths.try_to_get(f->parent)
-                                      : nullptr;
-                    if (f and d and f->path.sv() == "closed-loop.irt" and
-                        d->path.sv() == "dama-policy")
-                        loaded.top = id;
-                }
-            });
+        loaded.mod.read([&](const auto& fs, const auto& ids) {
+            for (const auto id : ids) {
+                expect(irt::is_loaded(ids.components[id].file_status));
+                expect(not ids.component_descriptions[id].empty())
+                  << ids.components[id].name.sv();
+                const auto* f = fs.file_paths.try_to_get(
+                  ids.component_file_paths[id].file);
+                const auto* d = f ? fs.dir_paths.try_to_get(f->parent)
+                                  : nullptr;
+                if (f and d and f->path.sv() == "closed-loop.irt" and
+                    d->path.sv() == "dama-policy")
+                    loaded.top = id;
+            }
         });
         expect(fatal(irt::is_defined(loaded.top)));
 
@@ -1540,17 +1526,15 @@ int main(int argc, const char* argv[])
             { "dama-halving-with-c", 6u },
         };
         for (const auto& e : projects) {
-            auto pj = loaded.mod.ids.read([&](const auto& ids, auto) {
-                return loaded.mod.files.read([&](const auto& fs, auto) {
-                    auto file = irt::undefined<irt::file_path_id>();
-                    for (const auto& f : fs.file_paths) {
-                        const auto* d = fs.dir_paths.try_to_get(f.parent);
-                        if (d and d->path.sv() == e.dir and
-                            f.path.sv() == "closed-loop.pirt")
-                            file = fs.file_paths.get_id(f);
-                    }
-                    return irt::project::load(fs, ids, file);
-                });
+            auto pj = loaded.mod.read([&](const auto& fs, const auto& ids) {
+                auto file = irt::undefined<irt::file_path_id>();
+                for (const auto& f : fs.file_paths) {
+                    const auto* d = fs.dir_paths.try_to_get(f.parent);
+                    if (d and d->path.sv() == e.dir and
+                        f.path.sv() == "closed-loop.pirt")
+                        file = fs.file_paths.get_id(f);
+                }
+                return irt::project::load(fs, ids, file);
             });
             expect(fatal(pj.has_value())) << e.dir;
             expect(eq(pj->variable_observers.size(), e.observers)) << e.dir;

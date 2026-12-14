@@ -81,35 +81,33 @@ static void build_graph(graph_observer&  graph_obs,
     }
 }
 
-status graph_observer::init(project& pj, const modeling& mod) noexcept
+status graph_observer::init(project& pj, const component_access& ids) noexcept
 {
-    return mod.ids.read([&](const auto& ids, auto) noexcept -> status {
-        auto* tn = pj.tree_nodes.try_to_get(parent_id);
+    auto* tn = pj.tree_nodes.try_to_get(parent_id);
 
-        if (not tn or not ids.exists(tn->id) or
-            ids.components[tn->id].type != component_type::graph)
-            return success();
-
-        observers.clear();
-        values.clear();
-
-        if (auto* graph = ids.graph_components.try_to_get(
-              ids.components[tn->id].id.graph_id)) {
-            const auto len = graph->g.nodes.ssize();
-
-            debug::ensure(len > 0);
-
-            if (not observers.resize(len) or not values.resize(len))
-                return make_error(simulation_errc::observers_container_full);
-
-            std::ranges::fill(observers, undefined<observer_id>());
-            std::ranges::fill(values, zero);
-
-            build_graph(*this, pj, *tn, *graph);
-        }
-
+    if (not tn or not ids.exists(tn->id) or
+        ids.components[tn->id].type != component_type::graph)
         return success();
-    });
+
+    observers.clear();
+    values.clear();
+
+    if (auto* graph = ids.graph_components.try_to_get(
+          ids.components[tn->id].id.graph_id)) {
+        const auto len = graph->g.nodes.ssize();
+
+        debug::ensure(len > 0);
+
+        if (not observers.resize(len) or not values.resize(len))
+            return make_error(simulation_errc::observers_container_full);
+
+        std::ranges::fill(observers, undefined<observer_id>());
+        std::ranges::fill(values, zero);
+
+        build_graph(*this, pj, *tn, *graph);
+    }
+
+    return success();
 }
 
 void graph_observer::update(const project& pj) noexcept

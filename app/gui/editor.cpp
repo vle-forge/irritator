@@ -1215,8 +1215,8 @@ static bool show_parameter(maximum_tag,
 bool show_extented_hsm_parameter(const application& app, parameter& p) noexcept
 {
     const auto param_compo_id = enum_cast<component_id>(p.integers[0]);
-    const auto compo_id =
-      app.mod.ids.read([&](const auto& ids, auto) noexcept -> component_id {
+    const auto compo_id       = app.mod.read(
+      [&](const auto&, const auto& ids) noexcept -> component_id {
           return is_defined(param_compo_id) and ids.exists(param_compo_id)
                    ? param_compo_id
                    : undefined<component_id>();
@@ -1278,8 +1278,8 @@ static bool show_parameter(simulation_wrapper_tag,
 
     const auto param_compo_id =
       enum_cast<component_id>(p.integers[simulation_wrapper_tag::id]);
-    const auto compo_id =
-      app.mod.ids.read([&](const auto& ids, auto) noexcept -> component_id {
+    const auto compo_id = app.mod.read(
+      [&](const auto&, const auto& ids) noexcept -> component_id {
           return is_defined(param_compo_id) and ids.exists(param_compo_id)
                    ? param_compo_id
                    : undefined<component_id>();

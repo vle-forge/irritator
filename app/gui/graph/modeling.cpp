@@ -41,9 +41,9 @@ void show_project_params_menu(graph_component& graph) noexcept
 /// The view of a graph component for the @c node_editor: the vertices are
 /// compact nodes sized by their area, the edges link their centers.
 struct graph_component_editor_data::view {
-    application&                 app;
-    graph_component_editor_data& ed;
-    graph_component&             data;
+    application&                  app;
+    graph_component_editor_data&  ed;
+    graph_component&              data;
     mutable component_color_cache colors;
 
     graph_node_id id(const u32 node) const noexcept { return ed.m_nodes[node]; }
@@ -557,46 +557,43 @@ bool graph_component_editor_data::show_dot_file_menu(application& app) noexcept
         HelpMarker("dot: consists of a file defining the graph "
                    "according to the dot file format.");
 
-        auto close = app.mod.files.read([&](const auto& fs,
-                                            auto) noexcept -> bool {
-            const auto selected = file_select.combobox_ro(
-              fs, file_type::dot_file,
-              file_selector::flags(file_selector::flag::show_load_button,
-                                   file_selector::flag::show_cancel_button));
+        auto close = app.mod.read(
+          [&](const auto& fs, const auto&) noexcept -> bool {
+              const auto selected = file_select.combobox_ro(
+                fs, file_type::dot_file,
+                file_selector::flags(file_selector::flag::show_load_button,
+                                     file_selector::flag::show_cancel_button));
 
-            if (selected.save and not task_is_running.test_and_set()) {
-                m_graph.dot.file = selected.file_id;
+              if (selected.save and not task_is_running.test_and_set()) {
+                  m_graph.dot.file = selected.file_id;
 
-                if (m_graph_2nd.try_request()) {
-                    app.add_gui_task([&app, this]() {
-                        graph_component new_graph;
+                  if (m_graph_2nd.try_request()) {
+                      app.add_gui_task([&app, this]() {
+                          graph_component new_graph;
 
-                        app.mod.files.read([&](const auto& fs, auto) noexcept {
-                            if (auto path = fs.get_fs_path(m_graph.dot.file)) {
-                                app.mod.ids.read(
-                                  [&](const auto& ids, auto) noexcept {
-                                      if (auto dot_graph = parse_dot_file(
-                                            fs, ids, *path,
-                                            fs.registry_of(m_graph.dot.file))) {
+                          app.mod.read([&](const auto& fs,
+                                           const auto& ids) noexcept {
+                              const auto file = m_graph.dot.file;
+                              if (auto path = fs.get_fs_path(file)) {
+                                  if (auto dot_graph = parse_dot_file(
+                                        fs, ids, *path, fs.registry_of(file))) {
+                                      new_graph.g      = std::move(*dot_graph);
+                                      new_graph.dot    = m_graph.dot;
+                                      new_graph.g_type = graph_component::
+                                        graph_type::dot_file;
+                                      new_graph.update_position();
+                                  }
+                              }
+                          });
 
-                                          new_graph.g   = std::move(*dot_graph);
-                                          new_graph.dot = m_graph.dot;
-                                          new_graph.g_type = graph_component::
-                                            graph_type::dot_file;
-                                          new_graph.update_position();
-                                      }
-                                  });
-                            }
-                        });
+                          m_graph_2nd.fulfill(std::move(new_graph));
+                          task_is_running.clear();
+                      });
+                  }
+              }
 
-                        m_graph_2nd.fulfill(std::move(new_graph));
-                        task_is_running.clear();
-                    });
-                }
-            }
-
-            return selected.close;
-        });
+              return selected.close;
+          });
 
         if (close)
             ImGui::CloseCurrentPopup();
@@ -614,27 +611,25 @@ void save_dot_file(application&       app,
     auto g_ptr = std::make_unique<graph>(g);
 
     app.add_gui_task([&app, g = std::move(g_ptr), file_id]() {
-        app.mod.files.read([&](const auto& fs, auto) {
-            app.mod.ids.read([&](const auto& ids, auto) {
-                const auto file = fs.get_fs_path(file_id);
-                if (file.has_error()) {
-                    log(log_level::error, [&](auto& m) {
-                        format(m, "graph-editor: Fail to open file {}\n",
-                               ordinal(file_id));
-                    });
+        app.mod.read([&](const auto& fs, const auto& ids) {
+            const auto file = fs.get_fs_path(file_id);
+            if (file.has_error()) {
+                log(log_level::error, [&](auto& m) {
+                    format(m, "graph-editor: Fail to open file {}\n",
+                           ordinal(file_id));
+                });
 
-                    return;
-                }
+                return;
+            }
 
-                const auto ret = write_dot_file(fs, ids, *g, *file,
-                                                fs.registry_of(file_id));
-                if (ret.has_error()) {
-                    log(log_level::error, [&](auto& m) {
-                        format(m, "graph-editor: Fail to write file {}\n",
-                               file->sv());
-                    });
-                }
-            });
+            const auto ret = write_dot_file(fs, ids, *g, *file,
+                                            fs.registry_of(file_id));
+            if (ret.has_error()) {
+                log(log_level::error, [&](auto& m) {
+                    format(m, "graph-editor: Fail to write file {}\n",
+                           file->sv());
+                });
+            }
         });
     });
 }
@@ -662,8 +657,8 @@ bool graph_component_editor_data::graph_component_editor_data::show(
             ImGui::EndDisabled();
 
             if (ImGui::BeginMenu("Save as...")) {
-                close = app.mod.files.read(
-                  [&](const auto& fs, auto) noexcept -> bool {
+                close = app.mod.read(
+                  [&](const auto& fs, const auto&) noexcept -> bool {
                       const auto selected = file_select.combobox(
                         app, fs, file_type::dot_file,
                         file_selector::flags(
@@ -744,9 +739,9 @@ bool graph_component_editor_data::show(component_editor& ed,
     int   u   = 0;
 
     if (auto new_graph_opt = m_graph_2nd.try_take()) {
-        const auto t_l = m_graph.top_left_limit;
-        const auto b_r = m_graph.bottom_right_limit;
-        m_graph        = *new_graph_opt;
+        const auto t_l  = m_graph.top_left_limit;
+        const auto b_r  = m_graph.bottom_right_limit;
+        m_graph         = *new_graph_opt;
         m_graph_changed = true;
 
         // The positions of the view are read again from the new graph.
@@ -902,7 +897,9 @@ void graph_component_editor_data::clear_selected_nodes() noexcept
 void graph_component_editor_data::read(application& app,
                                        component&   compo) noexcept
 {
-    app.mod.ids.read([&](const auto& ids, auto version) noexcept {
+    app.mod.read([&](const auto&, const auto& ids) noexcept {
+        const auto version = app.mod.version();
+
         if (m_version == version or not ids.exists(m_id))
             return;
 
@@ -925,22 +922,20 @@ void graph_component_editor_data::write(application& app,
     // m_graph is moved: the next read copies the component again.
     m_version = std::numeric_limits<u64>::max();
 
-    app.add_gui_task(
-      [&app, c = std::move(c_ptr), g = std::move(g_ptr), id = m_id]() {
-          app.mod.ids.write([&](auto& ids) {
-              if (not ids.exists(id))
-                  return;
+    app.post_modeling_write([c = std::move(c_ptr), g = std::move(g_ptr),
+                             id = m_id](auto&, auto& ids) {
+        if (not ids.exists(id))
+            return;
 
-              ids.components[id] = *c;
+        ids.components[id] = *c;
 
-              if (c->type == component_type::graph) {
-                  const auto graph_id = c->id.graph_id;
+        if (c->type == component_type::graph) {
+            const auto graph_id = c->id.graph_id;
 
-                  if (auto* graph = ids.graph_components.try_to_get(graph_id))
-                      *graph = *g;
-              }
-          });
-      });
+            if (auto* graph = ids.graph_components.try_to_get(graph_id))
+                *graph = *g;
+        }
+    });
 }
 
 } // namespace irt

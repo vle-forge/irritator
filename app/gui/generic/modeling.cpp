@@ -1426,7 +1426,9 @@ bool generic_component_editor_data::show_selected_nodes(
 void generic_component_editor_data::read(application& app,
                                          component&   compo) noexcept
 {
-    app.mod.ids.read([&](const auto& ids, auto version) noexcept {
+    app.mod.read([&](const auto&, const auto& ids) noexcept {
+        const auto version = app.mod.version();
+
         if (m_version != version)
             m_version = version;
 
@@ -1471,23 +1473,21 @@ void generic_component_editor_data::write(application& app,
     auto c_ptr = std::make_unique<component>(compo);
     auto g_ptr = std::make_unique<generic_component>(m_generic);
 
-    app.add_gui_task(
-      [&app, c = std::move(c_ptr), g = std::move(g_ptr), id = m_id]() {
-          app.mod.ids.write([&](auto& ids) {
-              if (not ids.exists(id))
-                  return;
+    app.post_modeling_write([c = std::move(c_ptr), g = std::move(g_ptr),
+                             id = m_id](auto&, auto& ids) {
+        if (not ids.exists(id))
+            return;
 
-              ids.components[id] = *c;
+        ids.components[id] = *c;
 
-              if (c->type == component_type::generic) {
-                  const auto gen_id = c->id.generic_id;
+        if (c->type == component_type::generic) {
+            const auto gen_id = c->id.generic_id;
 
-                  if (auto* gen = ids.generic_components.try_to_get(gen_id)) {
-                      *gen = *g;
-                  }
-              }
-          });
-      });
+            if (auto* gen = ids.generic_components.try_to_get(gen_id)) {
+                *gen = *g;
+            }
+        }
+    });
 }
 
 } // namespace irt

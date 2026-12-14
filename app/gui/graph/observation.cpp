@@ -303,7 +303,7 @@ auto graph_editor::show(const char*     name,
 
     obs.update(ed.pj);
 
-    const auto found = app.mod.ids.read([&](const auto& ids, auto) noexcept {
+    const auto found = app.mod.read([&](const auto&, const auto& ids) noexcept {
         const auto* g = get_graph(ids, tn);
         if (g and show_canvas(app, *g, &obs, true))
             clone(app, ed, tn, obs);
@@ -325,7 +325,7 @@ void graph_editor::show(application&    app,
                                    get_index(ed.pj.tree_nodes.get_id(tn)));
 
     if (ImGui::BeginChild(name.c_str())) {
-        app.mod.ids.read([&](const auto& ids, auto) noexcept {
+        app.mod.read([&](const auto&, const auto& ids) noexcept {
             if (const auto* g = get_graph(ids, tn))
                 (void)show_canvas(app, *g, nullptr, false);
         });
@@ -346,7 +346,7 @@ void graph_editor::show(application&    app,
         ImGui::TextUnformatted(obs.name.begin(), obs.name.end());
         obs.update(ed.pj);
 
-        app.mod.ids.read([&](const auto& ids, auto) noexcept {
+        app.mod.read([&](const auto&, const auto& ids) noexcept {
             const auto* g = get_graph(ids, tn);
             if (g and show_canvas(app, *g, &obs, true))
                 clone(app, ed, tn, obs);

@@ -15,25 +15,19 @@ using namespace std::literals;
 irt::expected<irt::graph> irt_parse_dot_buffer(irt::modeling&        mod,
                                                std::string_view      str)
 {
-    return mod.files.read(
-      [&](const auto& files, auto) -> irt::expected<irt::graph> {
-          return mod.ids.read(
-            [&](const auto& ids, auto) -> irt::expected<irt::graph> {
-                return irt::parse_dot_buffer(files, ids, str);
-            });
+    return mod.read(
+      [&](const auto& files, const auto& ids) -> irt::expected<irt::graph> {
+          return irt::parse_dot_buffer(files, ids, str);
       });
 }
 
 irt::expected<irt::vector<char>> irt_write_dot_buffer(const irt::modeling& mod,
                                                       const irt::graph& graph)
 {
-    return mod.files.read(
-      [&](const auto& files, auto) -> irt::expected<irt::vector<char>> {
-          return mod.ids.read(
-            [&](const auto& ids, auto) -> irt::expected<irt::vector<char>> {
-                return irt::write_dot_buffer(files, ids, graph);
-            });
-      });
+    return mod.read([&](const auto& files,
+                        const auto& ids) -> irt::expected<irt::vector<char>> {
+        return irt::write_dot_buffer(files, ids, graph);
+    });
 }
 
 int main()
