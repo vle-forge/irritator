@@ -511,27 +511,26 @@ void application::try_set_component_as_project(const file_access& /*files*/,
                                                const component_id id) noexcept
 {
     if (ids.exists(id)) {
-        add_gui_task([this, id]() {
-            if (new_project_req.try_request()) {
-                mod.read([&](const auto& fs, const auto& ids) noexcept {
-                    auto pj = std::make_unique<project>();
+        add_gui_task([this, id]() noexcept {
+            auto pj = mod.read(
+              [&](const auto& fs,
+                  const auto& ids) noexcept -> std::unique_ptr<project> {
+                  auto pj = std::make_unique<project>();
+                  if (const auto ret = pj->set(ids, fs, id); ret.has_error()) {
+                      log(log_level::error, [&](auto& m) {
+                          format(m, "project: error during import ({})",
+                                 ret.error());
+                      });
+                      return nullptr;
+                  }
 
-                    if (const auto ret = pj->set(ids, fs, id);
-                        ret.has_error()) {
-                        log(log_level::error, [&](auto& m) {
-                            format(m, "project: error during import ({})",
-                                   ret.error());
-                        });
+                  return pj;
+              });
 
-                        // Otherwise the request stays pending and no other
-                        // project can be opened.
-                        new_project_req.fail();
-                        return;
-                    }
-
-                    new_project_req.fulfill(std::move(pj));
+            if (pj)
+                post_to_frame([this, pj = std::move(pj)]() mutable noexcept {
+                    open_project_window(std::move(pj));
                 });
-            }
         });
     }
 }
@@ -558,26 +557,82 @@ void application::try_open_project_window(const file_access& /*files*/,
         // Otherwise we try to open a new project_editor iff the file_id exists,
         // file_id is a project file and file_id can be set as a new project.
 
-        add_gui_task([this, file_id]() {
-            if (new_project_req.try_request()) {
-                auto pj          = std::make_unique<project>();
-                pj->project_file = file_id;
+        add_gui_task([this, file_id]() noexcept {
+            auto pj          = std::make_unique<project>();
+            pj->project_file = file_id;
 
-                mod.read([&](const auto& fs, const auto& ids) noexcept {
-                    if (const auto ret = pj->load(fs, ids); ret.has_error()) {
-                        log(log_level::error, [&](auto& m) {
-                            format(m, "project: error during import ({})",
-                                   ret.error());
-                        });
+            const auto loaded = mod.read(
+              [&](const auto& fs, const auto& ids) noexcept -> bool {
+                  if (const auto ret = pj->load(fs, ids); ret.has_error()) {
+                      log(log_level::error, [&](auto& m) {
+                          format(m, "project: error during import ({})",
+                                 ret.error());
+                      });
+                      return false;
+                  }
 
-                        new_project_req.fail();
-                        return;
-                    }
+                  return true;
+              });
 
-                    new_project_req.fulfill(std::move(pj));
+            if (loaded)
+                post_to_frame([this, pj = std::move(pj)]() mutable noexcept {
+                    open_project_window(std::move(pj));
                 });
-            }
         });
+    }
+}
+
+void application::open_project_window(std::unique_ptr<project> pj) noexcept
+{
+    if (not pj)
+        return;
+
+    for (auto& ed : pjs) {
+        if (is_defined(pj->project_file) and
+            ed.pj.project_file == pj->project_file) {
+            ImGui::SetWindowFocus(ed.title.c_str());
+            return;
+        }
+    }
+
+    if (not pjs.can_alloc(1)) {
+        log(log_level::error, [&](auto& msg) noexcept {
+            format(msg,
+                   "project: there is {} projects opened. Close one before.",
+                   pjs.size());
+        });
+    } else {
+        if (auto* pj_released = pj.get()) {
+            const auto opened = mod.read(
+              [&](const auto& fs, const auto&) noexcept -> bool {
+                  const auto  f_id = pj_released->project_file;
+                  const auto* f    = fs.file_paths.try_to_get(f_id);
+
+                  if (f) {
+                      const auto filename = f->path.sv();
+                      const auto dot      = filename.find_last_of('.');
+                      const auto label    = filename.substr(0, dot);
+
+                      auto& ed = pjs.alloc(mod, label, std::move(*pj_released));
+                      const auto pj_id = pjs.get_id(ed);
+                      set_player_task_list(ed);
+                      library_wnd.add_open_file(f_id, pj_id);
+                      output_ed.add_project(pj_id);
+                      return true;
+                  }
+
+                  return false;
+              });
+
+            if (not opened) {
+                const auto next_key = pjs.next_key();
+                const auto label    = format_n<32>("project-{}", next_key);
+                auto& ed = pjs.alloc(mod, label.sv(), std::move(*pj_released));
+                const auto pj_id = pjs.get_id(ed);
+                set_player_task_list(ed);
+                output_ed.add_project(pj_id);
+            }
+        }
     }
 }
 
@@ -777,51 +832,6 @@ void application::show_dock() noexcept
     }
 
     component_ed.display();
-
-    if (auto new_pj = new_project_req.try_take(); new_pj.has_value()) {
-        if (not pjs.can_alloc(1)) {
-            log(log_level::error, [&](auto& msg) noexcept {
-                format(
-                  msg,
-                  "project: there is {} projects opened. Close one before.",
-                  pjs.size());
-            });
-        } else {
-            if (auto* pj_released = new_pj->get()) {
-                const auto opened = mod.read(
-                  [&](const auto& fs, const auto&) noexcept -> bool {
-                      const auto  f_id = pj_released->project_file;
-                      const auto* f    = fs.file_paths.try_to_get(f_id);
-
-                      if (f) {
-                          const auto filename = f->path.sv();
-                          const auto dot      = filename.find_last_of('.');
-                          const auto label    = filename.substr(0, dot);
-
-                          auto&      pj    = pjs.alloc(mod, label,
-                                                       std::move(*pj_released));
-                          const auto pj_id = pjs.get_id(pj);
-                          set_player_task_list(pj);
-                          library_wnd.add_open_file(f_id, pj_id);
-                          output_ed.add_project(pj_id);
-                          return true;
-                      }
-
-                      return false;
-                  });
-
-                if (not opened) {
-                    const auto next_key = pjs.next_key();
-                    const auto label    = format_n<32>("project-{}", next_key);
-                    auto&      pj       = pjs.alloc(mod, label.sv(),
-                                                    std::move(*pj_released));
-                    const auto pj_id = pjs.get_id(pj);
-                    set_player_task_list(pj);
-                    output_ed.add_project(pj_id);
-                }
-            }
-        }
-    }
 
     {
         project_editor* pj       = nullptr;

@@ -1773,7 +1773,9 @@ public:
     hsm_simulation_editor          hsm_sim;
     project_external_source_editor data_ed;
 
-    request_buffer<std::unique_ptr<project>> new_project_req;
+    /// Frame task: opens a window for the project loaded by a task. A project
+    /// whose file is already open only gets the focus.
+    void open_project_window(std::unique_ptr<project> pj) noexcept;
 
     /// Open a new project window iff component @c id can be set as a project.
     void try_set_component_as_project(const file_access&      files,
