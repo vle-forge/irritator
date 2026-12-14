@@ -580,6 +580,7 @@ bool grid_component_editor_data::show(component_editor&       ed,
                 u += show_row_column_widgets(*this);
                 if (ImGui::Button("generate")) {
                     m_grid.resize(row, col, undefined<component_id>());
+                    ++u;
                     ImGui::CloseCurrentPopup();
                 }
                 ImGui::EndMenu();
@@ -766,16 +767,14 @@ void grid_component_editor_data::read(application& app,
     app.mod.read([&](const auto&, const auto& ids) noexcept {
         const auto version = app.mod.version();
 
-        if (m_version != version)
-            m_version = version;
-
-        if (not ids.exists(m_id))
+        if (m_version == version or not ids.exists(m_id))
             return;
 
         debug::ensure(compo.type == component_type::grid);
 
         if (auto* g = ids.grid_components.try_to_get(compo.id.grid_id)) {
-            m_grid = *g;
+            m_grid    = *g;
+            m_version = version;
         }
     });
 }
@@ -785,6 +784,9 @@ void grid_component_editor_data::write(application& app,
 {
     auto c_ptr = std::make_unique<component>(std::move(compo));
     auto g_ptr = std::make_unique<grid_component>(std::move(m_grid));
+
+    // m_grid is moved: the next read copies the component again.
+    m_version = std::numeric_limits<u64>::max();
 
     app.post_modeling_write([c = std::move(c_ptr), g = std::move(g_ptr),
                              id = m_id](auto&, auto& ids) {
