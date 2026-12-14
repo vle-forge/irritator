@@ -58,7 +58,8 @@ struct graph_editor::view {
         if (not obs)
             return colors.get(app, g.node_components[i]);
 
-        if (i >= values.size())
+        if (i >= values.size() or i >= obs->observers.size() or
+            is_undefined(obs->observers[i]))
             return ImGui::GetColorU32(ImGuiCol_TitleBg);
 
         const auto [m, M] = obs->color_range();

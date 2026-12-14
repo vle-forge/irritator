@@ -2082,6 +2082,76 @@ int main()
         expect(eq(connected_counters, 1));
     };
 
+    "graph-observer-with-removed-nodes"_test = [] {
+        irt::modeling mod;
+        irt::project  pj;
+
+        std::array<irt::graph_node_id, 4> v{};
+        irt::component_id                 node_id{};
+
+        const auto graph_id = mod.write([&](auto&, auto& ids) {
+            node_id    = ids.alloc_generic_component();
+            auto& node = ids.components[node_id];
+            auto& gen  = ids.generic_components.get(node.id.generic_id);
+            auto& cnt  = gen.alloc(irt::dynamics_type::counter);
+            cnt.flags  = irt::child_flags::observable;
+            gen.children_names[gen.children.get_id(cnt)] = "cnt";
+
+            const auto graph_id = ids.alloc_graph_component();
+            auto&      graph    = ids.components[graph_id];
+            auto&      g        = ids.graph_components.get(graph.id.graph_id);
+            g.g_type            = irt::graph_component::graph_type::dot_file;
+            expect(fatal(g.g.reserve(4, 0).has_value()));
+
+            for (auto& id : v) {
+                const auto ret = g.g.alloc_node();
+                expect(fatal(ret.has_value()));
+                id                      = *ret;
+                g.g.node_components[id] = node_id;
+            }
+
+            // The observed nodes are beyond the number of nodes.
+            g.g.nodes.free(v[0]);
+            g.g.nodes.free(v[1]);
+
+            return graph_id;
+        });
+
+        mod.read([&](const auto& fs, const auto& ids) {
+            expect(fatal(pj.set(ids, fs, graph_id).has_value()));
+        });
+
+        const irt::tree_node* observed = nullptr;
+        for (const auto& tn : pj.tree_nodes)
+            if (tn.unique_id.sv() == fmt::format("{}", irt::get_index(v[3])))
+                observed = &tn;
+        expect(fatal(observed != nullptr));
+
+        auto mdl_id = irt::undefined<irt::model_id>();
+        for (const auto& ch : observed->children)
+            if (ch.is_model())
+                mdl_id = ch.mdl;
+        expect(fatal(irt::is_defined(mdl_id)));
+
+        expect(fatal(pj.graph_observers.can_alloc(1) or
+                     pj.graph_observers.grow<3, 2>(8)));
+        auto& graph_obs     = pj.alloc_graph_observer();
+        graph_obs.parent_id = pj.tn_head();
+        graph_obs.tn_id     = pj.tree_nodes.get_id(*observed);
+        graph_obs.mdl_id    = mdl_id;
+        graph_obs.compo_id  = node_id;
+
+        mod.read([&](const auto&, const auto& ids) {
+            expect(fatal(graph_obs.init(pj, ids).has_value()));
+        });
+
+        expect(fatal(graph_obs.observers.size() > irt::get_index(v[3])));
+        for (const auto id : { v[2], v[3] })
+            expect(irt::is_defined(graph_obs.observers[irt::get_index(id)]));
+        for (const auto id : { v[0], v[1] })
+            expect(irt::is_undefined(graph_obs.observers[irt::get_index(id)]));
+    };
+
     "graph-with-a-removed-node-connects-the-right-node"_test = [] {
         irt::modeling mod;
         irt::project  pj;

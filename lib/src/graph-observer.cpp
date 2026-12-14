@@ -35,10 +35,9 @@ static auto init_or_reuse_observer(project&               pj,
     return mdl.obs_id;
 }
 
-static void build_graph(graph_observer&  graph_obs,
-                        project&         pj,
-                        tree_node&       graph_parent,
-                        graph_component& graph_compo) noexcept
+static void build_graph(graph_observer& graph_obs,
+                        project&        pj,
+                        tree_node&      graph_parent) noexcept
 {
     debug::ensure(pj.tree_nodes.try_to_get(graph_obs.tn_id) != nullptr);
 
@@ -63,9 +62,8 @@ static void build_graph(graph_observer&  graph_obs,
                   child->unique_id.begin(), child->unique_id.end(), index);
 
                 if (ret.ec == std::errc{}) {
-                    debug::ensure(graph_obs.observers.size() ==
-                                  graph_compo.g.nodes.size());
-                    debug::ensure(index < graph_obs.observers.size());
+                    if (index >= graph_obs.observers.size())
+                        continue;
 
                     graph_obs.observers[index] = init_or_reuse_observer(
                       pj, *mdl, graph_obs.timestep, child->unique_id.sv());
@@ -94,9 +92,9 @@ status graph_observer::init(project& pj, const component_access& ids) noexcept
 
     if (auto* graph = ids.graph_components.try_to_get(
           ids.components[tn->id].id.graph_id)) {
-        const auto len = graph->g.nodes.ssize();
-
-        debug::ensure(len > 0);
+        // A node is found by its slot: a removed node leaves a hole and the
+        // following slots go beyond the number of nodes.
+        const auto len = graph->g.node_components.ssize();
 
         if (not observers.resize(len) or not values.resize(len))
             return make_error(simulation_errc::observers_container_full);
@@ -104,7 +102,7 @@ status graph_observer::init(project& pj, const component_access& ids) noexcept
         std::ranges::fill(observers, undefined<observer_id>());
         std::ranges::fill(values, zero);
 
-        build_graph(*this, pj, *tn, *graph);
+        build_graph(*this, pj, *tn);
     }
 
     return success();
