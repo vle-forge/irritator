@@ -510,6 +510,14 @@ static void show_local_variables_plot(application&       app,
 // show_simulation_main_observations(application& app, DataArray& d)
 // noexcept {...}
 
+static void show_model_type(const project& pj, const model_id mdl_id) noexcept
+{
+    if (const auto* mdl = pj.sim.models.try_to_get(mdl_id))
+        ImGui::TextUnformatted(dynamics_type_names[ordinal(mdl->type)]);
+    else
+        ImGui::TextUnformatted("-");
+}
+
 static bool show_simulation_table_memory_observers(project_editor& ed) noexcept
 {
     auto to_delete   = undefined<memory_observer_id>();
@@ -596,8 +604,9 @@ static bool show_simulation_table_grid_observers(application& /*app*/,
     auto to_delete   = undefined<grid_observer_id>();
     bool is_modified = false;
 
-    if (ImGui::BeginTable("Grid observers", 5)) {
+    if (ImGui::BeginTable("Grid observers", 6)) {
         ImGui::TableSetupColumn("name");
+        ImGui::TableSetupColumn("model");
         ImGui::TableSetupColumn("scale");
         ImGui::TableSetupColumn("color");
         ImGui::TableSetupColumn("time-step");
@@ -614,6 +623,9 @@ static bool show_simulation_table_grid_observers(application& /*app*/,
             if (ImGui::InputFilteredString("##name", grid.name))
                 is_modified = true;
             ImGui::PopItemWidth();
+
+            ImGui::TableNextColumn();
+            show_model_type(ed.pj, grid.mdl_id);
 
             ImGui::TableNextColumn();
             if (ImGui::Checkbox("##auto-scale", &grid.auto_scale))
@@ -672,7 +684,7 @@ static bool show_simulation_table_graph_observers(application& /*app*/,
 
     if (ImGui::BeginTable("Graph observers", 4)) {
         ImGui::TableSetupColumn("name");
-        ImGui::TableSetupColumn("child");
+        ImGui::TableSetupColumn("model");
         ImGui::TableSetupColumn("time-step");
         ImGui::TableSetupColumn("delete");
         ImGui::TableHeadersRow();
@@ -690,8 +702,7 @@ static bool show_simulation_table_graph_observers(application& /*app*/,
 
             ImGui::TableNextColumn();
 
-            ImGui::TextFormat("{}", ordinal(graph.mdl_id));
-
+            show_model_type(ed.pj, graph.mdl_id);
 
             ImGui::TableNextColumn();
             ImGui::PushItemWidth(-1);
@@ -733,9 +744,10 @@ static bool show_simulation_table_variable_observers(
           "Can not allocate more multi-plot observers (max reached: {})",
           ed.pj.variable_observers.capacity());
 
-    if (ImGui::BeginTable("Plot observers", 4)) {
+    if (not ed.pj.variable_observers.empty() and
+        ImGui::BeginTable("Plot observers", 4)) {
         ImGui::TableSetupColumn("name");
-        ImGui::TableSetupColumn("child");
+        ImGui::TableSetupColumn("curves");
         ImGui::TableSetupColumn("time-step");
         ImGui::TableSetupColumn("delete");
         ImGui::TableHeadersRow();
@@ -1026,8 +1038,7 @@ static bool show_project_observations(application&    app,
 
     if (ImGui::TreeNodeEx("All", ImGuiTreeNodeFlags_DefaultOpen)) {
         if (ImGui::TreeNodeEx("Observers")) {
-            if (not ed.pj.variable_observers.empty())
-                updated += show_simulation_table_variable_observers(app, ed);
+            updated += show_simulation_table_variable_observers(app, ed);
 
             if (not ed.pj.grid_observers.empty())
                 updated += show_simulation_table_grid_observers(app, ed);
