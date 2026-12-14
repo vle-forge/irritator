@@ -14,7 +14,9 @@ namespace irt {
 
 static void do_build_default(variables& v) noexcept
 {
-    v.rec_paths.write([&](recorded_paths& paths) noexcept {
+    {
+        auto& paths = v.rec_paths;
+
         paths.recs.grow<2, 1>(16);
 
         if (auto sys = get_system_component_dir(); sys.has_value()) {
@@ -66,7 +68,7 @@ static void do_build_default(variables& v) noexcept
                 paths.recs.template get<i8>(id)                       = 0;
             }
         }
-    });
+    }
 
     v.loglevel = log_level::info;
     v.theme    = 0;
@@ -82,16 +84,17 @@ static bool need_quotes(const std::string_view name) noexcept
            name.front() == '"';
 }
 
-static std::error_code do_write(const variables& vars,
-                                const irt::file& f) noexcept
+static vector<char> do_format(const variables& vars) noexcept
 {
-    auto* file = f.to_file();
+    vector<char> text;
+    auto         out = std::back_inserter(text);
 
-    fmt::print(file, "# irritator 0.x\n");
-    fmt::print(file, "[paths]\n");
+    fmt::format_to(out, "# irritator 0.x\n");
+    fmt::format_to(out, "[paths]\n");
 
-    vars.rec_paths.read([&](const recorded_paths& conf,
-                            const auto /*vers*/) noexcept {
+    {
+        const auto& conf = vars.rec_paths;
+
         const auto& paths = conf.recs.template get<path>();
         const auto& names = conf.recs.template get<recorded_paths::name_str>();
         const auto& priorities = conf.recs.template get<i8>();
@@ -104,36 +107,35 @@ static std::error_code do_write(const variables& vars,
             const auto priority = static_cast<int>(priorities[id]);
 
             if (need_quotes(name))
-                fmt::print(file, "\"{}\" {} {}\n", name, priority,
-                           paths[id].sv());
+                fmt::format_to(out, "\"{}\" {} {}\n", name, priority,
+                               paths[id].sv());
             else
-                fmt::print(file, "{} {} {}\n", name, priority, paths[id].sv());
+                fmt::format_to(out, "{} {} {}\n", name, priority,
+                               paths[id].sv());
         }
-    });
+    }
 
     const auto theme = vars.theme.load();
 
-    fmt::print(file, "[options]\n");
-    fmt::print(file, "log-level={}\n",
-               log_level_names[ordinal(vars.loglevel.load())]);
-    fmt::print(file, "text-file-viewer-max-file-size={}\n",
-               vars.text_file_viewer_max_file_size.load());
+    fmt::format_to(out, "[options]\n");
+    fmt::format_to(out, "log-level={}\n",
+                   log_level_names[ordinal(vars.loglevel.load())]);
+    fmt::format_to(out, "text-file-viewer-max-file-size={}\n",
+                   vars.text_file_viewer_max_file_size.load());
 
-    fmt::print(file, "[themes]\n");
-    fmt::print(file, "selected={}\n",
-               0 <= theme and theme < static_cast<int>(std::size(themes))
-                 ? themes[theme]
-                 : themes[0]);
+    fmt::format_to(out, "[themes]\n");
+    fmt::format_to(out, "selected={}\n",
+                   0 <= theme and theme < static_cast<int>(std::size(themes))
+                     ? themes[theme]
+                     : themes[0]);
 
-    return std::ferror(file)
-             ? std::make_error_code(std::errc(std::errc::io_error))
-             : std::error_code();
+    return text;
 }
 
 /// Written in a temporary file then renamed: a crash during the write keeps
 /// the previous configuration.
-static std::error_code do_save(const path&      filename,
-                               const variables& vars) noexcept
+static std::error_code do_save(const path&                 filename,
+                               const std::span<const char> text) noexcept
 {
     const auto std_path = filename.to_std_path();
     auto       std_tmp  = std_path;
@@ -148,8 +150,9 @@ static std::error_code do_save(const path&      filename,
         return std::make_error_code(
           std::errc(std::errc::no_such_file_or_directory));
 
-    if (const auto ec = do_write(vars, *file); ec)
-        return ec;
+    if (std::fwrite(text.data(), 1, text.size(), file->to_file()) !=
+        text.size())
+        return std::make_error_code(std::errc(std::errc::io_error));
 
     if (not file->close())
         return std::make_error_code(std::errc(std::errc::io_error));
@@ -271,7 +274,8 @@ static void read_recorded_path(variables&             vars,
     if (dir.empty())
         return;
 
-    vars.rec_paths.write([&](recorded_paths& rec_paths) noexcept {
+    {
+        auto& rec_paths = vars.rec_paths;
         if (not(rec_paths.recs.can_alloc(1) or rec_paths.recs.grow<3, 2>(1)))
             return;
 
@@ -285,7 +289,7 @@ static void read_recorded_path(variables&             vars,
 
         if (const auto f_id = find_name(rec_paths, id); is_defined(f_id))
             rec_paths.recs.free(f_id);
-    });
+    }
 }
 
 /// One element per line, spaces around are ignored:
@@ -360,9 +364,20 @@ config_manager::config_manager(const path& config_path) noexcept
     }
 }
 
-std::error_code config_manager::save() noexcept
+vector<char> config_manager::to_text() const noexcept
 {
-    return do_save(m_path, vars);
+    return do_format(vars);
+}
+
+std::error_code config_manager::save(
+  const std::span<const char> text) const noexcept
+{
+    return do_save(m_path, text);
+}
+
+std::error_code config_manager::save() const noexcept
+{
+    return save(to_text());
 }
 
 } // namespace irt

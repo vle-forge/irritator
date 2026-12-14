@@ -697,8 +697,9 @@ void application::free_project_window(const project_id pj_id) noexcept
 
 bool application::init() noexcept
 {
-    config.vars.rec_paths.read([&](const auto& conf,
-                                   const auto /*vers*/) noexcept {
+    {
+        const auto& conf = config.vars.rec_paths;
+
         const auto& paths = conf.recs.template get<path>();
         const auto& names = conf.recs.template get<recorded_paths::name_str>();
         const auto& priorities = conf.recs.template get<i8>();
@@ -726,7 +727,7 @@ bool application::init() noexcept
                 fs.recorded_paths.emplace_back(new_dir_id);
             }
         });
-    });
+    }
 
     if (auto ret = mod.fill_components(); ret.has_error()) {
         log(log_level::warning, [&](auto& msg) noexcept {

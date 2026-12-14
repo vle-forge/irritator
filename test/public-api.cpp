@@ -283,16 +283,14 @@ static void write_file(const std::filesystem::path& file,
 static std::string find_recorded_path(const irt::config_manager& config,
                                       const std::string_view     name) noexcept
 {
-    return config.vars.rec_paths.read(
-      [&](const irt::recorded_paths& r, auto) noexcept {
-          for (const auto id : r.recs)
-              if (r.recs.get<irt::recorded_paths::name_str>(id).sv() == name)
-                  return fmt::format("{} {}",
-                                     static_cast<int>(r.recs.get<irt::i8>(id)),
-                                     r.recs.get<irt::path>(id).sv());
+    const auto& r = config.vars.rec_paths;
+    for (const auto id : r.recs)
+        if (r.recs.get<irt::recorded_paths::name_str>(id).sv() == name)
+            return fmt::format("{} {}",
+                               static_cast<int>(r.recs.get<irt::i8>(id)),
+                               r.recs.get<irt::path>(id).sv());
 
-          return std::string();
-      });
+    return std::string();
 }
 
 int main()
@@ -4571,7 +4569,9 @@ int main()
         {
             irt::config_manager config{ irt::path(name) };
             config.vars.theme = 2;
-            config.vars.rec_paths.write([](irt::recorded_paths& r) noexcept {
+            {
+                auto& r = config.vars.rec_paths;
+
                 expect(fatal(r.recs.can_alloc(2) or r.recs.grow<2, 1>(2)));
 
                 const auto id1 = r.recs.alloc_id();
@@ -4583,7 +4583,7 @@ int main()
                 r.recs.get<irt::recorded_paths::name_str>(id2) = "other";
                 r.recs.get<irt::path>(id2)                     = "/tmp/other";
                 r.recs.get<irt::i8>(id2)                       = 7;
-            });
+            }
             expect(not config.save());
         }
 
@@ -4595,6 +4595,32 @@ int main()
                   std::string("-5 /tmp/a b/c=d#e;f[g]")));
         expect(
           eq(find_recorded_path(config, "other"), std::string("7 /tmp/other")));
+
+        std::filesystem::remove(file);
+    };
+
+    "config-save-a-text-built-before"_test = [] {
+        const auto file = std::filesystem::temp_directory_path() /
+                          "irritator-test-config-text.ini";
+        const auto name = file.string();
+
+        std::filesystem::remove(file);
+
+        {
+            irt::config_manager config{ irt::path(name) };
+            config.vars.theme = 1;
+            const auto text   = config.to_text();
+
+            // A change after the text is not in the file.
+            config.vars.theme = 2;
+            expect(not config.save(text));
+
+            const auto sv = std::string_view(text.data(), text.size());
+            expect(sv.find("[themes]") != std::string_view::npos);
+        }
+
+        irt::config_manager config{ irt::path(name) };
+        expect(eq(config.vars.theme.load(), 1));
 
         std::filesystem::remove(file);
     };

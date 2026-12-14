@@ -74,71 +74,74 @@ void settings_window::show() noexcept
         recorded_paths::name_str new_name;
         i8                       new_priority = 0;
 
-        app.config.vars.rec_paths.read(
-          [&](const auto& conf, const auto /*vers*/) {
-              const auto& paths = conf.recs.template get<path>();
-              const auto& names = conf.recs
-                                    .template get<recorded_paths::name_str>();
-              const auto& priorities = conf.recs.template get<i8>();
+        {
+            const auto& conf = app.config.vars.rec_paths;
 
-              for (const auto id : conf.recs) {
-                  ImGui::PushID(ordinal(id));
-                  ImGui::TableNextRow();
+            const auto& paths = conf.recs.template get<path>();
+            const auto& names = conf.recs
+                                  .template get<recorded_paths::name_str>();
+            const auto& priorities = conf.recs.template get<i8>();
 
-                  ImGui::TableNextColumn();
-                  ImGui::PushItemWidth(-1.f);
-                  ImGui::InputText(
-                    "##reg-path", const_cast<char*>(paths[id].c_str()),
-                    paths[id].capacity(), ImGuiInputTextFlags_ReadOnly);
-                  ImGui::PopItemWidth();
+            for (const auto id : conf.recs) {
+                ImGui::PushID(ordinal(id));
+                ImGui::TableNextRow();
 
-                  ImGui::TableNextColumn();
+                ImGui::TableNextColumn();
+                ImGui::PushItemWidth(-1.f);
+                ImGui::InputText(
+                  "##reg-path", const_cast<char*>(paths[id].c_str()),
+                  paths[id].capacity(), ImGuiInputTextFlags_ReadOnly);
+                ImGui::PopItemWidth();
 
-                  auto name = recorded_paths::name_str{ names[id] };
+                ImGui::TableNextColumn();
 
-                  ImGui::PushItemWidth(-1.f);
-                  if (ImGui::InputSmallString(
-                        "##reg-name", name,
-                        ImGuiInputTextFlags_EnterReturnsTrue)) {
-                      renamed  = id;
-                      new_name = name;
+                auto name = recorded_paths::name_str{ names[id] };
 
-                      need_restart = true;
-                      ++changes;
-                  }
-                  ImGui::PopItemWidth();
+                ImGui::PushItemWidth(-1.f);
+                if (ImGui::InputSmallString(
+                      "##reg-name", name,
+                      ImGuiInputTextFlags_EnterReturnsTrue)) {
+                    renamed  = id;
+                    new_name = name;
 
-                  ImGui::TableNextColumn();
-                  ImGui::PushItemWidth(-1.f);
-                  constexpr i8 p_min    = INT8_MIN;
-                  constexpr i8 p_max    = INT8_MAX;
-                  auto         priority = priorities[id];
+                    need_restart = true;
+                    ++changes;
+                }
+                ImGui::PopItemWidth();
 
-                  if (ImGui::SliderScalar("##input", ImGuiDataType_S8,
-                                          &priority, &p_min, &p_max)) {
-                      reprioritized = id;
-                      new_priority  = priority;
+                ImGui::TableNextColumn();
+                ImGui::PushItemWidth(-1.f);
+                constexpr i8 p_min    = INT8_MIN;
+                constexpr i8 p_max    = INT8_MAX;
+                auto         priority = priorities[id];
 
-                      need_restart = true;
-                      ++changes;
-                  }
-                  ImGui::PopItemWidth();
+                if (ImGui::SliderScalar("##input", ImGuiDataType_S8, &priority,
+                                        &p_min, &p_max)) {
+                    reprioritized = id;
+                    new_priority  = priority;
 
-                  ImGui::TableNextColumn();
-                  ImGui::PushItemWidth(60.f);
-                  if (ImGui::Button("Delete")) {
-                      need_restart = true;
-                      to_delete    = id;
-                  }
-                  ImGui::PopItemWidth();
+                    need_restart = true;
+                    ++changes;
+                }
+                ImGui::PopItemWidth();
 
-                  ImGui::PopID();
-              }
-          });
+                ImGui::TableNextColumn();
+                ImGui::PushItemWidth(60.f);
+                if (ImGui::Button("Delete")) {
+                    need_restart = true;
+                    to_delete    = id;
+                }
+                ImGui::PopItemWidth();
+
+                ImGui::PopID();
+            }
+        }
 
         if (is_defined(to_delete) or is_defined(renamed) or
             is_defined(reprioritized)) {
-            app.config.vars.rec_paths.write([&](auto& conf) noexcept {
+            {
+                auto& conf = app.config.vars.rec_paths;
+
                 if (is_defined(renamed) and conf.recs.exists(renamed))
                     conf.recs.template get<recorded_paths::name_str>(
                       renamed) = new_name;
@@ -149,7 +152,7 @@ void settings_window::show() noexcept
 
                 if (is_defined(to_delete) and conf.recs.exists(to_delete))
                     conf.recs.free(to_delete);
-            });
+            }
         }
 
         ImGui::EndTable();
@@ -161,7 +164,9 @@ void settings_window::show() noexcept
         ImGui::OpenPopup(title);
         if (app.f_dialog.show_select_directory(title)) {
             if (app.f_dialog.state == file_dialog::status::ok) {
-                app.config.vars.rec_paths.write([&](auto& conf) noexcept {
+                {
+                    auto& conf = app.config.vars.rec_paths;
+
                     if (conf.recs.exists(new_dir_id)) {
                         const auto  u8  = app.f_dialog.result.u8string();
                         const auto* ptr = reinterpret_cast<const char*>(
@@ -170,12 +175,14 @@ void settings_window::show() noexcept
                         conf.recs.template get<path>(
                           new_dir_id) = std::string_view(ptr, u8.size());
                     }
-                });
+                }
             } else if (app.f_dialog.state == file_dialog::status::cancel) {
-                app.config.vars.rec_paths.write([&](auto& conf) noexcept {
+                {
+                    auto& conf = app.config.vars.rec_paths;
+
                     if (conf.recs.exists(new_dir_id))
                         conf.recs.free(new_dir_id);
-                });
+                }
             } else {
                 irt::debug::breakpoint();
             }
@@ -186,7 +193,9 @@ void settings_window::show() noexcept
             app.f_dialog.clear();
         }
     } else if (ImGui::Button("Add new path")) {
-        app.config.vars.rec_paths.write([&](auto& conf) noexcept {
+        {
+            auto& conf = app.config.vars.rec_paths;
+
             if (conf.recs.can_alloc(1) or conf.recs.template grow<3, 2>(1)) {
                 const auto id = conf.recs.alloc_id();
                 conf.recs.template get<path>(id).clear();
@@ -195,7 +204,7 @@ void settings_window::show() noexcept
                 new_dir_id                     = id;
                 choose_new_dir                 = true;
             }
-        });
+        }
     }
 
     ImGui::Separator();
@@ -231,8 +240,11 @@ void settings_window::show() noexcept
 
         if (duration > std::chrono::seconds(1)) {
             timer_started = false;
-            app.add_gui_task([&app]() noexcept {
-                if (auto ret = app.config.save(); ret) {
+            // The text is built here, the task only writes it: the frame
+            // keeps changing the configuration meanwhile.
+            app.add_gui_task([&app, text = std::make_unique<vector<char>>(
+                                      app.config.to_text())]() noexcept {
+                if (auto ret = app.config.save(*text); ret) {
                     log(log_level::error, [ret](auto& msg) noexcept {
                         format(msg, "settings: save error in {}",
                                ret.message());

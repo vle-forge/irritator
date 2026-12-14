@@ -74,7 +74,7 @@ struct recorded_paths {
 };
 
 struct variables {
-    shared_buffer<recorded_paths> rec_paths;
+    recorded_paths                rec_paths;
     theme_colors                  colors;
 
     std::atomic<i64>       text_file_viewer_max_file_size = 1024 * 1024;
@@ -97,7 +97,14 @@ public:
     config_manager(config_manager&&) noexcept            = delete;
     config_manager& operator=(config_manager&&) noexcept = delete;
 
-    std::error_code save() noexcept;
+    /// The content of the configuration file.
+    vector<char> to_text() const noexcept;
+
+    /// Writes @a text, from @c to_text(), in the configuration file: a task
+    /// saves a text built by the thread that changes the configuration.
+    std::error_code save(std::span<const char> text) const noexcept;
+
+    std::error_code save() const noexcept;
 
     variables vars;
 
