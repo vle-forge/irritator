@@ -97,17 +97,7 @@ void component_selector::update() noexcept
 {
     auto& app = container_of(this, &application::component_sel);
 
-    data.write([&](auto& vecs) noexcept { vecs.update(app.mod); });
-}
-
-void component_selector::task_update() noexcept
-{
-    auto& app = container_of(this, &application::component_sel);
-
-    app.add_gui_task([&app]() noexcept {
-        app.component_sel.data.write(
-          [&](auto& vecs) noexcept { vecs.update(app.mod); });
-    });
+    data.update(app.mod);
 }
 
 component_selector::result_t component_selector::combobox(
@@ -117,7 +107,9 @@ component_selector::result_t component_selector::combobox(
     auto id      = undefined<component_id>();
     auto is_done = false;
 
-    data.read([&](const auto& data, const auto /*version*/) {
+    {
+        const auto& data = this->data;
+
         const auto& app = container_of(this, &application::component_sel);
         const char* current_name = "-";
         auto        current      = old_current;
@@ -170,7 +162,7 @@ component_selector::result_t component_selector::combobox(
 
             ImGui::EndCombo();
         }
-    });
+    }
 
     return component_selector::result_t{ .id = id, .is_done = is_done };
 }
@@ -215,7 +207,9 @@ component_selector::result_t component_selector::combobox(
     auto id      = undefined<component_id>();
     auto is_done = false;
 
-    data.read([&](const auto& data, const auto /*version*/) {
+    {
+        const auto& data = this->data;
+
         const auto& app = container_of(this, &application::component_sel);
         const char* empty_name   = "-";
         const char* current_name = empty_name;
@@ -277,7 +271,7 @@ component_selector::result_t component_selector::combobox(
 
             ImGui::EndCombo();
         }
-    });
+    }
 
     return component_selector::result_t{ .id = id, .is_done = is_done };
 }
@@ -309,30 +303,26 @@ component_selector::result_t component_selector::menu(
     component_selector::result_t ret{ .id      = undefined<component_id>(),
                                       .is_done = false };
 
-    data.read(
-      [](const auto& data,
-         const auto /*version*/,
-         auto& label,
-         auto& ret) noexcept {
-          if (ImGui::BeginMenu(label)) {
-              ret = display_menu("Names", data.by_names);
-              if (not ret) {
-                  ret = display_menu("Files", data.by_files);
-                  if (not ret) {
-                      ret = display_menu("Generics", data.by_generics);
-                      if (not ret) {
-                          ret = display_menu("Graphs", data.by_graphs);
-                          if (not ret) {
-                              ret = display_menu("Grids", data.by_grids);
-                          }
-                      }
-                  }
-              }
-              ImGui::EndMenu();
-          }
-      },
-      label,
-      ret);
+    {
+        const auto& data = this->data;
+
+        if (ImGui::BeginMenu(label)) {
+            ret = display_menu("Names", data.by_names);
+            if (not ret) {
+                ret = display_menu("Files", data.by_files);
+                if (not ret) {
+                    ret = display_menu("Generics", data.by_generics);
+                    if (not ret) {
+                        ret = display_menu("Graphs", data.by_graphs);
+                        if (not ret) {
+                            ret = display_menu("Grids", data.by_grids);
+                        }
+                    }
+                }
+            }
+            ImGui::EndMenu();
+        }
+    }
 
     return ret;
 }

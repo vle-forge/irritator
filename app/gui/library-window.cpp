@@ -72,7 +72,7 @@ static void show_component_popup_menu(application&            app,
                       log(log_level::error, "library: fail to copy model"sv);
                       return;
                   }
-                  app.component_sel.task_update();
+                  app.component_sel.update();
               });
         }
 
@@ -101,7 +101,7 @@ static void show_component_popup_menu(application&            app,
                       // an entry to a file that no longer exists.
                       fs.remove_file(filep.file);
                       ids.free(compo_id);
-                      app.component_sel.task_update();
+                      app.component_sel.update();
                   });
             }
         }
@@ -545,7 +545,7 @@ void library_window::show_menu() noexcept
                                            "component",
                                            internal_component_names[i]);
                                 });
-                            app.component_sel.task_update();
+                            app.component_sel.update();
                         });
                 }
             }

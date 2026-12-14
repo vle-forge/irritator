@@ -62,62 +62,48 @@ static bool push_back_if_not_find(vector<component_id>& vec,
     return true;
 };
 
-static void update_child_component_task(
-  application&                   app,
-  const component_editor::tab_id tab_id) noexcept
+static void update_child_components(const component_access& ids,
+                                    component_editor::tab&  tab) noexcept
 {
-    app.add_gui_task([&app, tab_id]() noexcept {
-        if (auto* tab = app.component_ed.tabs.try_to_get(tab_id)) {
+    auto& vec = tab.uniq_component_children;
+    vec.clear();
 
-            tab->uniq_component_children.write_only([&](auto& vec) noexcept {
-                vec.clear();
+    if (not ids.exists(tab.id))
+        return;
 
-                app.mod.read([&](const auto&, const auto& ids) noexcept {
-                    if (not ids.exists(tab->id))
-                        return;
+    const auto& compo = ids.components[tab.id];
 
-                    const auto& compo = ids.components[tab->id];
+    switch (compo.type) {
+    case component_type::generic:
+        for (const auto& c :
+             ids.generic_components.get(compo.id.generic_id).children)
+            if (c.type == child_type::component)
+                if (not push_back_if_not_find(vec, c.id.compo_id))
+                    break;
+        break;
 
-                    switch (compo.type) {
-                    case component_type::generic:
-                        for (const auto& c :
-                             ids.generic_components.get(compo.id.generic_id)
-                               .children)
-                            if (c.type == child_type::component)
-                                if (not push_back_if_not_find(vec,
-                                                              c.id.compo_id))
-                                    break;
-                        break;
+    case component_type::grid:
+        for (const auto id :
+             ids.grid_components.get(compo.id.grid_id).children())
+            if (not push_back_if_not_find(vec, id))
+                break;
+        break;
 
-                    case component_type::grid:
-                        for (const auto id :
-                             ids.grid_components.get(compo.id.grid_id)
-                               .children())
-                            if (not push_back_if_not_find(vec, id))
-                                break;
-                        break;
-
-                    case component_type::graph:
-                        for (const auto id :
-                             ids.graph_components.get(compo.id.graph_id)
-                               .g.nodes) {
-                            const auto c_id = ids.graph_components
-                                                .get(compo.id.graph_id)
-                                                .g.node_components[id];
-                            if (not push_back_if_not_find(vec, c_id))
-                                break;
-                        }
-                        break;
-
-                    default:
-                        break;
-                    }
-
-                    std::ranges::sort(vec);
-                });
-            });
+    case component_type::graph:
+        for (const auto id :
+             ids.graph_components.get(compo.id.graph_id).g.nodes) {
+            const auto c_id = ids.graph_components.get(compo.id.graph_id)
+                                .g.node_components[id];
+            if (not push_back_if_not_find(vec, c_id))
+                break;
         }
-    });
+        break;
+
+    default:
+        break;
+    }
+
+    std::ranges::sort(vec);
 }
 
 static auto combobox_port_id(const auto* label,
@@ -1874,33 +1860,31 @@ static bool show_input_connection_packs(const component_access& ids,
                                        con.parent_port);
 
     if (is_defined(con.parent_port)) {
-        tab.uniq_component_children.read([&](const auto& vec,
-                                             auto /*version*/) noexcept {
-            const auto child = combobox_component_id(
-              ids, "child component", vec, con.child_component, con.child_port);
+        const auto child = combobox_component_id(
+          ids, "child component", tab.uniq_component_children,
+          con.child_component, con.child_port);
 
-            con.child_component = child.first;
-            con.child_port      = ids.exists(con.child_component)
-                                    ? combobox_component_port_id(
-                                   "child port",
-                                   ids.components[con.child_component].x,
-                                   child.second)
-                                    : combobox_component_port_id_empty("child port");
+        con.child_component = child.first;
+        con.child_port      = ids.exists(con.child_component)
+                                ? combobox_component_port_id(
+                               "child port",
+                               ids.components[con.child_component].x,
+                               child.second)
+                                : combobox_component_port_id_empty("child port");
 
-            if (is_defined(con.child_component) and
-                is_defined(con.child_port) and is_defined(con.parent_port) and
-                std::ranges::none_of(
-                  tab.compo.input_connection_pack, [&](const auto& c) {
-                      return c.parent_port == con.parent_port and
-                             c.child_component == con.child_component and
-                             c.child_port == con.child_port;
-                  })) {
-                con.child_port_name.clear();
-                tab.compo.input_connection_pack.push_back(con);
-                con.clear();
-                ++u;
-            }
-        });
+        if (is_defined(con.child_component) and is_defined(con.child_port) and
+            is_defined(con.parent_port) and
+            std::ranges::none_of(
+              tab.compo.input_connection_pack, [&](const auto& c) {
+                  return c.parent_port == con.parent_port and
+                         c.child_component == con.child_component and
+                         c.child_port == con.child_port;
+              })) {
+            con.child_port_name.clear();
+            tab.compo.input_connection_pack.push_back(con);
+            con.clear();
+            ++u;
+        }
 
         u += show_pack_by_port_name(con, tab.compo.input_connection_pack);
     } else {
@@ -1924,32 +1908,31 @@ static bool show_output_connection_packs(const component_access& ids,
                                        con.parent_port);
 
     if (is_defined(con.parent_port)) {
-        tab.uniq_component_children.read([&](const auto& vec, auto) noexcept {
-            const auto child = combobox_component_id(
-              ids, "child component", vec, con.child_component, con.child_port);
+        const auto child = combobox_component_id(
+          ids, "child component", tab.uniq_component_children,
+          con.child_component, con.child_port);
 
-            con.child_component = child.first;
-            con.child_port      = ids.exists(con.child_component)
-                                    ? combobox_component_port_id(
-                                   "child port",
-                                   ids.components[con.child_component].y,
-                                   child.second)
-                                    : combobox_component_port_id_empty("child port");
+        con.child_component = child.first;
+        con.child_port      = ids.exists(con.child_component)
+                                ? combobox_component_port_id(
+                               "child port",
+                               ids.components[con.child_component].y,
+                               child.second)
+                                : combobox_component_port_id_empty("child port");
 
-            if (is_defined(con.child_component) and
-                is_defined(con.child_port) and is_defined(con.parent_port) and
-                std::ranges::none_of(
-                  tab.compo.output_connection_pack, [&](const auto& c) {
-                      return c.parent_port == con.parent_port and
-                             c.child_component == con.child_component and
-                             c.child_port == con.child_port;
-                  })) {
-                con.child_port_name.clear();
-                tab.compo.output_connection_pack.push_back(con);
-                con.clear();
-                ++u;
-            }
-        });
+        if (is_defined(con.child_component) and is_defined(con.child_port) and
+            is_defined(con.parent_port) and
+            std::ranges::none_of(
+              tab.compo.output_connection_pack, [&](const auto& c) {
+                  return c.parent_port == con.parent_port and
+                         c.child_component == con.child_component and
+                         c.child_port == con.child_port;
+              })) {
+            con.child_port_name.clear();
+            tab.compo.output_connection_pack.push_back(con);
+            con.clear();
+            ++u;
+        }
 
         u += show_pack_by_port_name(con, tab.compo.output_connection_pack);
     } else {
@@ -2133,7 +2116,10 @@ static component_editor_result display_component_editor_subtable(
                     }
 
                     if (ImGui::Button("refresh i/o", size)) {
-                        update_child_component_task(app, ed.tabs.get_id(tab));
+                        app.mod.read(
+                          [&](const auto&, const auto& ids) noexcept {
+                              update_child_components(ids, tab);
+                          });
                     }
 
                     if (not tab.compo.x.empty() or not tab.compo.y.empty()) {
@@ -2355,7 +2341,7 @@ static auto display_component_editor(component_editor&      ed,
                     if (action
                           [component_editor_result_type::do_store_component]) {
                         ids.components[tab->id] = tab->compo;
-                        update_child_component_task(app, tab_id);
+                        update_child_components(ids, *tab);
                     }
 
                     if (action
@@ -2378,7 +2364,7 @@ static auto display_component_editor(component_editor&      ed,
                         ids.components[tab->id]
                           .file_status = component_file_status::modified;
 
-                    app.component_sel.task_update();
+                    app.component_sel.update();
                 });
         }
     }

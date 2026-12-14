@@ -1365,7 +1365,7 @@ public:
 
         /// Stores the list of type of component_id children (used by
         /// connection_pack).
-        shared_buffer<vector<component_id>> uniq_component_children;
+        vector<component_id> uniq_component_children;
 
         union {
             grid_editor_data_id       grid;
@@ -1536,13 +1536,9 @@ class component_selector
 public:
     component_selector() noexcept = default;
 
-    /// Update the components cache with added/renamed/removed component.
-    /// This function run the update process in the current thread.
+    /// Updates the components cache with added, renamed or removed
+    /// components: main thread only.
     void update() noexcept;
-
-    /// Update the components cache with added/renamed/removed component.
-    /// The function run the update in a @c task from the gui @c task_list.
-    void task_update() noexcept;
 
     struct result_t {
         component_id id;
@@ -1579,7 +1575,7 @@ public:
 
     /**
      * Display a @c ImGui::MenuItem for all @c component_id in different
-     * category. This function can lock the mutex if an update is in progress.
+     * category.
      *
      * @param label The @c ImGui::BeginMenu label
      * @return a simple structure with a valid @a component_id if the structure
@@ -1606,7 +1602,7 @@ private:
         u64 ids_version = std::numeric_limits<u64>::max();
     };
 
-    shared_buffer<data_type> data;
+    data_type data;
 };
 
 class component_model_selector
