@@ -1855,7 +1855,16 @@ struct binary_access {
             if (not ar.ok())
                 return;
 
-            if (not sim.grow_models_to(sim.models.capacity())) {
+            // The capacity of the models sizes the columns of the simulation:
+            // a corrupted capacity accepted by the store would still fill
+            // gigabytes (parameters, observers, scheduler).
+            constexpr auto column_bytes = sizeof(parameter) + sizeof(observer) +
+                                          4u * sizeof(model_id);
+
+            if (not ar.can_allocate(
+                  static_cast<std::size_t>(sim.models.capacity()) *
+                  column_bytes) or
+                not sim.grow_models_to(sim.models.capacity())) {
                 ar.fail();
                 return;
             }

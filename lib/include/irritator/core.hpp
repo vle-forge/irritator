@@ -10818,7 +10818,10 @@ void model_store::serialize(Ar& ar) noexcept
         clear();
         // A corrupted capacity must not allocate the whole memory.
         if (not ar.ok() or capacity > max_dense or max_used > capacity or
-            size > max_used or not reserve(capacity)) {
+            size > max_used or
+            not ar.can_allocate(static_cast<std::size_t>(capacity) *
+                                sizeof(model_id)) or
+            not reserve(capacity)) {
             ar.fail();
             return;
         }
