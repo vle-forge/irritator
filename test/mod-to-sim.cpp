@@ -2141,9 +2141,11 @@ int main()
         graph_obs.mdl_id    = mdl_id;
         graph_obs.compo_id  = node_id;
 
+        const auto generation = graph_obs.generation();
         mod.read([&](const auto&, const auto& ids) {
             expect(fatal(graph_obs.init(pj, ids).has_value()));
         });
+        expect(graph_obs.generation() != generation);
 
         expect(fatal(graph_obs.observers.size() > irt::get_index(v[3])));
         for (const auto id : { v[2], v[3] })

@@ -99,21 +99,35 @@ struct graph_editor::view {
     }
 };
 
-void graph_editor::build(const graph& g) noexcept
+void graph_editor::build(const graph&          g,
+                         const graph_observer* hide_unobserved) noexcept
 {
     constexpr auto none = std::numeric_limits<u32>::max();
 
-    if (std::cmp_not_equal(m_nodes.size(), g.nodes.size())) {
-        m_editor.reset();
-        m_editor.request_fit();
-    }
+    const auto is_shown = [&](const graph_node_id id) noexcept {
+        if (not hide_unobserved)
+            return true;
+
+        const auto i = get_index(id);
+        return i < hide_unobserved->observers.size() and
+               is_defined(hide_unobserved->observers[i]);
+    };
+
+    const auto previous = m_nodes.size();
 
     m_nodes.clear();
     m_node_indices.clear();
     m_node_indices.resize(g.nodes.capacity(), none);
     for (const auto id : g.nodes) {
-        m_node_indices[get_index(id)] = static_cast<u32>(m_nodes.size());
-        m_nodes.push_back(id);
+        if (is_shown(id)) {
+            m_node_indices[get_index(id)] = static_cast<u32>(m_nodes.size());
+            m_nodes.push_back(id);
+        }
+    }
+
+    if (previous != m_nodes.size()) {
+        m_editor.reset();
+        m_editor.request_fit();
     }
 
     // The vertices rotate around the center of their bounding box: the
@@ -148,12 +162,20 @@ void graph_editor::build(const graph& g) noexcept
     for (const auto id : g.edges) {
         const auto& ends = g.edges_nodes[get_index(id)];
 
-        if (g.nodes.exists(ends[0].first) and g.nodes.exists(ends[1].first))
-            m_edges.emplace_back(m_node_indices[get_index(ends[0].first)],
-                                 m_node_indices[get_index(ends[1].first)]);
+        if (g.nodes.exists(ends[0].first) and g.nodes.exists(ends[1].first)) {
+            const auto from = m_node_indices[get_index(ends[0].first)];
+            const auto to   = m_node_indices[get_index(ends[1].first)];
+
+            if (from != none and to != none)
+                m_edges.emplace_back(from, to);
+        }
     }
 
-    m_dirty = false;
+    m_built_nodes      = g.nodes.ssize();
+    m_built_edges      = g.edges.ssize();
+    m_built_hidden     = hide_unobserved != nullptr;
+    m_built_generation = hide_unobserved ? hide_unobserved->generation() : 0;
+    m_dirty            = false;
     m_editor.positions_changed();
 }
 
@@ -175,9 +197,13 @@ bool graph_editor::show_canvas(application&          app,
                                const graph_observer* obs,
                                const bool            can_clone) noexcept
 {
-    if (m_dirty or std::cmp_not_equal(m_nodes.size(), g.nodes.size()) or
-        std::cmp_not_equal(m_edges.size(), g.edges.size()))
-        build(g);
+    const auto* hide = obs and obs->hide_unobserved ? obs : nullptr;
+
+    if (m_dirty or m_built_nodes != g.nodes.ssize() or
+        m_built_edges != g.edges.ssize() or
+        m_built_hidden != (hide != nullptr) or
+        (hide and m_built_generation != hide->generation()))
+        build(g, hide);
 
     m_editor.read_only = true;
     m_editor.min_zoom  = 0.01f;

@@ -4870,6 +4870,9 @@ struct json_reader {
                      if ("auto-scale"sv == name)
                          return read_bool(value, graph.auto_scale);
 
+                     if ("hide-unobserved"sv == name)
+                         return read_bool(value, graph.hide_unobserved);
+
                      if ("color-map"sv == name)
                          return read_temp_i64(value) &&
                                 copy_i64_to(graph.color_map);
@@ -7878,6 +7881,8 @@ struct json_writer {
             w.Double(graph.scale_max);
             w.Key("auto-scale");
             w.Bool(graph.auto_scale);
+            w.Key("hide-unobserved");
+            w.Bool(graph.hide_unobserved);
             w.Key("color-map");
             w.Int(graph.color_map);
 

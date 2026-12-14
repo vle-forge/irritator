@@ -438,11 +438,19 @@ private:
     vector<ImVec2>              m_positions;
     vector<std::pair<u32, u32>> m_edges;
 
+    /// The state of the graph and of the observer at the last build().
+    int  m_built_nodes      = 0;
+    int  m_built_edges      = 0;
+    u32  m_built_generation = 0;
+    bool m_built_hidden     = false;
+
     bool m_dirty     = true;
     bool m_rotating  = false;
     bool m_dock_init = false;
 
-    void build(const graph& g) noexcept;
+    /// Builds the vertices and edges of @a g; with @a hide_unobserved, only
+    /// the nodes with an observer and the edges between them.
+    void build(const graph& g, const graph_observer* hide_unobserved) noexcept;
 
     /// The rotated positions of the vertices, without the rebuild of the
     /// vertices and edges.

@@ -67,6 +67,10 @@ bool show_local_observers(application&            app,
                 graph.color_map =
                   (graph.color_map + 1) % ImPlot::GetColormapCount();
             }
+            ImGui::SameLine();
+            if (ImGui::Checkbox("hide unobserved", &graph.hide_unobserved))
+                is_modified = true;
+            ImGui::SetItemTooltip("Hide the nodes without observer");
 
             ImGui::TableNextColumn();
             ImGui::PushItemWidth(-1);

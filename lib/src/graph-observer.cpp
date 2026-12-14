@@ -89,6 +89,7 @@ status graph_observer::init(project& pj, const component_access& ids) noexcept
 
     observers.clear();
     values.clear();
+    ++m_generation;
 
     if (auto* graph = ids.graph_components.try_to_get(
           ids.components[tn->id].id.graph_id)) {

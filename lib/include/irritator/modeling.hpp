@@ -1672,10 +1672,14 @@ public:
 
 private:
     vector<real> values;
-    real         m_value_min = zero;
-    real         m_value_max = zero;
+    real         m_value_min  = zero;
+    real         m_value_max  = zero;
+    u32          m_generation = 0;
 
 public:
+    /// Changes at each init(): the observed nodes may have changed.
+    u32 generation() const noexcept { return m_generation; }
+
     auto get_values() const noexcept -> std::span<const real>
     {
         return { values.data(), values.size() };
@@ -1712,6 +1716,9 @@ public:
     /// scale_max]: the values of a QSS model leave any fixed range, while the
     /// states of a HSM keep one.
     bool auto_scale = true;
+
+    /// The display shows only the nodes with an observer.
+    bool hide_unobserved = false;
 };
 
 enum class plot_type_options : u8 {
