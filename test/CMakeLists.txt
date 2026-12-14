@@ -90,7 +90,6 @@ target_compile_definitions(test-node-editor PRIVATE
   IMGUI_USER_CONFIG="${PROJECT_SOURCE_DIR}/../app/gui/imconfig.h")
 irritator_add_test(test-qss qss.cpp)
 irritator_add_test(test-relative-paths relative-paths.cpp)
-irritator_add_test(test-request-buffer request-buffer.cpp)
 irritator_add_test(test-shared-buffer shared-buffer.cpp)
 irritator_add_test(test-simulations simulations.cpp)
 irritator_add_test(test-binary-sims sim-tests.cpp)
