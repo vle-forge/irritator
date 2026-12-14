@@ -122,15 +122,9 @@ bool show_local_observers(application&            app,
                         }
                     }
 
-                    if (ed.graph_eds.can_alloc()) {
-                        auto& g_ed = ed.graph_eds.alloc();
-                        ed.visualisation_eds.push_back(
-                          project_editor::visualisation_editor{
-                            .graph_ed_id = ed.graph_eds.get_id(g_ed),
-                            .tn_id       = ed.pj.tree_nodes.get_id(tn),
-                            .graph_obs_id =
-                              ed.pj.graph_observers.get_id(graph) });
-                    } else {
+                    if (not ed.add_visualisation_editor(
+                          ed.pj.tree_nodes.get_id(tn),
+                          ed.pj.graph_observers.get_id(graph))) {
                         log(log_level::error, [](auto& msg) {
                             msg = "project: too many graph editor opened. "
                                   "Close some before to open a new one.";

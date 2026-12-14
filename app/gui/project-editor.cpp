@@ -568,7 +568,6 @@ static bool show_simulation_table_memory_observers(project_editor& ed) noexcept
                 mem.color_map = (mem.color_map + 1) %
                                 ImPlot::GetColormapCount();
                 is_modified = true;
-                is_modified = true;
             }
 
             ImGui::TableNextColumn();
@@ -646,8 +645,10 @@ static bool show_simulation_table_grid_observers(application& /*app*/,
             ImGui::PopItemWidth();
 
             ImGui::TableNextColumn();
+            ImGui::BeginDisabled(ed.pj.is_task_running());
             if (ImGui::Button("del"))
                 to_delete = ed.pj.grid_observers.get_id(grid);
+            ImGui::EndDisabled();
 
             ImGui::PopID();
         }
@@ -699,8 +700,10 @@ static bool show_simulation_table_graph_observers(application& /*app*/,
             ImGui::PopItemWidth();
 
             ImGui::TableNextColumn();
+            ImGui::BeginDisabled(ed.pj.is_task_running());
             if (ImGui::Button("del"))
                 to_delete = ed.pj.graph_observers.get_id(graph);
+            ImGui::EndDisabled();
 
             ImGui::PopID();
         });
@@ -723,9 +726,9 @@ static bool show_simulation_table_variable_observers(
     auto       to_delete   = undefined<variable_observer_id>();
     auto       is_modified = false;
     const auto can_alloc   = ed.pj.variable_observers.can_alloc(1) or
-                             not ed.pj.variable_observers.grow<3, 2>();
+                           ed.pj.variable_observers.grow<3, 2>();
 
-    if (can_alloc)
+    if (not can_alloc)
         ImGui::TextFormatDisabled(
           "Can not allocate more multi-plot observers (max reached: {})",
           ed.pj.variable_observers.capacity());
@@ -760,8 +763,10 @@ static bool show_simulation_table_variable_observers(
             ImGui::PopItemWidth();
 
             ImGui::TableNextColumn();
+            ImGui::BeginDisabled(ed.pj.is_task_running());
             if (ImGui::Button("del"))
                 to_delete = ed.pj.variable_observers.get_id(variable);
+            ImGui::EndDisabled();
 
             ImGui::PopID();
         });
@@ -888,6 +893,26 @@ static void show_component_observations_actions(project_editor& sim_ed) noexcept
     }
 }
 
+bool project_editor::add_visualisation_editor(
+  const tree_node_id      tn_id,
+  const graph_observer_id obs_id) noexcept
+{
+    for (const auto& v : visualisation_eds)
+        if (v.graph_obs_id == obs_id)
+            return true;
+
+    if (not graph_eds.can_alloc())
+        return false;
+
+    auto& g_ed = graph_eds.alloc();
+    visualisation_eds.push_back(
+      visualisation_editor{ .graph_ed_id  = graph_eds.get_id(g_ed),
+                            .tn_id        = tn_id,
+                            .graph_obs_id = obs_id });
+
+    return true;
+}
+
 static int show_all_visualisation_editor(application&    app,
                                          project_editor& ed,
                                          int             current_pos,
@@ -898,8 +923,11 @@ static int show_all_visualisation_editor(application&    app,
         auto* g_obs = ed.pj.graph_observers.try_to_get(v.graph_obs_id);
         auto* tn    = ed.pj.tree_nodes.try_to_get(v.tn_id);
 
-        if (not(g_ed and g_obs and tn))
+        if (not(g_ed and g_obs and tn)) {
+            if (g_ed)
+                ed.graph_eds.free(*g_ed);
             return true;
+        }
 
         ImGui::PushID(current_pos);
         g_ed->show(app, ed, *tn, *g_obs);
@@ -930,8 +958,11 @@ static int show_part_visualisation_editor(application&    app,
             auto* g_ed  = ed.graph_eds.try_to_get(v.graph_ed_id);
             auto* g_obs = ed.pj.graph_observers.try_to_get(v.graph_obs_id);
 
-            if (not(g_ed and g_obs))
+            if (not(g_ed and g_obs)) {
+                if (g_ed)
+                    ed.graph_eds.free(*g_ed);
                 return true;
+            }
 
             ImGui::PushID(current_pos);
             g_ed->show(app, ed, tn, *g_obs);
@@ -1041,6 +1072,13 @@ static bool show_project_observations(application&    app,
                     }
                     ImGui::TableNextColumn();
                 }
+
+                // A project loaded from its file has graph observers without
+                // view.
+                for (const auto& graph : ed.pj.graph_observers)
+                    if (not ed.add_visualisation_editor(
+                          graph.parent_id, ed.pj.graph_observers.get_id(graph)))
+                        break;
 
                 pos = show_all_visualisation_editor(app, ed, pos,
                                                     *ed.tree_node_observation);

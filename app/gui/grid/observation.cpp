@@ -85,15 +85,14 @@ void grid_observation_widget::show(grid_observer& grid,
 {
     ImGui::PushID(reinterpret_cast<void*>(&grid));
 
-    if (ImGui::BeginChild("grid")) {
+    if (ImGui::BeginChild("grid", size)) {
         grid.update(pj);
 
         auto span = grid.get_values();
 
         if (not span.empty()) {
             ImPlot::PushColormap(grid.color_map);
-            if (ImPlot::BeginPlot(grid.name.c_str(),
-                                  size,
+            if (ImPlot::BeginPlot(grid.name.c_str(), ImVec2(-1, -1),
                                   ImPlotFlags_NoLegend |
                                     ImPlotFlags_NoMouseText)) {
                 // ImPlot takes a null range as the range of the values: an

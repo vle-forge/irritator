@@ -874,8 +874,11 @@ void application::show_dock() noexcept
             auto* go = pj->pj.graph_observers.try_to_get(v.graph_obs_id);
             auto* ge = graph_eds.try_to_get(v.graph_ed_id);
 
-            if (not(tn and go and ge))
+            if (not(tn and go and ge)) {
+                if (ge)
+                    graph_eds.free(*ge);
                 return true;
+            }
 
             // The ### keeps the window when its observation is renamed.
             small_string<128> name;

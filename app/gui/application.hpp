@@ -1290,6 +1290,11 @@ public:
     data_array<graph_editor, graph_editor_id> graph_eds;
     vector<visualisation_editor>              visualisation_eds;
 
+    /// Gives a view to the graph observer @a obs_id if it has none.
+    /// @return false if no view can be allocated.
+    bool add_visualisation_editor(tree_node_id      tn_id,
+                                  graph_observer_id obs_id) noexcept;
+
     small_string<64> title;
 
     std::atomic_flag save_in_progress;
