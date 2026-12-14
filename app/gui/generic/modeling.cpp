@@ -1478,13 +1478,14 @@ void generic_component_editor_data::write(application& app,
         if (not ids.exists(id))
             return;
 
-        ids.components[id] = *c;
+        const auto type    = c->type;
+        ids.components[id] = std::move(*c);
 
-        if (c->type == component_type::generic) {
-            const auto gen_id = c->id.generic_id;
+        if (type == component_type::generic) {
+            const auto gen_id = ids.components[id].id.generic_id;
 
             if (auto* gen = ids.generic_components.try_to_get(gen_id)) {
-                *gen = *g;
+                *gen = std::move(*g);
             }
         }
     });

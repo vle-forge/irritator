@@ -791,13 +791,14 @@ void grid_component_editor_data::write(application& app,
         if (not ids.exists(id))
             return;
 
-        ids.components[id] = *c;
+        const auto type    = c->type;
+        ids.components[id] = std::move(*c);
 
-        if (c->type == component_type::grid) {
-            const auto grid_id = c->id.grid_id;
+        if (type == component_type::grid) {
+            const auto grid_id = ids.components[id].id.grid_id;
 
             if (auto* grid = ids.grid_components.try_to_get(grid_id))
-                *grid = *g;
+                *grid = std::move(*g);
         }
     });
 }

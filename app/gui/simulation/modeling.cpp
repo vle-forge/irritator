@@ -720,10 +720,11 @@ void simulation_component_editor_data::write(application& app,
         if (not ids.exists(id))
             return;
 
+        const auto type    = c->type;
         ids.components[id] = std::move(*c);
 
-        if (c->type == component_type::simulation) {
-            const auto sim_id = c->id.sim_id;
+        if (type == component_type::simulation) {
+            const auto sim_id = ids.components[id].id.sim_id;
 
             if (auto* sim = ids.sim_components.try_to_get(sim_id)) {
                 *sim = std::move(*g);

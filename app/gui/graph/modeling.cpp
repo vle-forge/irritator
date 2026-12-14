@@ -927,13 +927,14 @@ void graph_component_editor_data::write(application& app,
         if (not ids.exists(id))
             return;
 
-        ids.components[id] = *c;
+        const auto type    = c->type;
+        ids.components[id] = std::move(*c);
 
-        if (c->type == component_type::graph) {
-            const auto graph_id = c->id.graph_id;
+        if (type == component_type::graph) {
+            const auto graph_id = ids.components[id].id.graph_id;
 
             if (auto* graph = ids.graph_components.try_to_get(graph_id))
-                *graph = *g;
+                *graph = std::move(*g);
         }
     });
 }

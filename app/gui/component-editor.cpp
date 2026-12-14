@@ -2223,6 +2223,38 @@ static component_editor_result display_component_editor_subtable(
     return action;
 }
 
+static void save_component_file(application&       app,
+                                const component_id compo_id) noexcept
+{
+    const auto saved = app.mod.read(
+      [&](const auto& fs, const auto& ids) noexcept -> bool {
+          if (not ids.exists(compo_id))
+              return false;
+
+          const auto& name = ids.components[compo_id].name;
+          if (auto ret = app.mod.save(ids, fs, compo_id); not ret) {
+              log(log_level::error, [&](auto& msg) {
+                  format(msg, "component: fail to save {} (part: {} {})",
+                         name.sv(), ordinal(ret.error().cat()),
+                         ret.error().value());
+              });
+              return false;
+          }
+
+          log(log_level::notice, [&](auto& msg) {
+              format(msg, "component: save {} success", name.sv());
+          });
+          return true;
+      });
+
+    if (saved)
+        app.post_modeling_write([compo_id](auto&, auto& ids) noexcept {
+            if (ids.exists(compo_id))
+                ids.components[compo_id]
+                  .file_status = component_file_status::saved;
+        });
+}
+
 template<typename T, typename ID>
 static auto display_component_editor(component_editor&      ed,
                                      data_array<T, ID>&     data,
@@ -2296,7 +2328,7 @@ static auto display_component_editor(component_editor&      ed,
 
             app
               .post_modeling_write(
-                [&app, tab_id, action](auto& fs, auto& ids) noexcept {
+                [&app, tab_id, action](auto&, auto& ids) noexcept {
                     auto* tab = app.component_ed.tabs.try_to_get(tab_id);
                     if (not tab)
                         return;
@@ -2311,26 +2343,11 @@ static auto display_component_editor(component_editor&      ed,
                         ids.component_file_paths[tab->id]   = tab->file;
                         ids.component_descriptions[tab->id] = tab->desc;
 
-                        {
-                            if (auto ret = app.mod.save(ids, fs, tab->id);
-                                not ret) {
-                                log(log_level::error, [&](auto& msg) {
-                                    format(msg,
-                                           "component: fail to save {} (part: "
-                                           "{} {})",
-                                           tab->compo.name.sv(),
-                                           ordinal(ret.error().cat()),
-                                           ret.error().value());
-                                });
-                            } else {
-                                compo
-                                  .file_status = component_file_status::saved;
-                                log(log_level::notice, [&](auto& msg) {
-                                    format(msg, "component: save {} success",
-                                           tab->compo.name.sv());
-                                });
-                            }
-                        }
+                        // The file is written by a task: the frame does not
+                        // wait for the disk.
+                        app.add_gui_task([&app, compo_id = tab->id]() noexcept {
+                            save_component_file(app, compo_id);
+                        });
 
                         return;
                     }

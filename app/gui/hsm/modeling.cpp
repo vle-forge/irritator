@@ -1762,13 +1762,14 @@ void hsm_component_editor_data::write(application& app,
         if (not ids.exists(id))
             return;
 
-        ids.components[id] = *c;
+        const auto type    = c->type;
+        ids.components[id] = std::move(*c);
 
-        if (c->type == component_type::hsm) {
-            const auto hsm_id = c->id.hsm_id;
+        if (type == component_type::hsm) {
+            const auto hsm_id = ids.components[id].id.hsm_id;
 
             if (auto* hsm = ids.hsm_components.try_to_get(hsm_id)) {
-                *hsm = *g;
+                *hsm = std::move(*g);
             }
         }
     });
