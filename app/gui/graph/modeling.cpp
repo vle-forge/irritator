@@ -383,6 +383,23 @@ bool graph_component_editor_data::show_graph(application& app,
     return update > 0;
 }
 
+void graph_component_editor_data::receive_graph(
+  std::unique_ptr<graph_component> g) noexcept
+{
+    generating  = false;
+    m_new_graph = std::move(g);
+}
+
+static void post_new_graph(application&                     app,
+                           const graph_editor_data_id       id,
+                           std::unique_ptr<graph_component> g) noexcept
+{
+    app.post_to_frame([&app, id, g = std::move(g)]() mutable noexcept {
+        if (auto* ed = app.graphs.try_to_get(id))
+            ed->receive_graph(std::move(g));
+    });
+}
+
 bool graph_component_editor_data::show_scale_free_menu(
   application& app) noexcept
 {
@@ -419,37 +436,36 @@ bool graph_component_editor_data::show_scale_free_menu(
         }
 
         const auto size = ImGui::ComputeButtonSize(2);
-        ImGui::BeginDisabled(task_is_running.test());
+        ImGui::BeginDisabled(generating);
         if (ImGui::Button("generate", size)) {
             clear_selected_nodes();
 
-            if (not task_is_running.test_and_set()) {
-                if (m_graph_2nd.try_request()) {
-                    app.add_gui_task([this]() {
-                        graph_component new_graph;
-                        auto            ret = new_graph.g.init_scale_free_graph(
-                          m_graph.scale.alpha, m_graph.scale.beta,
-                          m_graph.scale.id, m_graph.scale.nodes, new_graph.rng);
+            if (not generating) {
+                generating = true;
+                app.add_gui_task([&app, id = app.graphs.get_id(*this),
+                                  param = m_graph.scale,
+                                  d     = distance]() noexcept {
+                    auto g   = std::make_unique<graph_component>();
+                    auto ret = g->g.init_scale_free_graph(
+                      param.alpha, param.beta, param.id, param.nodes, g->rng);
 
-                        if (ret.has_error()) {
-                            log(log_level::error, [ret](auto& m) {
-                                format(m,
-                                       "graph-editor: fail to generate scale "
-                                       "free graph {}",
-                                       ret.error());
-                            });
-                        }
+                    if (ret.has_error()) {
+                        log(log_level::error, [ret](auto& m) {
+                            format(m,
+                                   "graph-editor: fail to generate scale "
+                                   "free graph {}",
+                                   ret.error());
+                        });
+                        g.reset();
+                    } else {
+                        g->scale  = param;
+                        g->g_type = graph_component::graph_type::scale_free;
+                        g->update_position();
+                        g->assign_grid_position(d.x, d.y);
+                    }
 
-                        new_graph.scale = m_graph.scale;
-                        new_graph
-                          .g_type = graph_component::graph_type::scale_free;
-                        new_graph.update_position();
-                        new_graph.assign_grid_position(distance.x, distance.y);
-
-                        m_graph_2nd.fulfill(std::move(new_graph));
-                        task_is_running.clear();
-                    });
-                }
+                    post_new_graph(app, id, std::move(g));
+                });
             }
 
             ImGui::CloseCurrentPopup();
@@ -502,36 +518,37 @@ bool graph_component_editor_data::show_small_world_menu(
         }
 
         const auto size = ImGui::ComputeButtonSize(2);
-        ImGui::BeginDisabled(task_is_running.test());
+        ImGui::BeginDisabled(generating);
         if (ImGui::Button("generate", size)) {
             clear_selected_nodes();
 
-            if (not task_is_running.test_and_set()) {
-                if (m_graph_2nd.try_request()) {
-                    app.add_gui_task([this]() {
-                        graph_component new_graph;
-                        if (const auto ret = new_graph.g.init_small_world_graph(
-                              m_graph.small.probability, m_graph.small.k,
-                              m_graph.small.id, m_graph.small.nodes,
-                              new_graph.rng);
-                            ret.has_error()) {
-                            log(log_level::error, [ret](auto& m) {
-                                format(m,
-                                       "graph-editor: fail to generate small "
-                                       "world graph {}",
-                                       ret.error());
-                            });
-                        }
-                        new_graph.small = m_graph.small;
-                        new_graph
-                          .g_type = graph_component::graph_type::small_world;
-                        new_graph.update_position();
-                        new_graph.assign_grid_position(distance.x, distance.y);
+            if (not generating) {
+                generating = true;
+                app.add_gui_task([&app, id = app.graphs.get_id(*this),
+                                  param = m_graph.small,
+                                  d     = distance]() noexcept {
+                    auto g   = std::make_unique<graph_component>();
+                    auto ret = g->g.init_small_world_graph(param.probability,
+                                                           param.k, param.id,
+                                                           param.nodes, g->rng);
 
-                        m_graph_2nd.fulfill(std::move(new_graph));
-                        task_is_running.clear();
-                    });
-                }
+                    if (ret.has_error()) {
+                        log(log_level::error, [ret](auto& m) {
+                            format(m,
+                                   "graph-editor: fail to generate small "
+                                   "world graph {}",
+                                   ret.error());
+                        });
+                        g.reset();
+                    } else {
+                        g->small  = param;
+                        g->g_type = graph_component::graph_type::small_world;
+                        g->update_position();
+                        g->assign_grid_position(d.x, d.y);
+                    }
+
+                    post_new_graph(app, id, std::move(g));
+                });
             }
 
             ImGui::CloseCurrentPopup();
@@ -564,32 +581,43 @@ bool graph_component_editor_data::show_dot_file_menu(application& app) noexcept
                 file_selector::flags(file_selector::flag::show_load_button,
                                      file_selector::flag::show_cancel_button));
 
-              if (selected.save and not task_is_running.test_and_set()) {
+              if (selected.save and not generating) {
+                  generating       = true;
                   m_graph.dot.file = selected.file_id;
 
-                  if (m_graph_2nd.try_request()) {
-                      app.add_gui_task([&app, this]() {
-                          graph_component new_graph;
+                  app.add_gui_task([&app, id = app.graphs.get_id(*this),
+                                    file = selected.file_id]() noexcept {
+                      auto g = std::make_unique<graph_component>();
 
-                          app.mod.read([&](const auto& fs,
-                                           const auto& ids) noexcept {
-                              const auto file = m_graph.dot.file;
-                              if (auto path = fs.get_fs_path(file)) {
-                                  if (auto dot_graph = parse_dot_file(
-                                        fs, ids, *path, fs.registry_of(file))) {
-                                      new_graph.g      = std::move(*dot_graph);
-                                      new_graph.dot    = m_graph.dot;
-                                      new_graph.g_type = graph_component::
-                                        graph_type::dot_file;
-                                      new_graph.update_position();
-                                  }
-                              }
+                      const auto read = app.mod.read(
+                        [&](const auto& fs, const auto& ids) noexcept {
+                            auto path = fs.get_fs_path(file);
+                            if (not path)
+                                return false;
+
+                            auto dot_graph = parse_dot_file(
+                              fs, ids, *path, fs.registry_of(file));
+                            if (not dot_graph)
+                                return false;
+
+                            g->g        = std::move(*dot_graph);
+                            g->dot.file = file;
+                            g->g_type   = graph_component::graph_type::dot_file;
+                            g->update_position();
+                            return true;
+                        });
+
+                      if (not read) {
+                          log(log_level::error, [file](auto& m) {
+                              format(m,
+                                     "graph-editor: fail to read dot file {}",
+                                     ordinal(file));
                           });
+                          g.reset();
+                      }
 
-                          m_graph_2nd.fulfill(std::move(new_graph));
-                          task_is_running.clear();
-                      });
-                  }
+                      post_new_graph(app, id, std::move(g));
+                  });
               }
 
               return selected.close;
@@ -738,10 +766,11 @@ bool graph_component_editor_data::show(component_editor& ed,
     auto& app = container_of(&ed, &application::component_ed);
     int   u   = 0;
 
-    if (auto new_graph_opt = m_graph_2nd.try_take()) {
+    if (m_new_graph) {
         const auto t_l  = m_graph.top_left_limit;
         const auto b_r  = m_graph.bottom_right_limit;
-        m_graph         = *new_graph_opt;
+        m_graph         = std::move(*m_new_graph);
+        m_new_graph.reset();
         m_graph_changed = true;
 
         // The positions of the view are read again from the new graph.

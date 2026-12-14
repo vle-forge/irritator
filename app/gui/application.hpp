@@ -509,6 +509,9 @@ public:
                              component& compo) noexcept;
     void clear_selected_nodes() noexcept;
 
+    /// Frame task: receives the graph built by a task, null if it failed.
+    void receive_graph(std::unique_ptr<graph_component> g) noexcept;
+
 private:
     file_selector file_select;
 
@@ -534,8 +537,8 @@ private:
 
     ImVec2 distance{ 15.f, 15.f };
 
-    std::atomic_flag task_is_running; // Allow only one task to build a new
-                                      // graph at the same time.
+    /// A task builds a new graph: one at a time.
+    bool generating = false;
 
     graph_component_id graph_id = undefined<graph_component_id>();
     component_id       m_id     = undefined<component_id>();
@@ -557,8 +560,8 @@ private:
 
     graph_component m_graph;
 
-    //! m_graph can receives new graph from dot or random graphs.
-    request_buffer<graph_component> m_graph_2nd;
+    //! A new graph from a dot file or a random generator, to show.
+    std::unique_ptr<graph_component> m_new_graph;
 
     u64  m_version       = std::numeric_limits<u64>::max();
     bool m_graph_changed = true;
