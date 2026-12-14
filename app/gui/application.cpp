@@ -704,27 +704,29 @@ bool application::init() noexcept
         const auto& names = conf.recs.template get<recorded_paths::name_str>();
         const auto& priorities = conf.recs.template get<i8>();
 
+        // alloc_registred() keeps the recorded paths sorted by priority: the
+        // order of the searches in the registered paths.
         mod.write([&](auto& fs, auto&) {
-            if (not(fs.registred_paths.can_alloc(conf.recs.size()) or
-                    fs.registred_paths.template grow<2, 1>()))
-                return;
-
             for (const auto id : conf.recs) {
-                const auto idx = get_index(id);
+                const auto idx    = get_index(id);
+                const auto reg_id = fs.alloc_registred(names[idx].sv(),
+                                                       priorities[idx]);
+                auto*      reg    = fs.registred_paths.try_to_get(reg_id);
 
-                auto& new_dir    = fs.registred_paths.alloc();
-                auto  new_dir_id = fs.registred_paths.get_id(new_dir);
-                new_dir.name     = names[idx].sv();
-                new_dir.path     = paths[idx].sv();
-                new_dir.priority = priorities[idx];
+                if (not reg) {
+                    log(log_level::error, [&](auto& msg) noexcept {
+                        format(msg, "fail to register the path `{}'",
+                               paths[idx].sv());
+                    });
+                    continue;
+                }
 
-                log(log_level::info, [&new_dir](auto& msg) noexcept {
+                reg->path = paths[idx].sv();
+
+                log(log_level::info, [reg](auto& msg) noexcept {
                     format(msg, "{} registred as path `{}' priority: {}",
-                           new_dir.name.sv(), new_dir.path.sv(),
-                           new_dir.priority);
+                           reg->name.sv(), reg->path.sv(), reg->priority);
                 });
-
-                fs.recorded_paths.emplace_back(new_dir_id);
             }
         });
     }

@@ -130,6 +130,7 @@ void settings_window::show() noexcept
                 if (ImGui::Button("Delete")) {
                     need_restart = true;
                     to_delete    = id;
+                    ++changes;
                 }
                 ImGui::PopItemWidth();
 
@@ -168,12 +169,27 @@ void settings_window::show() noexcept
                     auto& conf = app.config.vars.rec_paths;
 
                     if (conf.recs.exists(new_dir_id)) {
-                        const auto  u8  = app.f_dialog.result.u8string();
+                        const auto& result = app.f_dialog.result;
+                        const auto  u8     = result.u8string();
                         const auto* ptr = reinterpret_cast<const char*>(
                           u8.c_str());
 
                         conf.recs.template get<path>(
                           new_dir_id) = std::string_view(ptr, u8.size());
+
+                        // The save skips a path without name: the name of
+                        // the directory is given by default.
+                        const auto
+                          stem = result.has_filename()
+                                   ? result.filename().u8string()
+                                   : result.parent_path().filename().u8string();
+                        conf.recs.template get<recorded_paths::name_str>(
+                          new_dir_id) = std::
+                          string_view(
+                            reinterpret_cast<const char*>(stem.c_str()),
+                            stem.size());
+
+                        need_restart = true;
                     }
                 }
             } else if (app.f_dialog.state == file_dialog::status::cancel) {

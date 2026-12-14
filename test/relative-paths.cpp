@@ -122,6 +122,23 @@ int main()
     irt::on_error_callback = irt::debug::breakpoint;
 #endif
 
+    "recorded-paths-sorted-by-priority"_test = [] {
+        irt::modeling mod;
+
+        mod.write([&](auto& fs, auto&) {
+            const auto low   = fs.alloc_registred("low", 0);
+            const auto high  = fs.alloc_registred("high", 10);
+            const auto mid_1 = fs.alloc_registred("mid-1", 5);
+            const auto mid_2 = fs.alloc_registred("mid-2", 5);
+
+            expect(fatal(fs.recorded_paths.size() == 4u));
+            expect(fs.recorded_paths[0] == high);
+            expect(fs.recorded_paths[1] == mid_1);
+            expect(fs.recorded_paths[2] == mid_2);
+            expect(fs.recorded_paths[3] == low);
+        });
+    };
+
     "find-file-relative-to-a-registry"_test = [] {
         registries r;
 

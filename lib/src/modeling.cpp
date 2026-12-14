@@ -664,13 +664,16 @@ registred_path_id file_access::alloc_registred(const std::string_view name,
         if (to_erase.begin() != to_erase.end())
             recorded_paths.erase(to_erase.begin(), to_erase.end());
 
-        std::ranges::sort(recorded_paths, [&](const auto a, const auto b) {
-            const auto* ra = registred_paths.try_to_get(a);
-            const auto* rb = registred_paths.try_to_get(b);
-            if (ra and rb)
-                return ra->priority > rb->priority;
-            return false;
-        });
+        // Stable: the paths of the same priority keep the order of their
+        // registration.
+        std::ranges::stable_sort(
+          recorded_paths, [&](const auto a, const auto b) {
+              const auto* ra = registred_paths.try_to_get(a);
+              const auto* rb = registred_paths.try_to_get(b);
+              if (ra and rb)
+                  return ra->priority > rb->priority;
+              return false;
+          });
 
         return reg_id;
     }
