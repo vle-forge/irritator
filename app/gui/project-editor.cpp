@@ -98,7 +98,7 @@ static bool select_variable_observer(project&              pj,
         preview = v_obs->name.sv();
 
     auto ret = false;
-    if (ImGui::BeginCombo("Select group variable", preview.c_str())) {
+    if (ImGui::BeginCombo("##group", preview.c_str())) {
         for (auto& v_obs : pj.variable_observers) {
             const auto id       = pj.variable_observers.get_id(v_obs);
             const auto selected = id == current;
@@ -139,7 +139,21 @@ static auto get_or_add_variable_observer(project&             pj,
     return pj.variable_observers.try_to_get(pj.variable_observers.get_id(v));
 }
 
-static bool show_local_simulation_plot_observers_line(
+static bool is_observable_child(const component_access& ids,
+                                const tree_node&        tn,
+                                const std::string_view  uid) noexcept
+{
+    const auto& compo    = ids.components[tn.id];
+    const auto& gen      = ids.generic_components.get(compo.id.generic_id);
+    const auto  child_id = gen.find_child(uid);
+
+    return is_defined(child_id) and
+           gen.children.get(child_id).flags[child_flags::observable];
+}
+
+/// Draws the 4 cells of the observable model @a mdl_id.
+/// @return The number of changes of the observation.
+static int show_local_simulation_plot_observers_line(
   project_editor&         ed,
   const component_access& ids,
   tree_node&              tn,
@@ -149,17 +163,6 @@ static bool show_local_simulation_plot_observers_line(
     const auto tn_id      = ed.pj.tree_nodes.get_id(tn);
     auto       vobs_id    = undefined<variable_observer_id>();
     auto       sub_obs_id = undefined<variable_observer::sub_id>();
-
-    const auto& compo    = ids.components[tn.id];
-    const auto& gen      = ids.generic_components.get(compo.id.generic_id);
-    const auto  child_id = gen.find_child(uid);
-
-    if (is_undefined(child_id))
-        return false;
-
-    const auto& child = gen.children.get(child_id);
-    if (not child.flags[child_flags::observable])
-        return false;
 
     auto enable = false;
     auto update = 0;
@@ -176,23 +179,32 @@ static bool show_local_simulation_plot_observers_line(
     if (ImGui::Checkbox("##enable", &enable)) {
         if (enable) {
             if (auto* vobs = get_or_add_variable_observer(ed.pj, vobs_id)) {
-                vobs_id    = ed.pj.variable_observers.get_id(*vobs);
-                sub_obs_id = vobs->push_back(tn_id, mdl_id);
-                tn.variable_observer_ids.set(uid, vobs_id);
+                const auto new_sub_id = vobs->push_back(tn_id, mdl_id);
 
-                vobs->subs.template get<name_str>(sub_obs_id) = uid;
+                if (is_defined(new_sub_id)) {
+                    vobs_id    = ed.pj.variable_observers.get_id(*vobs);
+                    sub_obs_id = new_sub_id;
+                    tn.variable_observer_ids.set(uid, vobs_id);
 
-                if (vobs->subs.size() == 1)
-                    rename_observation(
-                      vobs->name, {},
-                      observation_name(ids, ed.pj, tn.id, tn_id, mdl_id));
+                    vobs->subs.template get<name_str>(sub_obs_id) = uid;
+
+                    if (vobs->subs.size() == 1)
+                        rename_observation(
+                          vobs->name, {},
+                          observation_name(ids, ed.pj, tn.id, tn_id, mdl_id));
+                    ++update;
+                } else {
+                    enable = false;
+                }
+            } else {
+                enable = false;
             }
         } else {
-            if (auto* vobs = get_or_add_variable_observer(ed.pj, vobs_id)) {
-                vobs_id = ed.pj.variable_observers.get_id(*vobs);
+            if (auto* vobs = ed.pj.variable_observers.try_to_get(vobs_id))
                 vobs->erase(tn_id, mdl_id);
-                tn.variable_observer_ids.erase(uid);
-            }
+
+            tn.variable_observer_ids.erase(uid);
+            ++update;
         }
     }
     ImGui::EndDisabled();
@@ -220,36 +232,43 @@ static bool show_local_simulation_plot_observers_line(
 
     if (enable) {
         const auto old_vobs_id = vobs_id;
-        if (select_variable_observer(ed.pj, vobs_id) and
-            old_vobs_id != vobs_id) {
+
+        ImGui::PushItemWidth(-1.f);
+        const auto selected = select_variable_observer(ed.pj, vobs_id);
+        ImGui::PopItemWidth();
+
+        if (selected and old_vobs_id != vobs_id) {
             auto* o = ed.pj.variable_observers.try_to_get(old_vobs_id);
             auto* n = ed.pj.variable_observers.try_to_get(vobs_id);
 
             if (o and n) {
                 const auto old_sub_id = o->find(tn_id, mdl_id);
-                auto       new_sub_id = n->push_back(tn_id, mdl_id);
+                const auto new_sub_id = n->push_back(tn_id, mdl_id);
 
-                auto& colors = n->subs.template get<color>();
-                auto& opts   = n->subs.template get<plot_type_options>();
-                auto& names  = n->subs.template get<name_str>();
+                // A full group keeps the model in its previous group.
+                if (o->exists(old_sub_id) and n->exists(new_sub_id)) {
+                    auto& colors = n->subs.template get<color>();
+                    auto& opts   = n->subs.template get<plot_type_options>();
+                    auto& names  = n->subs.template get<name_str>();
 
-                const auto& ccolors = o->subs.template get<color>();
-                const auto& copts   = o->subs.template get<plot_type_options>();
-                const auto& cnames  = o->subs.template get<name_str>();
+                    const auto& ccolors = o->subs.template get<color>();
+                    const auto& copts   = o->subs
+                                          .template get<plot_type_options>();
+                    const auto& cnames = o->subs.template get<name_str>();
 
-                colors(new_sub_id) = ccolors(old_sub_id);
-                opts(new_sub_id)   = copts(old_sub_id);
-                names(new_sub_id)  = cnames(old_sub_id);
+                    colors(new_sub_id) = ccolors(old_sub_id);
+                    opts(new_sub_id)   = copts(old_sub_id);
+                    names(new_sub_id)  = cnames(old_sub_id);
 
-                o->erase(tn_id, mdl_id);
-                tn.variable_observer_ids.set(uid, vobs_id);
+                    o->erase(tn_id, mdl_id);
+                    tn.variable_observer_ids.set(uid, vobs_id);
+                    ++update;
+                }
             }
         }
     } else {
         ImGui::TextUnformatted("-");
     }
-
-    ImGui::TableNextColumn();
 
     return update;
 }
@@ -274,6 +293,10 @@ static bool show_local_simulation_plot_observers_table(
 
             for (sz i = 0, e = tn.unique_id_to_model_id.data.size(); i < e;
                  ++i) {
+                if (not is_observable_child(
+                      ids, tn, tn.unique_id_to_model_id.data[i].id.sv()))
+                    continue;
+
                 ImGui::TableNextRow();
                 ImGui::TableNextColumn();
 
@@ -284,10 +307,8 @@ static bool show_local_simulation_plot_observers_table(
                 debug::ensure(ed.pj.sim.models.try_to_get(mdl_id));
 
                 ImGui::PushID(static_cast<int>(i));
-
-                show_local_simulation_plot_observers_line(ed, ids, tn, mdl_id,
-                                                          uid);
-
+                is_modified += show_local_simulation_plot_observers_line(
+                  ed, ids, tn, mdl_id, uid);
                 ImGui::PopID();
             }
 
