@@ -823,9 +823,8 @@ void project_external_source_editor::show(application&    app,
             }
         }
 
-        plot.read([&](const auto& vec, const auto /*version*/) noexcept {
-            if (vec.empty())
-                return;
+        if (not plot.empty()) {
+            const auto& vec = plot;
 
             ImPlot::SetNextAxesToFit();
             if (ImPlot::BeginPlot("External source preview", ImVec2(-1, -1))) {
@@ -838,7 +837,7 @@ void project_external_source_editor::show(application&    app,
 
                 ImPlot::EndPlot();
             }
-        });
+        }
 
         if ((up or old.id_sel != sel.id_sel) and
             any_equal(
@@ -1089,17 +1088,14 @@ bool project_external_source_editor::selection::is(
            id_sel == ordinal(id);
 }
 
-void project_external_source_editor::fill_plot(std::span<double> data) noexcept
+void project_external_source_editor::fill_plot(
+  std::span<const double> data) noexcept
 {
-    plot.write_only([&](auto& vec) noexcept {
-        vec.clear();
-        vec.reserve(data.size());
+    plot.clear();
+    plot.reserve(data.size());
 
-        std::transform(data.begin(),
-                       data.end(),
-                       std::back_inserter(vec),
-                       [](const auto v) { return static_cast<float>(v); });
-    });
+    std::transform(data.begin(), data.end(), std::back_inserter(plot),
+                   [](const auto v) { return static_cast<float>(v); });
 }
 
 } // namespace irt

@@ -1124,6 +1124,16 @@ bool show_select_model_box(const char*     button_label,
     return ret;
 }
 
+static void post_plot(application&                  app,
+                      const std::span<const double> values) noexcept
+{
+    auto copy = std::make_unique<vector<double>>(values.size());
+    std::ranges::copy(values, copy->begin());
+
+    app.post_to_frame(
+      [&app, v = std::move(copy)]() noexcept { app.data_ed.fill_plot(*v); });
+}
+
 void application::start_init_source(const project_id  pj_id,
                                     const u64         id,
                                     const source_type type) noexcept
@@ -1150,7 +1160,7 @@ void application::start_init_source(const project_id  pj_id,
                     if (c.init().has_error())
                         return;
 
-                    data_ed.fill_plot(std::span(c.buffer.data(), c.length));
+                    post_plot(*this, std::span(c.buffer.data(), c.length));
                 }
             } else {
                 const auto random_id = enum_cast<random_source_id>(id);
@@ -1180,7 +1190,7 @@ void application::start_init_source(const project_id  pj_id,
 
                     c.fill(std::span(buffer), src, data);
 
-                    data_ed.fill_plot(buffer);
+                    post_plot(*this, std::span(buffer));
                 }
             }
         }

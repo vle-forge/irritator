@@ -1015,11 +1015,11 @@ public:
         u64                        id_sel = 0;
     } sel;
 
-    /// Copy data into the plot shared buffer.
-    void fill_plot(std::span<double> data) noexcept;
+    /// Copies the preview of a source into the plot: main thread only.
+    void fill_plot(std::span<const double> data) noexcept;
 
 private:
-    shared_buffer<vector<float>> plot;
+    vector<float> plot;
 
     ImPlotContext* context          = nullptr;
     bool           show_file_dialog = false;
