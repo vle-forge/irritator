@@ -125,10 +125,8 @@ component_selector::result_t component_selector::combobox(
         }
 
         if (ImGui::BeginCombo(label, current_name)) {
-            const auto undef_color = app.config.vars.colors.read(
-              [&](const auto& v, const auto /*vers*/) noexcept {
-                  return to_ImVec4(v[style_color::component_undefined]);
-              });
+            const auto undef_color = to_ImVec4(
+              app.config.vars.colors[style_color::component_undefined]);
 
             ImGui::ColorButton("Undefined color",
                                undef_color,
@@ -227,10 +225,8 @@ component_selector::result_t component_selector::combobox(
         }
 
         if (ImGui::BeginCombo(label, current_name)) {
-            const auto undef_color = app.config.vars.colors.read(
-              [&](const auto& v, const auto /*vers*/) noexcept {
-                  return to_ImVec4(v[style_color::component_undefined]);
-              });
+            const auto undef_color = to_ImVec4(
+              app.config.vars.colors[style_color::component_undefined]);
 
             ImGui::ColorButton("Undefined color",
                                undef_color,

@@ -75,7 +75,7 @@ struct recorded_paths {
 
 struct variables {
     shared_buffer<recorded_paths> rec_paths;
-    shared_buffer<theme_colors>   colors;
+    theme_colors                  colors;
 
     std::atomic<i64>       text_file_viewer_max_file_size = 1024 * 1024;
     std::atomic<int>       theme                          = 0;

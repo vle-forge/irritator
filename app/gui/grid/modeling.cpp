@@ -363,11 +363,10 @@ static bool show_grid(const component_access&     ids,
         ed.zoom[1] = ImClamp(ed.zoom[1], 0.1f, 10.f);
     }
 
-    auto [outer_border, inner_border] =
-      app.config.vars.colors.read([&](const auto& colors, const auto /*v*/) {
-          return std::make_pair(to_ImU32(colors[style_color::outer_border]),
-                                to_ImU32(colors[style_color::inner_border]));
-      });
+    const auto outer_border = to_ImU32(
+      app.config.vars.colors[style_color::outer_border]);
+    const auto inner_border = to_ImU32(
+      app.config.vars.colors[style_color::inner_border]);
 
     ImVec2 canvas_p0 = ImGui::GetCursorScreenPos();
     ImVec2 canvas_sz = ImGui::GetContentRegionAvail();

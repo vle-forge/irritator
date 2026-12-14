@@ -338,13 +338,14 @@ struct generic_component_editor_data::graph {
       , gen(gen_)
       , data(data_)
     {
-        app.config.vars.colors.read(
-          [&](const auto& colors, const auto /*v*/) noexcept {
-              model_colors[0] = to_ImU32(colors[style_color::node_2]);
-              model_colors[1] = to_ImU32(colors[style_color::node_2_active]);
-              component_colors[0] = to_ImU32(colors[style_color::node]);
-              component_colors[1] = to_ImU32(colors[style_color::node_active]);
-          });
+        {
+            const auto& colors = app.config.vars.colors;
+
+            model_colors[0]     = to_ImU32(colors[style_color::node_2]);
+            model_colors[1]     = to_ImU32(colors[style_color::node_2_active]);
+            component_colors[0] = to_ImU32(colors[style_color::node]);
+            component_colors[1] = to_ImU32(colors[style_color::node_active]);
+        }
     }
 
     const editor_data::node& node(const u32 i) const noexcept

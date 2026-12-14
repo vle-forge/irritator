@@ -1135,11 +1135,12 @@ bool hsm_component_editor_data::show_graph(application& app) noexcept
     build_graph();
 
     auto g = graph{ .ed = *this, .buffer = {}, .composite_colors = {} };
-    app.config.vars.colors.read(
-      [&](const auto& colors, const auto /*v*/) noexcept {
-          g.composite_colors[0] = to_ImU32(colors[style_color::node_2]);
-          g.composite_colors[1] = to_ImU32(colors[style_color::node_2_active]);
-      });
+    {
+        const auto& colors = app.config.vars.colors;
+
+        g.composite_colors[0] = to_ImU32(colors[style_color::node_2]);
+        g.composite_colors[1] = to_ImU32(colors[style_color::node_2_active]);
+    }
 
     const auto ev = m_editor.show("hsm-graph", g);
 

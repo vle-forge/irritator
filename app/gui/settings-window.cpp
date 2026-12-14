@@ -321,7 +321,9 @@ void settings_window::apply_style(const int theme) noexcept
     ImGuiStyle* style  = &ImGui::GetStyle();
     ImVec4*     colors = style->Colors;
 
-    app.config.vars.colors.write([&](auto& cc) {
+    {
+        auto& cc = app.config.vars.colors;
+
         ccopy(colors[ImGuiCol_FrameBg])
           .alpha(1.f)
           .to(cc[style_color::background]);
@@ -364,7 +366,7 @@ void settings_window::apply_style(const int theme) noexcept
           .alpha(1.f)
           .invert_red_green()
           .to(cc[style_color::node_2_active]);
-    });
+    }
 }
 
 // theme

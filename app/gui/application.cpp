@@ -363,17 +363,13 @@ auto file_selector::combobox_ro(const file_access& fs,
 auto get_component_color(const application& app, const component_id id) noexcept
   -> color
 {
-    return app.config.vars.colors.read(
-      [&](const auto& colors, const auto /*version*/) noexcept -> color {
-          return app.mod.read(
-            [&](const auto&, const auto& ids) noexcept -> color {
-                if (ids.exists(id))
-                    return ids.component_colors[id];
+    return app.mod.read([&](const auto&, const auto& ids) noexcept -> color {
+        if (ids.exists(id))
+            return ids.component_colors[id];
 
-                const auto c = colors[style_color::component_undefined];
-                return color{ c[0], c[1], c[2], c[3] };
-            });
-      });
+        const auto c = app.config.vars.colors[style_color::component_undefined];
+        return color{ c[0], c[1], c[2], c[3] };
+    });
 }
 
 auto get_component_u32color(const application& app,
