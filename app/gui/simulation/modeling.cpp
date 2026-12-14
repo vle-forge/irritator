@@ -605,6 +605,14 @@ bool simulation_component_editor_data::display_observation_table(
     return u > 0;
 }
 
+void simulation_component_editor_data::receive_project(
+  const file_path_id       file,
+  std::unique_ptr<project> pj) noexcept
+{
+    if (pj and file == m_sim.file_id)
+        m_new_project = std::move(pj);
+}
+
 bool simulation_component_editor_data::show(component_editor& ed,
                                             const component_access& /*ids*/,
                                             component& compo) noexcept
@@ -617,8 +625,8 @@ bool simulation_component_editor_data::show(component_editor& ed,
 
     debug::ensure(compo.type == component_type::simulation);
 
-    if (auto pj_opt = m_task_project.try_take(); pj_opt.has_value()) {
-        if (not m_sim.assign(std::move(*pj_opt)))
+    if (auto pj = std::move(m_new_project)) {
+        if (not m_sim.assign(std::move(*pj)))
             return false;
 
         m_sim.file_id = m_sim.pj.project_file;
@@ -653,17 +661,33 @@ bool simulation_component_editor_data::show(component_editor& ed,
         return new_file_id;
     });
 
-    if (old_file_id != m_sim.file_id) {
-        if (m_task_project.try_request()) {
-            app.add_gui_task([&app, this, f = m_sim.file_id]() {
-                app.mod.read([&](const auto& fs, const auto& ids) noexcept {
-                    auto exp_pj = project::load(fs, ids, f);
+    // Without file, the component gets an empty project.
+    if (old_file_id != m_sim.file_id and is_undefined(m_sim.file_id))
+        m_new_project = std::make_unique<project>();
 
-                    m_task_project.fulfill(
-                      exp_pj.has_value() ? std::move(*exp_pj) : project{});
+    // Each selection loads its project: the last selected one is kept.
+    if (old_file_id != m_sim.file_id and is_defined(m_sim.file_id)) {
+        app.add_gui_task([&app, id = app.sims.get_id(*this),
+                          f = m_sim.file_id]() noexcept {
+            auto pj = app.mod.read([&](const auto& fs, const auto& ids) noexcept
+                                     -> std::unique_ptr<project> {
+                auto exp_pj = project::load(fs, ids, f);
+                if (exp_pj.has_value())
+                    return std::make_unique<project>(std::move(*exp_pj));
+
+                log(log_level::error, [&](auto& m) {
+                    format(m, "simulation-editor: fail to load project {} ({})",
+                           ordinal(f), exp_pj.error());
                 });
+                return nullptr;
             });
-        }
+
+            app.post_to_frame(
+              [&app, id, f, pj = std::move(pj)]() mutable noexcept {
+                  if (auto* ed = app.sims.try_to_get(id))
+                      ed->receive_project(f, std::move(pj));
+              });
+        });
     }
 
     ImGui::TextDisabled("Only the constant, queue, generator and QSS "

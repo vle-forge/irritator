@@ -580,6 +580,11 @@ public:
 
     bool show(component_editor&, const component_access&, component&) noexcept;
 
+    /// Frame task: receives the project of the file @a file loaded by a task,
+    /// null if it failed. Kept only if the file is still the selected one.
+    void receive_project(file_path_id             file,
+                         std::unique_ptr<project> pj) noexcept;
+
     component_id m_id = undefined<component_id>();
 
 private:
@@ -594,10 +599,8 @@ private:
 
     u64 m_version = std::numeric_limits<u64>::max();
 
-    /** Mailbox to share new project loaded from project file (.pirt) from use
-     * selection.
-     */
-    request_buffer<project> m_task_project;
+    /// The project of the selected file, loaded by a task, to assign.
+    std::unique_ptr<project> m_new_project;
 };
 
 class hsm_component_editor_data
