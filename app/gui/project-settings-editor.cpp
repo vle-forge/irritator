@@ -137,8 +137,9 @@ static bool show_registred_obseravation_path(application&    app,
     static auto show_registred_path = false;
     const auto  old_observation_dir = ed.pj.observation_dir;
 
-    if (const auto id = ed.observation_dir_request.try_take(); id.has_value())
-        ed.pj.observation_dir = *id;
+    if (is_defined(ed.new_observation_dir))
+        ed.pj.observation_dir = std::exchange(ed.new_observation_dir,
+                                              undefined<registred_path_id>());
 
     app.mod.read([&](const auto& fs, const auto&) {
         const auto* reg_dir = fs.registred_paths.try_to_get(
@@ -175,8 +176,7 @@ static bool show_registred_obseravation_path(application&    app,
     if (show_registred_path) {
         ImGui::OpenPopup("Select new output path");
         if (app.f_dialog.show_select_directory("Select new output path")) {
-            if (app.f_dialog.state == file_dialog::status::ok and
-                ed.observation_dir_request.try_request()) {
+            if (app.f_dialog.state == file_dialog::status::ok) {
                 const auto& result      = app.f_dialog.result;
                 ed.observation_dir_path = reinterpret_cast<const char*>(
                   result.u8string().c_str());
@@ -192,15 +192,17 @@ static bool show_registred_obseravation_path(application&    app,
                           return;
 
                       if (not fs.registred_paths.can_alloc(1)) {
-                          pj_ed->observation_dir_request.fail();
+                          log(log_level::error,
+                              std::string_view(
+                                "project: too many registered paths"));
                           return;
                       }
 
                       auto& reg = fs.registred_paths.alloc();
                       reg.path  = pj_ed->observation_dir_path;
                       reg.name  = pj_ed->observation_dir_name;
-                      pj_ed->observation_dir_request.fulfill(
-                        fs.registred_paths.get_id(reg));
+                      pj_ed->new_observation_dir = fs.registred_paths.get_id(
+                        reg);
                   });
             }
             show_registred_path = false;

@@ -1286,13 +1286,12 @@ public:
     std::atomic_flag save_in_progress;
     file_selector    file_select;
 
-    /// A new observation directory is registered in a task: the GUI thread
-    /// never writes the modeling. The GUI fills @c observation_dir_path and
-    /// @c observation_dir_name once @c try_request() succeeds, the task reads
-    /// them.
-    request_buffer<registred_path_id> observation_dir_request;
-    registred_path_str                observation_dir_path;
-    name_str                          observation_dir_name;
+    /// A new observation directory is registered by a posted write, too large
+    /// to carry its path and name: it reads them here and gives back the new
+    /// directory in @c new_observation_dir.
+    registred_path_str observation_dir_path;
+    name_str           observation_dir_name;
+    registred_path_id  new_observation_dir = undefined<registred_path_id>();
 };
 
 inline bool project_editor::can_edit() const noexcept
