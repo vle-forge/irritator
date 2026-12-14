@@ -20,13 +20,19 @@ u64 get_time_since_epoch() noexcept
 
 void log_history::collect() noexcept
 {
-    m_history.write([](vector<log_record>& dst) {
-        journal_registry::instance().for_each([&](thread_journal& j) {
-            log_record rec;
-            while (j.pop(rec))
-                dst.push_back(std::move(rec));
-        });
+    journal_registry::instance().for_each([&](thread_journal& j) {
+        log_record rec;
+        while (j.pop(rec))
+            m_history.push_back(std::move(rec));
     });
+
+    ++m_version;
+}
+
+void log_history::reset_history() noexcept
+{
+    m_history.clear();
+    ++m_version;
 }
 
 ordered_task_list::ordered_task_list(ordered_task_list&& other) noexcept

@@ -69,7 +69,7 @@ static void update_child_component_task(
     app.add_gui_task([&app, tab_id]() noexcept {
         if (auto* tab = app.component_ed.tabs.try_to_get(tab_id)) {
 
-            tab->uniq_component_children.write([&](auto& vec) noexcept {
+            tab->uniq_component_children.write_only([&](auto& vec) noexcept {
                 vec.clear();
 
                 app.mod.ids.read([&](const auto& ids, auto) noexcept {

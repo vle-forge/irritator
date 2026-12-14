@@ -1091,7 +1091,7 @@ bool project_external_source_editor::selection::is(
 
 void project_external_source_editor::fill_plot(std::span<double> data) noexcept
 {
-    plot.write([&](auto& vec) noexcept {
+    plot.write_only([&](auto& vec) noexcept {
         vec.clear();
         vec.reserve(data.size());
 

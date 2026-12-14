@@ -218,6 +218,12 @@ constexpr static auto clear(auto&      data,
                             const auto models,
                             const auto tns) noexcept
 {
+    data.positions.clear();
+    data.tn_rects.clear();
+    data.tn_centers.clear();
+    data.tn_factors.clear();
+    data.tn_colors.clear();
+
     data.positions.resize(models, ImVec2(0.f, 0.f));
 
     data.tn_rects.resize(tns, ImVec2(0.f, 0.f));
@@ -772,7 +778,7 @@ void flat_simulation_editor::rebuild(application&    app,
         // edition, no rebuild of the simulation.
         const auto structure = pj_ed.sim_player.player.lock_structure();
 
-        data.write([&](auto& d) {
+        data.write_only([&](auto& d) {
             // Indexed by identifiers: the capacity covers the holes.
             const auto mdls = pj_ed.pj.sim.models.capacity();
             const auto tns  = pj_ed.pj.tree_nodes.capacity();

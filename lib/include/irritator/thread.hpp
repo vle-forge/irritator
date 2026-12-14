@@ -138,58 +138,45 @@ private:
     thread_journal* m_journal;
 };
 
-/** Aggregation and diffusion journal log
+/** Aggregation journal log.
  *
- *  A single append-only shared buffer. A collector writes (periodic drain of
- * thread buffers), any number of readers read without ever blocking each other
- * or the collector.
+ * The thread journals are drained into a single history. Not thread-safe:
+ * collect(), reset_history() and read_log() must run on the same thread (the
+ * ImGui thread for the GUI).
  */
 class log_history
 {
 public:
-    using full_log_history_type = shared_buffer<
-      vector<log_record>,
-      append_only_merge_policy<vector<log_record>>>;
-
-    /** Copy log from @c thread_journal into @c global_log_history.
-     *
-     * To be called periodically: once per frame on the ImGui side, or by a
-     * dedicated thread on the CLI/cluster side.
-     */
+    /** Moves the records of every @c thread_journal into the history. To be
+     * called periodically, once per frame on the ImGui side for example. */
     void collect() noexcept;
 
-    /** Reset the @c m_history @c shared_buffer. */
-    void reset_history() { m_history.reset(); }
+    void reset_history() noexcept;
 
-    /** Copy the history log span from @c m_history into output.
+    /** Gives to @c fn the records appended since the last call.
      *
-     * Lock-free reading on the consumer side, with version tracking to only
-     * process new lines since the last call (useful to avoid re-scanning the
-     * entire log every ImGui frame).
-     *
-     * @param last_version @c shared_bbuffer version.
-     * @param last_size The cursor into the buffer.
+     * @param last_version The version read by the last call, updated.
+     * @param last_size The cursor into the history, updated.
      */
     template<typename Fn>
     void read_log(u64& last_version, u64& last_size, Fn&& fn)
     {
-        m_history.read([&](const vector<log_record>& buf,
-                           std::uint64_t             ver) noexcept {
-            if (ver == last_version)
-                return;
+        if (m_version == last_version)
+            return;
 
-            if (last_size > buf.size())
-                last_size = 0;
+        if (last_size > m_history.size())
+            last_size = 0;
 
-            fn(std::span<const log_record>(buf.begin() + last_size, buf.end()));
+        fn(std::span<const log_record>(m_history.begin() + last_size,
+                                       m_history.end()));
 
-            last_version = ver;
-            last_size    = buf.size();
-        });
+        last_version = m_version;
+        last_size    = m_history.size();
     }
 
 private:
-    full_log_history_type m_history;
+    vector<log_record> m_history;
+    u64                m_version = 0;
 };
 
 /* * * * *

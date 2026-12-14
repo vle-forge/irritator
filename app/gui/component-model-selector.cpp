@@ -186,20 +186,18 @@ component_model_selector::combobox(const char*    label,
 {
     std::optional<access> ret;
 
-    data.read([&](const auto& data, const auto /*version*/) noexcept {
-        debug::ensure(data.components.size() == data.names.size());
-        debug::ensure(std::cmp_less(component_selected, data.names.size()));
+    debug::ensure(data.components.size() == data.names.size());
+    debug::ensure(std::cmp_less(component_selected, data.names.size()));
 
-        component_comboxbox(label, data);
-        if (is_defined(compo_id)) {
-            observable_model_treenode(pj, data);
-            if (is_defined(tn_id) and is_defined(mdl_id))
-                ret = component_model_selector::access{ .parent_id = parent_id,
-                                                        .compo_id  = compo_id,
-                                                        .tn_id     = tn_id,
-                                                        .mdl_id    = mdl_id };
-        }
-    });
+    component_comboxbox(label, data);
+    if (is_defined(compo_id)) {
+        observable_model_treenode(pj, data);
+        if (is_defined(tn_id) and is_defined(mdl_id))
+            ret = component_model_selector::access{ .parent_id = parent_id,
+                                                    .compo_id  = compo_id,
+                                                    .tn_id     = tn_id,
+                                                    .mdl_id    = mdl_id };
+    }
 
     return ret;
 }
@@ -210,44 +208,38 @@ void component_model_selector::update(const project&     pj,
                                       const tree_node_id tn_id_,
                                       const model_id     mdl_id_) noexcept
 {
-    data.write([&](auto& data) noexcept {
-        auto& app = container_of(this, &application::component_model_sel);
+    auto& app = container_of(this, &application::component_model_sel);
 
+    component_selected = -1;
+    parent_id          = parent_id_;
+    compo_id           = compo_id_;
+    tn_id              = tn_id_;
+    mdl_id             = mdl_id_;
+
+    debug::ensure(pj.tree_nodes.try_to_get(parent_id));
+
+    if (not update_lists(app, pj, parent_id, data.stack_tree_nodes,
+                         data.components, data.names)) {
         component_selected = -1;
-        parent_id          = parent_id_;
-        compo_id           = compo_id_;
-        tn_id              = tn_id_;
-        mdl_id             = mdl_id_;
+        parent_id          = undefined<tree_node_id>();
+        compo_id           = undefined<component_id>();
+        tn_id              = undefined<tree_node_id>();
+        mdl_id             = undefined<model_id>();
 
-        debug::ensure(pj.tree_nodes.try_to_get(parent_id));
+        using namespace std::string_view_literals;
 
-        if (not update_lists(app,
-                             pj,
-                             parent_id,
-                             data.stack_tree_nodes,
-                             data.components,
-                             data.names)) {
-            component_selected = -1;
-            parent_id          = undefined<tree_node_id>();
-            compo_id           = undefined<component_id>();
-            tn_id              = undefined<tree_node_id>();
-            mdl_id             = undefined<model_id>();
-
-            using namespace std::string_view_literals;
-
-            log(log_level::error,
-                "component-model-selector: fail to update component list"sv);
-        } else {
-            component_selected = -1;
-            for (sz i = 0, e = data.components.size(); i != e; ++i) {
-                if (data.components[i].second == compo_id &&
-                    data.components[i].first == tn_id) {
-                    component_selected = static_cast<int>(i);
-                    break;
-                }
+        log(log_level::error,
+            "component-model-selector: fail to update component list"sv);
+    } else {
+        component_selected = -1;
+        for (sz i = 0, e = data.components.size(); i != e; ++i) {
+            if (data.components[i].second == compo_id &&
+                data.components[i].first == tn_id) {
+                component_selected = static_cast<int>(i);
+                break;
             }
         }
-    });
+    }
 }
 
 } // namespace irt

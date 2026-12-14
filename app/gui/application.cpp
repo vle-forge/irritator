@@ -1153,7 +1153,7 @@ window_status text_file_viewer::show(application& app,
     }
 
     if (auto vec = content_request.try_take(); vec.has_value()) {
-        content.write([&](auto& buffer) noexcept { buffer = std::move(*vec); });
+        content = std::move(*vec);
     }
 
     app.mod.files.read([&](const auto& fs, auto) noexcept {
@@ -1161,10 +1161,8 @@ window_status text_file_viewer::show(application& app,
             ImGui::TextFormat("File name: {}", f->path.sv());
         }
 
-        content.read([&](const auto& buffer, auto /*vers*/) noexcept {
-            ImGui::TextWrapped("%.*s", static_cast<int>(buffer.size()),
-                               buffer.data());
-        });
+        ImGui::TextWrapped("%.*s", static_cast<int>(content.size()),
+                           content.data());
     });
 
     ImGui::End();

@@ -232,8 +232,7 @@ public:
     text_file_viewer() noexcept = default;
 
     /** Display the content of a text file into a ImGui::BeginChild() /
-     * ImGui::EndChild() widget. The content of the @c shared_buffer is
-     * displayed. */
+     * ImGui::EndChild() widget. */
     window_status show(application& app, const char* title) noexcept;
 
     /** The content is read from the file system using the @c fs file access and
@@ -248,7 +247,7 @@ private:
     file_path_id file_id = undefined<file_path_id>();
 
     request_buffer<vector<char>> content_request;
-    shared_buffer<vector<char>>  content;
+    vector<char>                 content;
 
     bool is_dock_init = false;
 };
@@ -908,8 +907,6 @@ private:
         vector<ImVec2> tn_centers; ///< @c (x,y) center position per tree-node
         vector<ImVec2> tn_factors; ///< @c (fx,fy) coefficient to adjust pos
         vector<ImU32>  tn_colors;  ///< @c (color) per tree-node
-
-        vector<ImVec2> cache_positions;
     };
 
     /// A model of the simulation, the color of its tree node and what the view
@@ -1617,8 +1614,7 @@ public:
     component_model_selector() noexcept = default;
 
     /** Display a @c ImGui::ComboBox and a @c ImGui::TreeNode for the hierarchy
-     * of @c tree_node given in update function. This function can lock the
-     * mutex if an update is in progress.
+     * of @c tree_node given in update function.
      *
      * @param label The @a ImGui::ComboBox label.
      * @param pj The project to use to build the combobox.
@@ -1642,7 +1638,7 @@ private:
         vector<tree_node*>                            stack_tree_nodes;
     };
 
-    shared_buffer<data_type> data;
+    data_type data;
 
     tree_node_id parent_id = undefined<tree_node_id>();
     tree_node_id tn_id     = undefined<tree_node_id>();
