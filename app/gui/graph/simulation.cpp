@@ -31,7 +31,17 @@ bool show_local_observers(application&            app,
     const auto can_alloc =
       ed.pj.graph_observers.can_alloc(1) or ed.pj.graph_observers.grow<3, 2>(8);
 
-    if (ImGui::BeginTable("Graph observers", 6)) {
+    if (ImGui::BeginTable("Graph observers", 7)) {
+        ImGui::TableSetupColumn("name");
+        ImGui::TableSetupColumn("scale");
+        ImGui::TableSetupColumn("colors");
+        ImGui::TableSetupColumn("hide unobserved",
+                                ImGuiTableColumnFlags_WidthFixed);
+        ImGui::TableSetupColumn("time-step");
+        ImGui::TableSetupColumn("model");
+        ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed);
+        ImGui::TableHeadersRow();
+
         tn.graph_observer_ids.erase_if([&](const auto id) {
             return ed.pj.graph_observers.try_to_get(id) == nullptr;
         });
@@ -67,8 +77,9 @@ bool show_local_observers(application&            app,
                 graph.color_map =
                   (graph.color_map + 1) % ImPlot::GetColormapCount();
             }
-            ImGui::SameLine();
-            if (ImGui::Checkbox("hide unobserved", &graph.hide_unobserved))
+
+            ImGui::TableNextColumn();
+            if (ImGui::Checkbox("##hide-unobserved", &graph.hide_unobserved))
                 is_modified = true;
             ImGui::SetItemTooltip("Hide the nodes without observer");
 

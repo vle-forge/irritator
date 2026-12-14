@@ -192,10 +192,10 @@ void graph_editor::project(const graph& g) noexcept
     }
 }
 
-bool graph_editor::show_canvas(application&          app,
-                               const graph&          g,
-                               const graph_observer* obs,
-                               const bool            can_clone) noexcept
+bool graph_editor::show_canvas(application&    app,
+                               const graph&    g,
+                               graph_observer* obs,
+                               const bool      can_clone) noexcept
 {
     const auto* hide = obs and obs->hide_unobserved ? obs : nullptr;
 
@@ -263,6 +263,9 @@ bool graph_editor::show_canvas(application&          app,
         }
 
         ImGui::MenuItem("Show minimap", "", &m_editor.show_minimap);
+
+        if (obs)
+            ImGui::MenuItem("Hide unobserved nodes", "", &obs->hide_unobserved);
 
         if (can_clone and ImGui::MenuItem("Clone display"))
             clone = true;

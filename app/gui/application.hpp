@@ -457,10 +457,10 @@ private:
     void project(const graph& g) noexcept;
 
     /** @return true if the user asks to clone the display in a window. */
-    bool show_canvas(application&          app,
-                     const graph&          g,
-                     const graph_observer* obs,
-                     bool                  can_clone) noexcept;
+    bool show_canvas(application&    app,
+                     const graph&    g,
+                     graph_observer* obs,
+                     bool            can_clone) noexcept;
 
     void clone(application&    app,
                project_editor& ed,
