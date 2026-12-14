@@ -916,11 +916,13 @@ void graph_component_editor_data::read(application& app,
 void graph_component_editor_data::write(application& app,
                                         component&   compo) noexcept
 {
-    auto c_ptr = std::make_unique<component>(std::move(compo));
-    auto g_ptr = std::make_unique<graph_component>(std::move(m_graph));
+    auto c_ptr = std::make_unique<component>(compo);
+    auto g_ptr = std::make_unique<graph_component>(m_graph);
 
-    // m_graph is moved: the next read copies the component again.
-    m_version = std::numeric_limits<u64>::max();
+    // The editor keeps its copy until the write is applied: the reads skip the
+    // modeling until its version changes, and the first change applies this
+    // write (the main thread applies all the posted writes at once).
+    m_version = app.mod.version();
 
     app.post_modeling_write([c = std::move(c_ptr), g = std::move(g_ptr),
                              id = m_id](auto&, auto& ids) {
