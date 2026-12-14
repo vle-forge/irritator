@@ -81,12 +81,15 @@ static void build_grid_observer(grid_observer&  grid_obs,
 
             if (const auto w_opt = get_row_column(child->unique_id.sv());
                 w_opt.has_value()) {
-                const auto& w = *w_opt;
-                debug::ensure(grid_compo.is_coord_valid(w.first, w.second));
-                const auto index = grid_compo.pos(w.first, w.second);
+                // The tree of the project may come from a larger grid.
+                const auto [row, col] = *w_opt;
+                if (row < 0 or col < 0 or row >= grid_compo.row() or
+                    col >= grid_compo.column())
+                    continue;
 
-                debug::ensure(0 <= index);
-                debug::ensure(std::cmp_less(index, grid_obs.observers.size()));
+                const auto index = grid_compo.pos(row, col);
+                if (std::cmp_greater_equal(index, grid_obs.observers.size()))
+                    continue;
 
                 grid_obs.observers[index] =
                   init_or_reuse_observer(pj, *mdl, grid_obs.timestep);

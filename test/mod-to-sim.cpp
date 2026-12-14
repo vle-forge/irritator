@@ -1658,6 +1658,20 @@ int main()
         const auto [fixed_lo, fixed_hi] = grid.color_range();
         expect(eq(fixed_lo, static_cast<irt::real>(grid.scale_min)) and
                eq(fixed_hi, static_cast<irt::real>(grid.scale_max)));
+
+        // A grid reduced after the build of the project: the cells out of
+        // the new grid are ignored.
+        mod.write([&](auto&, auto& ids) {
+            ids.grid_components.get(ids.components[grid_id].id.grid_id)
+              .resize(2, 2, cell_id);
+        });
+
+        expect(mod.read([&](const auto&, const auto& ids) {
+            return grid.init(pj, ids).has_value();
+        }));
+        expect(eq(grid.observers.ssize(), 4));
+        for (const auto obs_id : grid.observers)
+            expect(pj.sim.observers.exists(obs_id));
     };
 
     "project-unique-id-path"_test = [] {
