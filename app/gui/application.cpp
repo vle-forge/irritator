@@ -1186,10 +1186,6 @@ window_status text_file_viewer::show(application& app,
                        : window_status::request_close;
     }
 
-    if (auto vec = content_request.try_take(); vec.has_value()) {
-        content = std::move(*vec);
-    }
-
     app.mod.read([&](const auto& fs, const auto&) noexcept {
         if (const auto* f = fs.file_paths.try_to_get(file_id))
             ImGui::TextFormat("File name: {}", f->path.sv());
@@ -1203,70 +1199,77 @@ window_status text_file_viewer::show(application& app,
     return is_open ? window_status::keep_open : window_status::request_close;
 }
 
+static std::unique_ptr<vector<char>> read_text_file(
+  application&       app,
+  const file_path_id file_id) noexcept
+{
+    const auto filename = app.mod.read(
+      [&](const auto& fs, const auto&) noexcept {
+          return make_file(fs, file_id);
+      });
+
+    if (not filename.has_value()) {
+        log(log_level::error,
+            [&](auto& msg) { msg = "text-file: Fail to create file name"; });
+        return nullptr;
+    }
+
+    auto file_size = std::uintmax_t{};
+
+    try {
+        auto       ec = std::error_code{};
+        const auto sv = filename->sv();
+
+        file_size = std::filesystem::file_size(sv, ec);
+
+        if (ec) {
+            log(log_level::error, [&](auto& msg) {
+                format(msg, "text-file: {} access error", filename->sv());
+            });
+            return nullptr;
+        }
+    } catch (...) {
+    }
+
+    auto file = file::open(
+      *filename, file_mode{ file_open_options::read, file_open_options::text });
+
+    if (file.has_error()) {
+        log(log_level::error, [&](auto& msg) {
+            format(msg, "text-file: fail to open file {} (part: {} {})",
+                   filename->sv(), ordinal(file.error().cat()),
+                   file.error().value());
+        });
+        return nullptr;
+    }
+
+    const auto limit = app.config.vars.text_file_viewer_max_file_size.load();
+
+    if (std::cmp_greater(file_size, limit)) {
+        log(log_level::error, [&](auto& msg) {
+            format(msg, "text-file: file {} is too big to be loaded ({} bytes)",
+                   filename->sv(), file_size);
+        });
+
+        return nullptr;
+    }
+
+    return std::make_unique<vector<char>>(file->read_entire_file());
+}
+
 void text_file_viewer::update(application&       app,
                               const file_path_id file_id_) noexcept
 {
-    app.add_gui_task([&, file_id_]() noexcept {
-        const auto filename = app.mod.read(
-          [&](const auto& fs, const auto&) noexcept {
-              return make_file(fs, file_id_);
-          });
+    file_id = file_id_;
 
-        if (not filename.has_value()) {
-            log(log_level::error, [&](auto& msg) {
-                msg = "text-file: Fail to create file name";
-            });
-            return;
-        }
-
-        auto file_size = std::uintmax_t{};
-
-        try {
-            auto       ec = std::error_code{};
-            const auto sv = filename->sv();
-
-            file_size = std::filesystem::file_size(sv, ec);
-
-            if (ec) {
-                log(log_level::error, [&](auto& msg) {
-                    format(msg, "text-file: {} access error", filename->sv());
-                });
-                return;
-            }
-        } catch (...) {
-        }
-
-        auto file = file::open(*filename, file_mode{ file_open_options::read,
-                                                     file_open_options::text });
-
-        if (file.has_error()) {
-            log(log_level::error, [&](auto& msg) {
-                format(msg, "text-file: fail to open file {} (part: {} {})",
-                       filename->sv(), ordinal(file.error().cat()),
-                       file.error().value());
-            });
-            return;
-        }
-
-        const auto limit = app.config.vars.text_file_viewer_max_file_size
-                             .load();
-
-        if (std::cmp_greater(file_size, limit)) {
-            log(log_level::error, [&](auto& msg) {
-                format(msg,
-                       "text-file: file {} is too big to be loaded ({} bytes)",
-                       filename->sv(), file_size);
-            });
-
-            return;
-        }
-
-        auto content = file->read_entire_file();
-
-        if (content_request.try_request()) {
-            content_request.fulfill(std::move(content));
-            file_id = file_id_;
-        }
+    app.add_gui_task([&app, viewer_id = app.file_viewers.get_id(*this),
+                      file_id_]() noexcept {
+        app.post_to_frame([&app, viewer_id, file_id_,
+                           content = read_text_file(app, file_id_)]() noexcept {
+            auto* viewer = app.file_viewers.try_to_get(viewer_id);
+            if (viewer and content and viewer->file_id == file_id_)
+                viewer->content = std::move(*content);
+        });
     });
 }
 

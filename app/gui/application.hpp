@@ -248,8 +248,7 @@ public:
 private:
     file_path_id file_id = undefined<file_path_id>();
 
-    request_buffer<vector<char>> content_request;
-    vector<char>                 content;
+    vector<char> content;
 
     bool is_dock_init = false;
 };
