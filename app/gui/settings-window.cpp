@@ -66,7 +66,13 @@ void settings_window::show() noexcept
         ImGui::TableSetupColumn("Delete", ImGuiTableColumnFlags_WidthFixed);
         ImGui::TableHeadersRow();
 
-        auto to_delete = undefined<recorded_path_id>();
+        // Applied after the read: a write inside it would pin one more slot
+        // of the buffer.
+        auto                     to_delete     = undefined<recorded_path_id>();
+        auto                     renamed       = undefined<recorded_path_id>();
+        auto                     reprioritized = undefined<recorded_path_id>();
+        recorded_paths::name_str new_name;
+        i8                       new_priority = 0;
 
         app.config.vars.rec_paths.read(
           [&](const auto& conf, const auto /*vers*/) {
@@ -94,20 +100,8 @@ void settings_window::show() noexcept
                   if (ImGui::InputSmallString(
                         "##reg-name", name,
                         ImGuiInputTextFlags_EnterReturnsTrue)) {
-                      if (new_name.try_request())
-                          new_name.fulfill(std::move(name));
-
-                      app.add_gui_task([&app, id, this]() {
-                          if (auto ret = new_name.try_take()) {
-                              app.config.vars.rec_paths.write([&](auto& conf) {
-                                  if (conf.recs.exists(id)) {
-                                      conf.recs
-                                        .template get<recorded_paths::name_str>(
-                                          id) = *ret;
-                                  }
-                              });
-                          }
-                      });
+                      renamed  = id;
+                      new_name = name;
 
                       need_restart = true;
                       ++changes;
@@ -122,13 +116,8 @@ void settings_window::show() noexcept
 
                   if (ImGui::SliderScalar("##input", ImGuiDataType_S8,
                                           &priority, &p_min, &p_max)) {
-                      app.add_gui_task([&app, id, priority]() {
-                          app.config.vars.rec_paths.write([&](auto& conf) {
-                              if (conf.recs.exists(id)) {
-                                  conf.recs.template get<i8>(id) = priority;
-                              }
-                          });
-                      });
+                      reprioritized = id;
+                      new_priority  = priority;
 
                       need_restart = true;
                       ++changes;
@@ -147,22 +136,23 @@ void settings_window::show() noexcept
               }
           });
 
-        if (is_defined(to_delete)) {
-            app.add_gui_task([&app, to_delete]() {
-                app.config.vars.rec_paths.write([&](auto& conf) {
-                    if (conf.recs.exists(to_delete)) {
-                        conf.recs.free(to_delete);
-                    }
-                });
+        if (is_defined(to_delete) or is_defined(renamed) or
+            is_defined(reprioritized)) {
+            app.config.vars.rec_paths.write([&](auto& conf) noexcept {
+                if (is_defined(renamed) and conf.recs.exists(renamed))
+                    conf.recs.template get<recorded_paths::name_str>(
+                      renamed) = new_name;
+
+                if (is_defined(reprioritized) and
+                    conf.recs.exists(reprioritized))
+                    conf.recs.template get<i8>(reprioritized) = new_priority;
+
+                if (is_defined(to_delete) and conf.recs.exists(to_delete))
+                    conf.recs.free(to_delete);
             });
         }
 
         ImGui::EndTable();
-    }
-
-    if (is_defined(new_reg_dir_id.load())) {
-        choose_new_dir = true;
-        new_dir_id     = new_reg_dir_id;
     }
 
     if (choose_new_dir) {
@@ -171,26 +161,20 @@ void settings_window::show() noexcept
         ImGui::OpenPopup(title);
         if (app.f_dialog.show_select_directory(title)) {
             if (app.f_dialog.state == file_dialog::status::ok) {
-                app.add_gui_task([&app, id = new_dir_id]() {
-                    app.config.vars.rec_paths.write([&](auto& fs) {
-                        if (fs.recs.exists(id)) {
-                            const auto  u8    = app.f_dialog.result.u8string();
-                            const auto* u8ptr = u8.c_str();
-                            const auto* ptr   = reinterpret_cast<const char*>(
-                              u8ptr);
-                            const auto len = u8.size();
+                app.config.vars.rec_paths.write([&](auto& conf) noexcept {
+                    if (conf.recs.exists(new_dir_id)) {
+                        const auto  u8  = app.f_dialog.result.u8string();
+                        const auto* ptr = reinterpret_cast<const char*>(
+                          u8.c_str());
 
-                            fs.recs.template get<path>(id) = std::string_view(
-                              ptr, len);
-                        }
-                    });
+                        conf.recs.template get<path>(
+                          new_dir_id) = std::string_view(ptr, u8.size());
+                    }
                 });
             } else if (app.f_dialog.state == file_dialog::status::cancel) {
-                app.add_gui_task([&app, id = new_dir_id]() {
-                    app.config.vars.rec_paths.write([&](auto& fs) {
-                        if (fs.recs.exists(id))
-                            fs.recs.free(id);
-                    });
+                app.config.vars.rec_paths.write([&](auto& conf) noexcept {
+                    if (conf.recs.exists(new_dir_id))
+                        conf.recs.free(new_dir_id);
                 });
             } else {
                 irt::debug::breakpoint();
@@ -202,16 +186,15 @@ void settings_window::show() noexcept
             app.f_dialog.clear();
         }
     } else if (ImGui::Button("Add new path")) {
-        app.add_gui_task([&]() {
-            app.config.vars.rec_paths.write([&](auto& fs) {
-                if (fs.recs.can_alloc(1) or fs.recs.template grow<3, 2>(1)) {
-                    auto id = fs.recs.alloc_id();
-                    fs.recs.template get<path>(id).clear();
-                    fs.recs.template get<recorded_paths::name_str>(id).clear();
-                    fs.recs.template get<i8>(id) = 0;
-                    new_reg_dir_id               = id;
-                }
-            });
+        app.config.vars.rec_paths.write([&](auto& conf) noexcept {
+            if (conf.recs.can_alloc(1) or conf.recs.template grow<3, 2>(1)) {
+                const auto id = conf.recs.alloc_id();
+                conf.recs.template get<path>(id).clear();
+                conf.recs.template get<recorded_paths::name_str>(id).clear();
+                conf.recs.template get<i8>(id) = 0;
+                new_dir_id                     = id;
+                choose_new_dir                 = true;
+            }
         });
     }
 
