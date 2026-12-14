@@ -544,15 +544,27 @@ auto file_access::find_file(const std::string_view  reg,
                                       file);
     };
 
-    if (const auto reg_id = find_registred_path_by_name(reg);
-        is_defined(reg_id))
-        return find_in(reg_id);
+    // A named registry without the file falls back to the other registries:
+    // the directory may have moved to another registry.
+    const auto named = find_registred_path_by_name(reg);
+    if (is_defined(named)) {
+        if (const auto id = find_in(named); is_defined(id))
+            return id;
 
-    if (const auto id = find_in(from); is_defined(id))
-        return id;
+        log(log_level::warning, [&](auto& m) noexcept {
+            format(m,
+                   "modeling: {}/{} is not in the registry {}, searched in "
+                   "the others",
+                   dir, file, reg);
+        });
+    }
+
+    if (from != named)
+        if (const auto id = find_in(from); is_defined(id))
+            return id;
 
     for (const auto r_id : recorded_paths)
-        if (r_id != from)
+        if (r_id != from and r_id != named)
             if (const auto id = find_in(r_id); is_defined(id))
                 return id;
 

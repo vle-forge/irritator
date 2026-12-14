@@ -697,39 +697,22 @@ void application::free_project_window(const project_id pj_id) noexcept
 
 bool application::init() noexcept
 {
-    {
-        const auto& conf = config.vars.rec_paths;
+    mod.write([&](auto& fs, auto&) {
+        if (register_recorded_paths(fs, config.vars.rec_paths) !=
+            static_cast<int>(config.vars.rec_paths.recs.size()))
+            log(log_level::error, [](auto& msg) noexcept {
+                format(msg, "fail to register all the recorded paths");
+            });
 
-        const auto& paths = conf.recs.template get<path>();
-        const auto& names = conf.recs.template get<recorded_paths::name_str>();
-        const auto& priorities = conf.recs.template get<i8>();
+        for (const auto r_id : fs.recorded_paths) {
+            const auto& reg = fs.registred_paths.get(r_id);
 
-        // alloc_registred() keeps the recorded paths sorted by priority: the
-        // order of the searches in the registered paths.
-        mod.write([&](auto& fs, auto&) {
-            for (const auto id : conf.recs) {
-                const auto idx    = get_index(id);
-                const auto reg_id = fs.alloc_registred(names[idx].sv(),
-                                                       priorities[idx]);
-                auto*      reg    = fs.registred_paths.try_to_get(reg_id);
-
-                if (not reg) {
-                    log(log_level::error, [&](auto& msg) noexcept {
-                        format(msg, "fail to register the path `{}'",
-                               paths[idx].sv());
-                    });
-                    continue;
-                }
-
-                reg->path = paths[idx].sv();
-
-                log(log_level::info, [reg](auto& msg) noexcept {
-                    format(msg, "{} registred as path `{}' priority: {}",
-                           reg->name.sv(), reg->path.sv(), reg->priority);
-                });
-            }
-        });
-    }
+            log(log_level::info, [&reg](auto& msg) noexcept {
+                format(msg, "{} registred as path `{}' priority: {}",
+                       reg.name.sv(), reg.path.sv(), reg.priority);
+            });
+        }
+    });
 
     if (auto ret = mod.fill_components(); ret.has_error()) {
         log(log_level::warning, [&](auto& msg) noexcept {

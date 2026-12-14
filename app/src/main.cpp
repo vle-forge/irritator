@@ -6,6 +6,7 @@
 #include <irritator/core.hpp>
 #include <irritator/format.hpp>
 #include <irritator/global.hpp>
+#include <irritator/modeling-helpers.hpp>
 #include <irritator/modeling.hpp>
 #include <irritator/simulation-player.hpp>
 
@@ -84,7 +85,6 @@ enum class ec : irt::u8 {
     registred_path_empty,
     unknown_option,
     bad_real,
-    bad_dir,
     project_init_error,
     modeling_init_error,
     simulation_init_error,
@@ -100,7 +100,6 @@ static constexpr report_parameter report_parameters[] = {
     { "not global path\n", 0 },
     { "unknown option {}\n", 1 },
     { "parameter `{}' is not a real\n", 1 },
-    { "directory `{}' can not be read\n", 1 },
     { "project init error: {}\n", 1 },
     { "modeling init error: {}\n", 1 },
     { "simulation init error: {}\n", 1 },
@@ -200,12 +199,17 @@ public:
     main_parameters(int ac, const char* av[])
       : task_mgr(
           irt::task_manager_options{ .list_count = 1, .worker_count = 0 })
+      , config(irt::get_config_home(false))
       , args{ av + 1, static_cast<std::size_t>(ac - 1) }
     {
         task_mgr.start();
 
         mod.write([&](auto& fs, auto&) noexcept {
-            registred_path_add(fs);
+            // The registries of the GUI: a component found by the GUI is the
+            // one found here.
+            if (irt::register_recorded_paths(fs, config.vars.rec_paths) == 0)
+                warning<ec::registred_path_empty>();
+
             fs.browse_registreds();
         });
 
@@ -312,56 +316,6 @@ private:
         irt_check(pj.simulation_init(mod));
 
         return run();
-    }
-
-    /** Try to add a new global path in @c modeling. This function only test if
-     * the directory exists in the filesystem.
-     * @return 1 if the function succeded, 0 otherwise.
-     */
-    int registred_path_add(const irt::path&       path,
-                           const std::string_view name,
-                           irt::file_access&      fs) noexcept
-    {
-        const auto std_path = path.to_std_path();
-        auto       ec       = std::error_code{};
-
-        if (std::filesystem::exists(std_path, ec) and ec == std::errc{}) {
-            if (std::filesystem::is_directory(std_path, ec) and
-                ec == std::errc{}) {
-                auto&      dir    = fs.registred_paths.alloc();
-                const auto dir_id = fs.registred_paths.get_id(dir);
-                dir.name          = name;
-                dir.path          = path.sv();
-                fs.recorded_paths.emplace_back(dir_id);
-                return 1;
-            }
-        }
-
-        warning<ec::bad_dir>(path.sv());
-        return 0;
-    }
-
-    /** Try to add generic global paths in @c c modeling: from the system, from
-     * the prefix system and from the user.
-     *
-     * @return @c status_type::status_registred_path_empty if all path does not
-     * exists.
-     */
-    int registred_path_add(irt::file_access& fs) noexcept
-    {
-        int i = 0;
-
-        if (auto path = irt::get_system_component_dir(); path)
-            i += registred_path_add(*path, "System directory", fs);
-        if (auto path = irt::get_system_prefix_component_dir(); path)
-            i += registred_path_add(*path, "System prefix directory", fs);
-        if (auto path = irt::get_default_user_component_dir(); path)
-            i += registred_path_add(*path, "User directory", fs);
-
-        if (i == 0)
-            warning<ec::registred_path_empty>();
-
-        return i;
     }
 
     void load_next_token() noexcept

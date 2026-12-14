@@ -4,6 +4,8 @@
 
 #include <irritator/archiver.hpp>
 #include <irritator/dot-parser.hpp>
+#include <irritator/global.hpp>
+#include <irritator/modeling-helpers.hpp>
 #include <irritator/modeling.hpp>
 
 #include <boost/ut.hpp>
@@ -136,6 +138,68 @@ int main()
             expect(fs.recorded_paths[1] == mid_1);
             expect(fs.recorded_paths[2] == mid_2);
             expect(fs.recorded_paths[3] == low);
+        });
+    };
+
+    "find-file-follows-the-priority"_test = [] {
+        irt::modeling mod;
+
+        mod.write([&](auto& fs, auto&) {
+            const auto make = [&](const std::string_view name, const int prio) {
+                const auto reg = fs.alloc_registred(name, prio);
+                fs.registred_paths.get(reg).path = name;
+                const auto d                     = fs.alloc_dir(reg, "leaf");
+                return fs.alloc_file(d, "cell.irt",
+                                     irt::file_type::component_file);
+            };
+
+            const auto low   = make("low", 0);
+            const auto high  = make("high", 10);
+            const auto empty = fs.alloc_registred("empty", 20);
+            fs.alloc_dir(empty, "leaf");
+
+            expect(fs.find_file("", "leaf", "cell.irt") == high);
+            expect(fs.find_file("low", "leaf", "cell.irt") == low);
+            expect(fs.find_file("", "leaf", "cell.irt", fs.registry_of(low)) ==
+                   low);
+
+            // A named registry without the file falls back to the priority.
+            expect(fs.find_file("empty", "leaf", "cell.irt") == high);
+            expect(fs.find_file("empty", "leaf", "cell.irt",
+                                fs.registry_of(low)) == low);
+        });
+    };
+
+    "register-the-recorded-paths-by-priority"_test = [] {
+        irt::recorded_paths paths;
+        expect(fatal(paths.recs.reserve(3)));
+
+        const auto add = [&](const std::string_view name, const irt::i8 prio) {
+            const auto id                 = paths.recs.alloc_id();
+            paths.recs.get<irt::path>(id) = name;
+            paths.recs.get<irt::recorded_paths::name_str>(id) = name;
+            paths.recs.get<irt::i8>(id)                       = prio;
+        };
+
+        add("user", 0);
+        add("p-system", 10);
+        add("system", 20);
+
+        irt::modeling mod;
+        mod.write([&](auto& fs, auto&) {
+            expect(eq(irt::register_recorded_paths(fs, paths), 3));
+            expect(fatal(fs.recorded_paths.size() == 3u));
+
+            const auto name = [&](const int i) {
+                return fs.registred_paths.get(fs.recorded_paths[i]).name.sv();
+            };
+            const auto dir = [&](const int i) {
+                return fs.registred_paths.get(fs.recorded_paths[i]).path.sv();
+            };
+
+            expect(name(0) == "system"sv and dir(0) == "system"sv);
+            expect(name(1) == "p-system"sv and dir(1) == "p-system"sv);
+            expect(name(2) == "user"sv and dir(2) == "user"sv);
         });
     };
 

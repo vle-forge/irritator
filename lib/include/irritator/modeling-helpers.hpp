@@ -8,6 +8,7 @@
 #include <irritator/core.hpp>
 #include <irritator/file.hpp>
 #include <irritator/format.hpp>
+#include <irritator/global.hpp>
 #include <irritator/helpers.hpp>
 #include <irritator/modeling.hpp>
 
@@ -209,6 +210,13 @@ void for_each_model(const simulation& sim,
                         *mdl);
     }
 }
+
+/// Registers the recorded paths of the configuration in @a fs, sorted by
+/// priority: the GUI and the command line search the components in the same
+/// registries, in the same order.
+/// @return The number of registered paths.
+int register_recorded_paths(file_access&          fs,
+                            const recorded_paths& paths) noexcept;
 
 /// Registers the directory @a dir under the name @a name and creates it on
 /// the disk.

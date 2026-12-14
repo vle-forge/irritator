@@ -17,6 +17,26 @@ static bool is_directory(const path& p) noexcept
     return std::filesystem::is_directory(p.to_std_path(), ec);
 }
 
+int register_recorded_paths(file_access&          fs,
+                            const recorded_paths& paths) noexcept
+{
+    const auto& dirs       = paths.recs.get<path>();
+    const auto& names      = paths.recs.get<recorded_paths::name_str>();
+    const auto& priorities = paths.recs.get<i8>();
+
+    int registered = 0;
+    for (const auto id : paths.recs) {
+        const auto reg_id = fs.alloc_registred(names[id].sv(), priorities[id]);
+
+        if (auto* reg = fs.registred_paths.try_to_get(reg_id)) {
+            reg->path = dirs[id].sv();
+            ++registered;
+        }
+    }
+
+    return registered;
+}
+
 expected<registred_path_id> make_registred_dir(
   modeling&              mod,
   const std::string_view name,
