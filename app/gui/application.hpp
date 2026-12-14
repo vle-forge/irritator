@@ -1712,6 +1712,14 @@ public:
     template<typename Fn>
     void post_modeling_write(Fn&& fn) noexcept;
 
+    using frame_task = lambda_function<void(), 64>;
+
+    /// A task gives its result to the main thread: `fn()` runs at the start
+    /// of a next frame. It finds its window by identifier, never by pointer:
+    /// the window may be closed meanwhile.
+    template<typename Fn>
+    void post_to_frame(Fn&& fn) noexcept;
+
     data_array<project_editor, project_id>            pjs;
     data_array<text_file_viewer, text_file_viewer_id> file_viewers;
 
@@ -1799,6 +1807,14 @@ private:
     vector<modeling_write> m_main_writes;
     vector<modeling_write> m_task_writes;
     std::mutex             m_task_writes_mutex;
+
+    // Runs the posted frame tasks, without waiting: a frame keeps them when a
+    // task posts one.
+    void apply_frame_tasks() noexcept;
+
+    vector<frame_task> m_frame_tasks;
+    vector<frame_task> m_posted_frame_tasks;
+    std::mutex         m_frame_tasks_mutex;
 
 public:
     /// A simulation plays, or a task of a project has a result to show: the
@@ -1927,6 +1943,17 @@ void application::add_simulation_task(T id, Fn&& fn) noexcept
     const auto idx = get_task_manager_list(id);
 
     task_mgr.ordered(idx).add(std::forward<Fn>(fn));
+}
+
+template<typename Fn>
+void application::post_to_frame(Fn&& fn) noexcept
+{
+    if (mod.is_owner_thread()) {
+        m_frame_tasks.emplace_back(std::forward<Fn>(fn));
+    } else {
+        std::scoped_lock lock(m_frame_tasks_mutex);
+        m_posted_frame_tasks.emplace_back(std::forward<Fn>(fn));
+    }
 }
 
 template<typename Fn>

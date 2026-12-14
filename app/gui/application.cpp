@@ -581,6 +581,21 @@ void application::try_open_project_window(const file_access& /*files*/,
     }
 }
 
+void application::apply_frame_tasks() noexcept
+{
+    if (m_frame_tasks_mutex.try_lock()) {
+        for (auto& fn : m_posted_frame_tasks)
+            m_frame_tasks.emplace_back(std::move(fn));
+        m_posted_frame_tasks.clear();
+        m_frame_tasks_mutex.unlock();
+    }
+
+    // A frame task may post another one: it runs at the next frame.
+    auto tasks = std::move(m_frame_tasks);
+    for (auto& fn : tasks)
+        fn();
+}
+
 void application::apply_modeling_writes() noexcept
 {
     if (m_task_writes_mutex.try_lock()) {
@@ -772,7 +787,7 @@ void application::show_dock() noexcept
                   pjs.size());
             });
         } else {
-            if (auto* pj_released = new_pj->release()) {
+            if (auto* pj_released = new_pj->get()) {
                 const auto opened = mod.read(
                   [&](const auto& fs, const auto&) noexcept -> bool {
                       const auto  f_id = pj_released->project_file;
@@ -913,6 +928,7 @@ bool application::needs_frames() const noexcept
 auto application::show() noexcept -> show_result_t
 {
     apply_modeling_writes();
+    apply_frame_tasks();
 
     for (auto& ed : pjs) {
         ed.sim_player.frame_lock = ed.sim_player.player.try_lock_structure();
