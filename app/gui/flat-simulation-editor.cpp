@@ -179,14 +179,10 @@ bool flat_simulation_editor::display(application&    app,
         return false;
     }
 
-    // The layout task may not have written the data yet: the empty data are
-    // skipped to build the graph when they arrive.
-    data.read([&](const auto& d, const auto v) {
-        if (v != version and not d.tn_colors.empty()) {
-            version = v;
-            build_graph(pj_ed, d);
-        }
-    });
+    if (m_layout) {
+        build_graph(pj_ed, *m_layout);
+        m_layout.reset();
+    }
 
     editor.read_only = true;
     editor.min_zoom  = 0.01f;
@@ -773,22 +769,29 @@ void flat_simulation_editor::compute_rects(application&    app,
 void flat_simulation_editor::rebuild(application&    app,
                                      project_editor& pj_ed) noexcept
 {
-    pj_ed.add_view_task(app, [&]() {
-        // The containers stay as they are during the layout: no rewind, no
-        // edition, no rebuild of the simulation.
-        const auto structure = pj_ed.sim_player.player.lock_structure();
+    pj_ed.add_view_task(
+      app, [this, &app, &pj_ed, pj_id = app.pjs.get_id(pj_ed)]() noexcept {
+          auto d = std::make_unique<data_type>();
 
-        data.write_only([&](auto& d) {
-            // Indexed by identifiers: the capacity covers the holes.
-            const auto mdls = pj_ed.pj.sim.models.capacity();
-            const auto tns  = pj_ed.pj.tree_nodes.capacity();
+          {
+              // The containers stay as they are during the layout: no rewind,
+              // no edition, no rebuild of the simulation.
+              const auto structure = pj_ed.sim_player.player.lock_structure();
 
-            clear(d, mdls, tns);
+              // Indexed by identifiers: the capacity covers the holes.
+              const auto mdls = pj_ed.pj.sim.models.capacity();
+              const auto tns  = pj_ed.pj.tree_nodes.capacity();
 
-            compute_rects(app, pj_ed, d);
-            compute_colors(d, pj_ed.pj.tree_nodes);
-        });
-    });
+              clear(*d, mdls, tns);
+              compute_rects(app, pj_ed, *d);
+              compute_colors(*d, pj_ed.pj.tree_nodes);
+          }
+
+          app.post_to_frame([&app, pj_id, d = std::move(d)]() mutable noexcept {
+              if (auto* ed = app.pjs.try_to_get(pj_id))
+                  ed->flat_sim.m_layout = std::move(d);
+          });
+      });
 }
 
 void flat_simulation_editor::display_status() noexcept

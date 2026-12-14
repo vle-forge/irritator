@@ -942,7 +942,9 @@ private:
     void rebuild(application& app, project_editor& pj_ed) noexcept;
     void build_graph(const project_editor& pj_ed, const data_type& d) noexcept;
 
-    shared_buffer<data_type> data;
+    /// The layout computed by a task, received by a frame task, used once to
+    /// build the graph.
+    std::unique_ptr<data_type> m_layout;
 
     ImVec2 distance{ 15.f, 15.f };      /// distance between two nodes
     ImVec2 tn_distance{ 100.f, 100.f }; /// distance between two tree nodes
@@ -951,10 +953,9 @@ private:
     vector<node>        nodes;
     vector<link>        links;
 
-    /// The top-left positions of the nodes, copied from the layout of @c data
-    /// to be moved in the view.
+    /// The top-left positions of the nodes, copied from the layout to be
+    /// moved in the view.
     vector<ImVec2> positions;
-    u64            version = std::numeric_limits<u64>::max();
 
     /// The edition count of the player of the last layout.
     u64 edit_count = std::numeric_limits<u64>::max();
