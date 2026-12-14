@@ -218,7 +218,7 @@ class lambda_function<R(Args...), Size, Align>
     static constexpr bool
       is_lambda_like_v = std::is_class_v<T> and
                          not is_lambda_function<T>::value and
-                         requires { &T::operator(); };
+                         std::is_invocable_r_v<R, T&, Args...>;
 
     void steal(lambda_function& other) noexcept
     {

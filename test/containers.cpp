@@ -329,6 +329,17 @@ int main()
         expect(eq(f.none_of(test_1::b, test_1::d), true));
     };
 
+    "small-function-generic-lambda"_test = [] {
+        int                                     sum = 0;
+        irt::lambda_function<void(int&, long&)> f(
+          [&sum](auto& a, auto& b) noexcept { sum = a + static_cast<int>(b); });
+
+        int  a = 2;
+        long b = 3;
+        f(a, b);
+        expect(eq(sum, 5));
+    };
+
     "small-function-1"_test = [] {
         double o = 15.0, p = 2.0, uu = 10.0;
 
