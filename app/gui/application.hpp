@@ -17,6 +17,7 @@
 #include <initializer_list>
 
 #include "dialog.hpp"
+#include "graph/random-graph.hpp"
 
 #define IMGUI_DEFINE_MATH_OPERATORS
 #include "implot.h"
@@ -547,6 +548,12 @@ private:
 
     /// A task builds a new graph: one at a time.
     bool generating = false;
+
+    scale_free_param  m_scale;
+    small_world_param m_small;
+
+    /// Each generated graph uses its own stream of random numbers.
+    u64 m_generated = 0;
 
     graph_component_id graph_id = undefined<graph_component_id>();
     component_id       m_id     = undefined<component_id>();

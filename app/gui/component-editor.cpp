@@ -2314,7 +2314,7 @@ static auto display_component_editor(component_editor&      ed,
 
             app
               .post_modeling_write(
-                [&app, tab_id, action](auto&, auto& ids) noexcept {
+                [&app, tab_id, action](auto& fs, auto& ids) noexcept {
                     auto* tab = app.component_ed.tabs.try_to_get(tab_id);
                     if (not tab)
                         return;
@@ -2328,6 +2328,16 @@ static auto display_component_editor(component_editor&      ed,
                         compo.file_status = component_file_status::modified;
                         ids.component_file_paths[tab->id]   = tab->file;
                         ids.component_descriptions[tab->id] = tab->desc;
+
+                        if (compo.type == component_type::graph and
+                            not is_defined(assign_dot_file(fs, ids, tab->id))) {
+                            log(log_level::error,
+                                std::string_view(
+                                  "component: the graph has no dot file, "
+                                  "save the component in a directory "
+                                  "first"));
+                            return;
+                        }
 
                         // The file is written by a task: the frame does not
                         // wait for the disk.

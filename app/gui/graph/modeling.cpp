@@ -413,25 +413,24 @@ bool graph_component_editor_data::show_scale_free_menu(
                    "the World Wide Web, are scale-free graphs, making these "
                    "graphs a good model for certain networking.");
 
-        if (ImGui::InputInt("size", &m_graph.scale.nodes)) {
-            m_graph.scale.nodes = std::clamp(m_graph.scale.nodes, 1,
-                                             graph_component::children_max);
+        if (ImGui::InputInt("size", &m_scale.nodes)) {
+            m_scale.nodes = std::clamp(m_scale.nodes, 1,
+                                       random_graph_nodes_max);
             ++u;
         }
 
-        if (ImGui::InputDouble("alpha", &m_graph.scale.alpha)) {
-            m_graph.scale.alpha = std::clamp(m_graph.scale.alpha, 0.0, 1000.0);
+        if (ImGui::InputDouble("alpha", &m_scale.alpha)) {
+            m_scale.alpha = std::clamp(m_scale.alpha, 0.0, 1000.0);
             ++u;
         }
 
-        if (ImGui::InputDouble("beta", &m_graph.scale.beta)) {
-            m_graph.scale.beta = std::clamp(m_graph.scale.beta, 0.0, 1000.0);
+        if (ImGui::InputDouble("beta", &m_scale.beta)) {
+            m_scale.beta = std::clamp(m_scale.beta, 0.0, 1000.0);
             ++u;
         }
 
-        if (auto r = app.component_sel.combobox("component", m_graph.scale.id);
-            r) {
-            m_graph.scale.id = r.id;
+        if (auto r = app.component_sel.combobox("component", m_scale.id); r) {
+            m_scale.id = r.id;
             ++u;
         }
 
@@ -443,11 +442,11 @@ bool graph_component_editor_data::show_scale_free_menu(
             if (not generating) {
                 generating = true;
                 app.add_gui_task([&app, id = app.graphs.get_id(*this),
-                                  param = m_graph.scale,
-                                  d     = distance]() noexcept {
+                                  param = m_scale, stream = m_generated++,
+                                  d = distance]() noexcept {
                     auto g   = std::make_unique<graph_component>();
-                    auto ret = g->g.init_scale_free_graph(
-                      param.alpha, param.beta, param.id, param.nodes, g->rng);
+                    auto rng = philox_64(random_graph_seed, stream);
+                    auto ret = make_scale_free_graph(param, rng);
 
                     if (ret.has_error()) {
                         log(log_level::error, [ret](auto& m) {
@@ -458,10 +457,9 @@ bool graph_component_editor_data::show_scale_free_menu(
                         });
                         g.reset();
                     } else {
-                        g->scale  = param;
-                        g->g_type = graph_component::graph_type::scale_free;
+                        g->g = std::move(*ret);
+                        assign_grid_position(g->g, d.x, d.y);
                         g->update_position();
-                        g->assign_grid_position(d.x, d.y);
                     }
 
                     post_new_graph(app, id, std::move(g));
@@ -494,27 +492,25 @@ bool graph_component_editor_data::show_small_world_menu(
           "connected to its k nearest neighbors).Edges in the graph are "
           "randomly rewired to different vertices with a probability p.");
 
-        if (ImGui::InputInt("size", &m_graph.small.nodes)) {
+        if (ImGui::InputInt("size", &m_small.nodes)) {
             ++u;
-            m_graph.small.nodes = std::clamp(m_graph.small.nodes, 1,
-                                             graph_component::children_max);
+            m_small.nodes = std::clamp(m_small.nodes, 1,
+                                       random_graph_nodes_max);
         }
 
-        if (ImGui::InputDouble("probability", &m_graph.small.probability)) {
+        if (ImGui::InputDouble("probability", &m_small.probability)) {
             ++u;
-            m_graph.small.probability = std::clamp(m_graph.small.probability,
-                                                   0.0, 1.0);
+            m_small.probability = std::clamp(m_small.probability, 0.0, 1.0);
         }
 
-        if (ImGui::InputInt("k", &m_graph.small.k, 1, 2)) {
+        if (ImGui::InputInt("k", &m_small.k, 1, 2)) {
             ++u;
-            m_graph.small.k = std::clamp(m_graph.small.k, 1, 8);
+            m_small.k = std::clamp(m_small.k, 1, 8);
         }
 
-        if (auto r = app.component_sel.combobox("component", m_graph.small.id);
-            r) {
+        if (auto r = app.component_sel.combobox("component", m_small.id); r) {
             ++u;
-            m_graph.small.id = r.id;
+            m_small.id = r.id;
         }
 
         const auto size = ImGui::ComputeButtonSize(2);
@@ -525,12 +521,11 @@ bool graph_component_editor_data::show_small_world_menu(
             if (not generating) {
                 generating = true;
                 app.add_gui_task([&app, id = app.graphs.get_id(*this),
-                                  param = m_graph.small,
-                                  d     = distance]() noexcept {
+                                  param = m_small, stream = m_generated++,
+                                  d = distance]() noexcept {
                     auto g   = std::make_unique<graph_component>();
-                    auto ret = g->g.init_small_world_graph(param.probability,
-                                                           param.k, param.id,
-                                                           param.nodes, g->rng);
+                    auto rng = philox_64(random_graph_seed, stream);
+                    auto ret = make_small_world_graph(param, rng);
 
                     if (ret.has_error()) {
                         log(log_level::error, [ret](auto& m) {
@@ -541,10 +536,9 @@ bool graph_component_editor_data::show_small_world_menu(
                         });
                         g.reset();
                     } else {
-                        g->small  = param;
-                        g->g_type = graph_component::graph_type::small_world;
+                        g->g = std::move(*ret);
+                        assign_grid_position(g->g, d.x, d.y);
                         g->update_position();
-                        g->assign_grid_position(d.x, d.y);
                     }
 
                     post_new_graph(app, id, std::move(g));
@@ -583,7 +577,7 @@ bool graph_component_editor_data::show_dot_file_menu(application& app) noexcept
 
               if (selected.save and not generating) {
                   generating       = true;
-                  m_graph.dot.file = selected.file_id;
+                  m_graph.file     = selected.file_id;
 
                   app.add_gui_task([&app, id = app.graphs.get_id(*this),
                                     file = selected.file_id]() noexcept {
@@ -600,9 +594,8 @@ bool graph_component_editor_data::show_dot_file_menu(application& app) noexcept
                             if (not dot_graph)
                                 return false;
 
-                            g->g        = std::move(*dot_graph);
-                            g->dot.file = file;
-                            g->g_type   = graph_component::graph_type::dot_file;
+                            g->g    = std::move(*dot_graph);
+                            g->file = file;
                             g->update_position();
                             return true;
                         });
@@ -675,12 +668,12 @@ bool graph_component_editor_data::graph_component_editor_data::show(
             u += show_dot_file_menu(app);
             ImGui::Separator();
 
-            const auto already_saved_defined = is_defined(m_graph.dot.file);
+            const auto already_saved_defined = is_defined(m_graph.file);
             auto       close                 = false;
 
             ImGui::BeginDisabled(not already_saved_defined);
             if (ImGui::MenuItem("Save")) {
-                save_dot_file(app, m_graph.g, m_graph.dot.file);
+                save_dot_file(app, m_graph.g, m_graph.file);
             }
             ImGui::EndDisabled();
 
@@ -694,8 +687,8 @@ bool graph_component_editor_data::graph_component_editor_data::show(
                           file_selector::flag::show_cancel_button));
 
                       if (selected.save) {
-                          m_graph.dot.file = selected.file_id;
-                          save_dot_file(app, m_graph.g, m_graph.dot.file);
+                          m_graph.file = selected.file_id;
+                          save_dot_file(app, m_graph.g, m_graph.file);
                       }
 
                       return selected.close;

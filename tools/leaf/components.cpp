@@ -518,8 +518,7 @@ status generate(const std::string_view dir, const parameters& p) noexcept
         auto&      g        = ids.graph_components.get(compo.id.graph_id);
 
         compo.name = "leaf";
-        g.g_type   = graph_component::graph_type::dot_file;
-        g.dot.file = dot_file;
+        g.file     = dot_file;
         g.type     = graph_component::connection_type::name;
         g.g        = std::move(*leaf);
         g.update_position();

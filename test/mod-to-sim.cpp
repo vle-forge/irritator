@@ -85,6 +85,30 @@ irt::expected<irt::vector<char>> irt_write_dot_buffer(const irt::modeling& mod,
     });
 }
 
+/// A ring of @a n vertices and a chord from each even vertex to the fifth
+/// next one: a fixed graph with several degrees.
+static void make_test_graph(irt::graph&             g,
+                            const irt::component_id compo,
+                            const int               n) noexcept
+{
+    boost::ut::expect(boost::ut::fatal(g.reserve(n, 2 * n).has_value()));
+
+    irt::vector<irt::graph_node_id> v(n, irt::reserve_tag);
+    for (int i = 0; i < n; ++i) {
+        const auto id = g.alloc_node();
+        boost::ut::expect(boost::ut::fatal(id.has_value()));
+        g.node_components[*id] = compo;
+        g.node_names[*id] = g.buffer.append(irt::format_n<16>("{}", i).sv());
+        v.emplace_back(*id);
+    }
+
+    for (int i = 0; i < n; ++i) {
+        boost::ut::expect(g.alloc_edge(v[i], v[(i + 1) % n]).has_value());
+        if (i % 2 == 0)
+            boost::ut::expect(g.alloc_edge(v[i], v[(i + 5) % n]).has_value());
+    }
+}
+
 static auto get_connection_number(const irt::simulation& sim) noexcept
 {
     const auto block_node_number = std::accumulate(
@@ -1063,15 +1087,7 @@ int main()
                     compo_id = ids.alloc_graph_component();
                     auto& g  = ids.graph_components.get(
                       ids.components[compo_id].id.graph_id);
-                    g.g_type   = irt::graph_component::graph_type::scale_free;
-                    g.scale    = irt::graph_component::scale_free_param{};
-                    g.scale.id = cell;
-                    g.scale.nodes = 25;
-                    expect(fatal(g.g
-                                   .init_scale_free_graph(g.scale.alpha,
-                                                          g.scale.beta, cell,
-                                                          g.scale.nodes, g.rng)
-                                   .has_value()));
+                    make_test_graph(g.g, cell, 25);
                 } else {
                     compo_id = ids.alloc_grid_component();
                     ids.grid_components.get(ids.components[compo_id].id.grid_id)
@@ -1301,7 +1317,7 @@ int main()
         }
     };
 
-    "graph-small-world"_test = [] {
+    "graph-ring"_test = [] {
         irt::modeling     mod;
         irt::project      pj;
         irt::component_id cg_id{ 0 };
@@ -1317,11 +1333,8 @@ int main()
             cg_id         = ids.alloc_graph_component();
             auto& cg      = ids.components[cg_id];
             auto& g       = ids.graph_components.get(cg.id.graph_id);
-            g.g_type      = irt::graph_component::graph_type::small_world;
             g.type        = irt::graph_component::connection_type::in_out;
-            g.small       = irt::graph_component::small_world_param{};
-            g.small.nodes = 25;
-            g.small.id    = c_id;
+            make_test_graph(g.g, c_id, 25);
 
             node_size = g.g.nodes.ssize();
         });
@@ -1334,40 +1347,7 @@ int main()
         expect(eq(pj.sim.models.ssize(), node_size));
     };
 
-    "graph-scale-free"_test = [] {
-        irt::modeling     mod;
-        irt::project      pj;
-        irt::component_id cg_id{ 0 };
-
-        int node_size = 0;
-
-        mod.write([&](auto&, auto& ids) {
-            auto  c_id = ids.alloc_generic_component();
-            auto& c    = ids.components[c_id];
-            auto& s    = ids.generic_components.get(c.id.generic_id);
-            s.alloc(irt::dynamics_type::counter);
-
-            cg_id         = ids.alloc_graph_component();
-            auto& cg      = ids.components[cg_id];
-            auto& g       = ids.graph_components.get(cg.id.graph_id);
-            g.g_type      = irt::graph_component::graph_type::scale_free;
-            g.type        = irt::graph_component::connection_type::in_out;
-            g.scale       = irt::graph_component::scale_free_param{};
-            g.scale.nodes = 25;
-            g.scale.id    = c_id;
-
-            node_size = g.g.nodes.ssize();
-        });
-
-        mod.read([&](const auto& fs, const auto& ids) {
-            expect(!!pj.set(ids, fs, cg_id));
-        });
-
-        expect(eq(pj.tree_nodes_size().first, node_size + 1));
-        expect(eq(pj.sim.models.ssize(), node_size));
-    };
-
-    "graph-scale-free-sum-in-out"_test = [] {
+    "graph-sum-in-out"_test = [] {
         irt::modeling     mod;
         irt::project      pj;
         irt::component_id cg_id{ 0 };
@@ -1392,13 +1372,8 @@ int main()
             cg_id         = ids.alloc_graph_component();
             auto& cg      = ids.components[cg_id];
             auto& g       = ids.graph_components.get(cg.id.graph_id);
-            g.g_type      = irt::graph_component::graph_type::scale_free;
             g.type        = irt::graph_component::connection_type::in_out;
-            g.scale       = irt::graph_component::scale_free_param{};
-            g.scale.alpha = 2.5;
-            g.scale.beta  = 1.e3;
-            g.scale.id    = c_id;
-            g.scale.nodes = 64;
+            make_test_graph(g.g, c_id, 64);
             node_size     = g.g.nodes.ssize();
             edge_size     = g.g.edges.ssize();
         });
@@ -1412,7 +1387,7 @@ int main()
         expect(eq(get_connection_number(pj.sim), edge_size));
     };
 
-    "graph-scale-free-sum-m-n"_test = [] {
+    "graph-sum-m-n"_test = [] {
         irt::modeling     mod;
         irt::project      pj;
         irt::component_id cg_id{ 0 };
@@ -1438,18 +1413,13 @@ int main()
             expect(!!s.connect_output(port_out_m, child,
                                       irt::connection::port{ .model = 0 }));
             expect(!!s.connect_output(port_out_n, child,
-                                      irt::connection::port{ .model = 1 }));
+                                      irt::connection::port{ .model = 0 }));
 
             cg_id         = ids.alloc_graph_component();
             auto& cg      = ids.components[cg_id];
             auto& g       = ids.graph_components.get(cg.id.graph_id);
-            g.g_type      = irt::graph_component::graph_type::scale_free;
             g.type        = irt::graph_component::connection_type::name;
-            g.scale       = irt::graph_component::scale_free_param{};
-            g.scale.alpha = 2.5;
-            g.scale.beta  = 1.e3;
-            g.scale.id    = c_id;
-            g.scale.nodes = 64;
+            make_test_graph(g.g, c_id, 64);
 
             node_size = g.g.nodes.ssize();
             edge_size = g.g.edges.ssize();
@@ -1461,10 +1431,11 @@ int main()
 
         expect(eq(pj.tree_nodes_size().first, node_size + 1));
         expect(eq(pj.sim.models.ssize(), node_size));
-        expect(eq(get_connection_number(pj.sim), 2u * edge_size));
+        // The graph is undirected: the ports m and n connect both ends.
+        expect(eq(get_connection_number(pj.sim), 4u * edge_size));
     };
 
-    "graph-scale-free-sum-m_3-n_3"_test = [] {
+    "graph-sum-m_3-n_3"_test = [] {
         irt::modeling     mod;
         irt::project      pj;
         irt::component_id cg_id{ 0 };
@@ -1476,56 +1447,30 @@ int main()
             auto  c_id  = ids.alloc_generic_component();
             auto& c     = ids.components[c_id];
             auto& s     = ids.generic_components.get(c.id.generic_id);
-            auto& child = s.alloc(irt::dynamics_type::qss1_sum_2);
+            auto& sum_m = s.alloc(irt::dynamics_type::qss1_sum_4);
+            auto& sum_n = s.alloc(irt::dynamics_type::qss1_sum_4);
 
-            const auto port_in_m  = c.get_or_add_x("m");
-            const auto port_in_m0 = c.get_or_add_x("m_0");
-            const auto port_in_m1 = c.get_or_add_x("m_1");
-            const auto port_in_m2 = c.get_or_add_x("m_2");
-            const auto port_in_m3 = c.get_or_add_x("m_3");
-            const auto port_in_n  = c.get_or_add_x("n");
-            const auto port_in_n0 = c.get_or_add_x("n_0");
-            const auto port_in_n1 = c.get_or_add_x("n_1");
-            const auto port_in_n2 = c.get_or_add_x("n_2");
-            const auto port_in_n3 = c.get_or_add_x("n_3");
-            const auto port_out_m = c.get_or_add_y("m");
-            const auto port_out_n = c.get_or_add_y("n");
+            // Each suffixed port has its own input: the output m of a
+            // neighbour reaches the 4 inputs m_0 to m_3.
+            for (int i = 0; i < 4; ++i) {
+                const auto m = c.get_or_add_x(irt::format_n<8>("m_{}", i).sv());
+                const auto n = c.get_or_add_x(irt::format_n<8>("n_{}", i).sv());
+                expect(!!s.connect_input(m, sum_m,
+                                         irt::connection::port{ .model = i }));
+                expect(!!s.connect_input(n, sum_n,
+                                         irt::connection::port{ .model = i }));
+            }
 
-            expect(!!s.connect_input(port_in_m, child,
-                                     irt::connection::port{ .model = 0 }));
-            expect(!!s.connect_input(port_in_n, child,
-                                     irt::connection::port{ .model = 1 }));
-            expect(!!s.connect_input(port_in_m0, child,
-                                     irt::connection::port{ .model = 0 }));
-            expect(!!s.connect_input(port_in_n0, child,
-                                     irt::connection::port{ .model = 1 }));
-            expect(!!s.connect_input(port_in_m1, child,
-                                     irt::connection::port{ .model = 0 }));
-            expect(!!s.connect_input(port_in_n1, child,
-                                     irt::connection::port{ .model = 1 }));
-            expect(!!s.connect_input(port_in_m2, child,
-                                     irt::connection::port{ .model = 0 }));
-            expect(!!s.connect_input(port_in_n2, child,
-                                     irt::connection::port{ .model = 1 }));
-            expect(!!s.connect_input(port_in_m3, child,
-                                     irt::connection::port{ .model = 0 }));
-            expect(!!s.connect_input(port_in_n3, child,
-                                     irt::connection::port{ .model = 1 }));
-            expect(!!s.connect_output(port_out_m, child,
+            expect(!!s.connect_output(c.get_or_add_y("m"), sum_m,
                                       irt::connection::port{ .model = 0 }));
-            expect(!!s.connect_output(port_out_n, child,
-                                      irt::connection::port{ .model = 1 }));
+            expect(!!s.connect_output(c.get_or_add_y("n"), sum_n,
+                                      irt::connection::port{ .model = 0 }));
 
             cg_id         = ids.alloc_graph_component();
             auto& cg      = ids.components[cg_id];
             auto& g       = ids.graph_components.get(cg.id.graph_id);
-            g.g_type      = irt::graph_component::graph_type::scale_free;
             g.type        = irt::graph_component::connection_type::name_suffix;
-            g.scale       = irt::graph_component::scale_free_param{};
-            g.scale.alpha = 3;
-            g.scale.beta  = 1.e3;
-            g.scale.id    = c_id;
-            g.scale.nodes = 16;
+            make_test_graph(g.g, c_id, 16);
 
             node_size = g.g.nodes.ssize();
             edge_size = g.g.edges.ssize();
@@ -1536,8 +1481,91 @@ int main()
         });
 
         expect(eq(pj.tree_nodes_size().first, node_size + 1));
-        expect(eq(pj.sim.models.ssize(), node_size));
-        expect(eq(get_connection_number(pj.sim), 2 * edge_size));
+        expect(eq(pj.sim.models.ssize(), 2 * node_size));
+        expect(eq(get_connection_number(pj.sim), 8u * edge_size));
+    };
+
+    "graph-gets-a-dot-file-next-to-its-component"_test = [] {
+        irt::modeling     mod;
+        irt::component_id graph_id{ 0 }, generic_id{ 0 };
+        irt::dir_path_id  dir{ 0 };
+
+        mod.write([&](auto& fs, auto& ids) {
+            const auto reg = fs.alloc_registred("r", 0);
+            dir            = fs.alloc_dir(reg, "d");
+
+            generic_id = ids.alloc_generic_component();
+            graph_id   = ids.alloc_graph_component();
+            auto& g    = ids.graph_components.get(
+              ids.components[graph_id].id.graph_id);
+            make_test_graph(g.g, generic_id, 8);
+
+            // Without component file, the graph has no directory.
+            expect(irt::is_undefined(irt::assign_dot_file(fs, ids, graph_id)));
+            expect(
+              irt::is_undefined(irt::assign_dot_file(fs, ids, generic_id)));
+
+            ids.component_file_paths[graph_id].file = fs.alloc_file(
+              dir, "net.irt", irt::file_type::component_file);
+
+            const auto file = irt::assign_dot_file(fs, ids, graph_id);
+            expect(fatal(irt::is_defined(file)));
+            expect(g.file == file);
+            expect(fs.file_paths.get(file).path.sv() == "net.dot"sv);
+            expect(fs.file_paths.get(file).parent == dir);
+            expect(fs.file_paths.get(file).type == irt::file_type::dot_file);
+
+            // The project reads the graph from the cache of the dot files.
+            expect(fatal(eq(ids.graphs.ssize(), 1)));
+            expect(ids.graphs.begin()->file == file);
+            expect(eq(ids.graphs.begin()->nodes.ssize(), 8));
+
+            // A graph that has its file keeps it.
+            expect(irt::assign_dot_file(fs, ids, graph_id) == file);
+            expect(eq(ids.graphs.ssize(), 1));
+        });
+    };
+
+    "graph-reuses-the-dot-file-of-the-directory"_test = [] {
+        irt::modeling mod;
+
+        mod.write([&](auto& fs, auto& ids) {
+            const auto reg      = fs.alloc_registred("r", 0);
+            const auto dir      = fs.alloc_dir(reg, "d");
+            const auto existing = fs.alloc_file(dir, "net.dot",
+                                                irt::file_type::dot_file);
+
+            const auto graph_id = ids.alloc_graph_component();
+            ids.component_file_paths[graph_id].file = fs.alloc_file(
+              dir, "net.irt", irt::file_type::component_file);
+
+            expect(irt::assign_dot_file(fs, ids, graph_id) == existing);
+            expect(eq(fs.file_paths.ssize(), 2));
+        });
+    };
+
+    "graph-random-type-is-refused"_test = [] {
+        // The graph without dot file and the refused types are errors.
+        const auto callback = std::exchange(irt::on_error_callback, nullptr);
+
+        irt::modeling     mod;
+        irt::component_id graph_id{ 0 };
+
+        mod.write(
+          [&](auto&, auto& ids) { graph_id = ids.alloc_graph_component(); });
+
+        const auto saved = json_save_component(mod, graph_id);
+        auto       text  = std::string(saved.data(), saved.size());
+        const auto pos   = text.find("dot-file");
+        expect(fatal(pos != std::string::npos));
+
+        for (const auto random : { "scale-free"sv, "small-world"sv }) {
+            auto old = text;
+            old.replace(pos, "dot-file"sv.size(), random);
+            expect(not json_load_component(mod, old).has_value()) << random;
+        }
+
+        irt::on_error_callback = callback;
     };
 
     "grid-3x3-empty-con"_test = [] {
@@ -2114,7 +2142,6 @@ int main()
             const auto graph_id = ids.alloc_graph_component();
             auto&      graph    = ids.components[graph_id];
             auto&      g        = ids.graph_components.get(graph.id.graph_id);
-            g.g_type            = irt::graph_component::graph_type::dot_file;
             expect(fatal(g.g.reserve(4, 0).has_value()));
 
             for (auto& id : v) {
@@ -2185,7 +2212,6 @@ int main()
             const auto graph_id = ids.alloc_graph_component();
             auto&      graph    = ids.components[graph_id];
             auto&      g        = ids.graph_components.get(graph.id.graph_id);
-            g.g_type            = irt::graph_component::graph_type::dot_file;
             expect(fatal(g.g.reserve(3, 0).has_value()));
 
             std::array<irt::graph_node_id, 3> v{};

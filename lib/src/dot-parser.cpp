@@ -4,14 +4,12 @@
 
 #include <irritator/dot-parser.hpp>
 #include <irritator/format.hpp>
-#include <irritator/random.hpp>
 
 #include <algorithm>
 #include <cctype>
 #include <charconv>
 #include <fstream>
 #include <istream>
-#include <random>
 #include <streambuf>
 #include <string_view>
 
@@ -1470,171 +1468,6 @@ graph& graph::operator=(graph&& other) noexcept
     flags           = other.flags;
 
     return *this;
-}
-
-expected<void> graph::init_scale_free_graph(double       alpha,
-                                            double       beta,
-                                            component_id compo_id,
-                                            int          n,
-                                            philox_64&   rng) noexcept
-{
-    clear();
-
-    if (const auto r = reserve(n, n * 8); r.has_error())
-        return r.error();
-
-    for (auto i = 0; i < n; ++i) {
-        const auto id       = nodes.alloc();
-        node_names[id]      = std::string_view();
-        node_labels[id]     = std::string_view();
-        node_positions[id]  = { 0.f, 0.f, 0.f };
-        node_components[id] = compo_id;
-        node_areas[id]      = 1.f;
-    }
-
-    if (const unsigned n = nodes.max_used(); n > 1) {
-        std::uniform_int_distribution<unsigned> d(0u, n - 1);
-
-        auto first = nodes.begin();
-        bool stop  = false;
-
-        while (not stop) {
-            unsigned xv     = d(rng);
-            unsigned degree = (xv == 0 ? 0
-                                       : unsigned(beta * std::pow(xv, -alpha)));
-
-            while (degree == 0) {
-                ++first;
-                if (first == nodes.end()) {
-                    stop = true;
-                    break;
-                }
-
-                xv     = d(rng);
-                degree = (xv == 0 ? 0 : unsigned(beta * std::pow(xv, -alpha)));
-            }
-
-            if (stop)
-                break;
-
-            auto second = undefined<graph_node_id>();
-            auto cnt    = 0;
-            do {
-                const auto idx = d(rng);
-                second         = nodes.get_from_index(idx);
-                ++cnt;
-
-                if (cnt > 10'000)
-                    return make_error(modeling_errc::graph_generation_error);
-
-            } while (not is_defined(second) or *first == second or
-                     exists_edge(*first, second));
-            --degree;
-
-            if (not edges.can_alloc(1)) {
-                if (not edges.grow<3, 2>())
-                    return make_error(
-                      modeling_errc::graph_connection_container_full);
-
-                if (not edges_nodes.resize(edges.capacity()) or
-                    not edges_penwidths.resize(edges.capacity()))
-                    return make_error(
-                      modeling_errc::graph_connection_container_full);
-            }
-
-            auto new_edge_id                  = edges.alloc();
-            edges_nodes[new_edge_id][0].first = *first;
-            edges_nodes[new_edge_id][1].first = second;
-            edges_penwidths[new_edge_id]      = 0.f;
-        }
-    }
-
-    return expected<void>();
-}
-
-expected<void> graph::init_small_world_graph(double       probability,
-                                             i32          k,
-                                             component_id compo_id,
-                                             int          n,
-                                             philox_64&   rng) noexcept
-{
-    clear();
-    if (const auto r = reserve(n, n * 8); r.has_error())
-        return r.error();
-
-    for (auto i = 0; i < n; ++i) {
-        const auto id       = nodes.alloc();
-        node_names[id]      = std::string_view();
-        node_labels[id]     = std::string_view();
-        node_positions[id]  = { 0.f, 0.f, 0.f };
-        node_components[id] = compo_id;
-        node_areas[id]      = 1.f;
-    }
-
-    if (const auto n = nodes.max_used(); n > 1) {
-        std::uniform_real_distribution<>   dr(0.0, 1.0);
-        std::uniform_int_distribution<int> di(0, n - 1);
-
-        int first  = 0;
-        int second = 1;
-        int source = 0;
-        int target = 1;
-        int cnt    = 0;
-
-        do {
-            target = (target + 1) % n;
-            if (target == (source + k / 2 + 1) % n) {
-                ++source;
-                target = (source + 1) % n;
-            }
-            first = source;
-
-            double x = dr(rng);
-            if (x < probability) {
-                auto lower = (source + n - k / 2) % n;
-                auto upper = (source + k / 2) % n;
-                do {
-                    second = di(rng);
-                } while (
-                  (second >= lower && second <= upper) ||
-                  (upper < lower && (second >= lower || second <= upper)));
-            } else {
-                second = target;
-            }
-
-            const auto vertex_first  = nodes.get_from_index(first);
-            const auto vertex_second = nodes.get_from_index(second);
-
-            if (not edges.can_alloc(1)) {
-                if (not edges.grow<3, 2>())
-                    return make_error(
-                      modeling_errc::graph_connection_container_full);
-
-                if (not edges_nodes.resize(edges.capacity()) or
-                    not edges_penwidths.resize(edges.capacity()))
-                    return make_error(
-                      modeling_errc::graph_connection_container_full);
-            }
-
-            if (vertex_first == vertex_second or
-                exists_edge(vertex_first, vertex_second)) {
-                ++cnt;
-
-                if (cnt > 10'000)
-                    return make_error(modeling_errc::graph_generation_error);
-
-                continue;
-            } else {
-                cnt = 0;
-            }
-
-            const auto new_edge_id            = edges.alloc();
-            edges_nodes[new_edge_id][0].first = vertex_first;
-            edges_nodes[new_edge_id][1].first = vertex_second;
-        } while (source + 1 < n);
-    }
-
-    return expected<void>();
 }
 
 expected<graph_node_id> graph::alloc_node() noexcept

@@ -3080,22 +3080,14 @@ struct json_reader {
         debug::ensure(name.IsString());
 
         if ("dot-file"sv == name.GetString()) {
-            graph.g_type = graph_component::graph_type::dot_file;
-            graph.dot    = graph_component::dot_file_param{};
+            graph.file = undefined<file_path_id>();
             return read_dot_graph_param(val, files, graph);
         }
 
-        if ("scale-free"sv == name.GetString()) {
-            graph.g_type = graph_component::graph_type::scale_free;
-            graph.scale  = graph_component::scale_free_param{};
-            return read_scale_free_graph_param(val, graph);
-        }
-
-        if ("small-world"sv == name.GetString()) {
-            graph.g_type = graph_component::graph_type::small_world;
-            graph.small  = graph_component::small_world_param{};
-            return read_small_world_graph_param(val, graph);
-        }
+        if ("scale-free"sv == name.GetString() or
+            "small-world"sv == name.GetString())
+            return error("random graph component: generate the graph in the "
+                         "graph editor to save it in a dot file");
 
         return error("bad graph component type");
     }
@@ -3129,7 +3121,7 @@ struct json_reader {
                                                  file_path.sv(), m_reg);
 
             if (files.file_paths.try_to_get(file_id))
-                graph.dot.file = file_id;
+                graph.file = file_id;
             else
                 warning("graph-component: fail to found file {}/{}",
                         dir_path.sv(), file_path.sv());
@@ -3138,85 +3130,6 @@ struct json_reader {
         }
 
         return read;
-    }
-
-    bool read_scale_free_graph_param(const rapidjson::Value& val,
-                                     graph_component&        graph) noexcept
-    {
-        auto_stack s(this, "read scale free parameters");
-
-        return for_each_member(
-          val, [&](const auto name, const auto& value) noexcept -> bool {
-              if ("alpha"sv == name)
-                  return read_temp_real(value) && is_double_greater_than(0) &&
-                         copy_real_to(graph.scale.alpha);
-
-              if ("beta"sv == name)
-                  return read_temp_real(value) && is_double_greater_than(0) &&
-                         copy_real_to(graph.scale.beta);
-
-              if ("nodes"sv == name)
-                  return read_temp_i64(value) && is_i64_greater_equal_than(0) &&
-                         copy_i64_to(graph.scale.nodes);
-
-              return true;
-          });
-    }
-
-    bool read_small_world_graph_param(const rapidjson::Value& val,
-                                      graph_component&        graph) noexcept
-    {
-        auto_stack s(this, "read small world parameters");
-
-        return for_each_member(
-          val, [&](const auto name, const auto& value) noexcept -> bool {
-              if ("probability"sv == name)
-                  return read_temp_real(value) && is_double_greater_than(0) &&
-                         copy_real_to(graph.small.probability);
-
-              if ("k"sv == name)
-                  return read_temp_i64(value) && is_i64_greater_equal_than(1) &&
-                         copy_i64_to(graph.small.k);
-
-              if ("nodes"sv == name)
-                  return read_temp_i64(value) && is_i64_greater_equal_than(0) &&
-                         copy_i64_to(graph.small.nodes);
-
-              return true;
-          });
-    }
-
-    bool read_graph_children(const rapidjson::Value& val,
-                             const file_access&      files,
-                             const component_access& ids,
-                             graph_component&        compo) noexcept
-    {
-        auto_stack s(this, "component graph children");
-
-        auto it = val.FindMember("children");
-        auto et = val.MemberEnd();
-
-        if (it != et) {
-            if (!it->value.IsArray())
-                return error("json value is not an array");
-
-            rapidjson::SizeType i = 0, e = it->value.GetArray().Size();
-            if (e == 0)
-                return true;
-
-            for (const auto id : compo.g.nodes) {
-                if (not(read_child_component(it->value.GetArray()[i], files,
-                                             ids, compo.g.node_components[id])))
-                    return false;
-
-                i++;
-
-                if (i >= e)
-                    break;
-            }
-        }
-
-        return true;
     }
 
     bool is_grid_valid(const grid_component& grid) noexcept
@@ -3444,53 +3357,24 @@ struct json_reader {
                is_grid_valid(grid);
     }
 
-    bool graph_component_build_graph(const file_access& files,
-                                     component_access&  ids,
-                                     graph_component&   graph) noexcept
+    bool graph_component_build_graph(const file_access&      files,
+                                     const component_access& ids,
+                                     graph_component&        graph) noexcept
     {
-        auto_stack s(this, "component graph build random graph");
+        auto_stack s(this, "component graph build graph");
 
-        switch (graph.g_type) {
-        case graph_component::graph_type::dot_file:
-            if (files.file_paths.try_to_get(graph.dot.file)) {
-                const auto g_id = [&]() -> graph_id {
-                    for (const auto& g : ids.graphs)
-                        if (g.file == graph.dot.file)
-                            return ids.graphs.get_id(g);
-
-                    return undefined<graph_id>();
-                }();
-
-                if (const auto* g = ids.graphs.try_to_get(g_id)) {
-                    graph.g = *g;
-                    graph.update_position();
-                    return true;
-                }
-            }
-
+        if (not files.file_paths.try_to_get(graph.file))
             return false;
 
-        case graph_component::graph_type::scale_free: {
-            auto ret = graph.g.init_scale_free_graph(
-              graph.scale.alpha, graph.scale.beta, graph.scale.id,
-              graph.scale.nodes, graph.rng);
-            if (ret.has_value())
-                graph.assign_grid_position();
-
-            return ret.has_value();
+        for (const auto& g : ids.graphs) {
+            if (g.file == graph.file) {
+                graph.g = g;
+                graph.update_position();
+                return true;
+            }
         }
 
-        case graph_component::graph_type::small_world:
-            auto ret = graph.g.init_small_world_graph(
-              graph.small.probability, graph.small.k, graph.small.id,
-              graph.small.nodes, graph.rng);
-            if (ret.has_value())
-                graph.assign_grid_position();
-
-            return ret.has_value();
-        }
-
-        unreachable();
+        return false;
     }
 
     bool read_graph_child_connection(const rapidjson::Value& val,
@@ -3598,8 +3482,7 @@ struct json_reader {
               if ("graph-type"sv == name)
                   return value.IsString() &&
                          dispatch_graph_type(val, value, files, graph) &&
-                         graph_component_build_graph(files, ids, graph) &&
-                         read_graph_children(val, files, ids, graph);
+                         graph_component_build_graph(files, ids, graph);
 
               if ("connections"sv == name)
                   return read_graph_connections(value, files, ids, compo,
@@ -7051,88 +6934,40 @@ struct json_writer {
                                Writer&                 w) noexcept
     {
         w.Key("graph-type");
+        w.String("dot-file");
 
-        switch (g.g_type) {
-        case graph_component::graph_type::dot_file: {
-            w.String("dot-file");
-            auto& p = g.dot;
+        const auto* file = files.file_paths.try_to_get(g.file);
+        const auto* dir  = file ? files.dir_paths.try_to_get(file->parent)
+                                : nullptr;
 
-            dir_path*  dir  = nullptr;
-            file_path* file = nullptr;
-
-            if (file = files.file_paths.try_to_get(p.file); file) {
-                if (dir = files.dir_paths.try_to_get(file->parent); dir) {
-                    write_registry(w, "path", files, dir->parent);
-                    w.Key("dir");
-                    w.String(
-                      dir->path.begin(),
-                      static_cast<rapidjson::SizeType>(dir->path.size()));
-                }
-                w.Key("file");
-                w.String(file->path.begin(),
-                         static_cast<rapidjson::SizeType>(file->path.size()));
+        if (file) {
+            if (dir) {
+                write_registry(w, "path", files, dir->parent);
+                w.Key("dir");
+                w.String(dir->path.begin(),
+                         static_cast<rapidjson::SizeType>(dir->path.size()));
             }
-
-            if (auto f = files.get_fs_path(p.file); f.has_value()) {
-                if (not write_dot_file(files, ids, g.g, *f,
-                                       files.registry_of(p.file))) {
-                    log(
-                      log_level::error,
-                      [](auto& m, const auto* dir, const auto* file) noexcept {
-                          format(m, "dot-writer: fail to write {} in {}",
-                                 dir ? dir->path.c_str() : "?",
-                                 file ? file->path.c_str() : "?");
-                      },
-                      dir, file);
-                }
-            } else {
-                using namespace std::string_view_literals;
-
-                log(log_level::error, "dot-writer: file path is undefined"sv);
-            }
-            break;
+            w.Key("file");
+            w.String(file->path.begin(),
+                     static_cast<rapidjson::SizeType>(file->path.size()));
         }
 
-        case graph_component::graph_type::scale_free: {
-            w.String("scale-free");
-            w.Key("alpha");
-            w.Double(g.scale.alpha);
-            w.Key("beta");
-            w.Double(g.scale.beta);
-            w.Key("nodes");
-            w.Int(g.scale.nodes);
-
-            w.Key("children");
-            w.StartArray();
-            for (const auto id : g.g.nodes) {
-                w.StartObject();
-                write_child_component(files, ids, g.g.node_components[id], w);
-                w.EndObject();
+        if (auto f = files.get_fs_path(g.file); f.has_value()) {
+            if (not write_dot_file(files, ids, g.g, *f,
+                                   files.registry_of(g.file))) {
+                log(
+                  log_level::error,
+                  [](auto& m, const auto* dir, const auto* file) noexcept {
+                      format(m, "dot-writer: fail to write {} in {}",
+                             dir ? dir->path.c_str() : "?",
+                             file ? file->path.c_str() : "?");
+                  },
+                  dir, file);
             }
-            w.EndArray();
-            break;
-        }
+        } else {
+            using namespace std::string_view_literals;
 
-        case graph_component::graph_type::small_world: {
-            w.String("small-world");
-            w.Key("probability");
-            w.Double(g.small.probability);
-            w.Key("k");
-            w.Int(g.small.k);
-            w.Key("nodes");
-            w.Int(g.small.nodes);
-
-            w.Key("children");
-            w.StartArray();
-            for (const auto id : g.g.nodes) {
-
-                w.StartObject();
-                write_child_component(files, ids, g.g.node_components[id], w);
-                w.EndObject();
-            }
-            w.EndArray();
-            break;
-        }
+            log(log_level::error, "dot-writer: file path is undefined"sv);
         }
 
         w.Key("connections");

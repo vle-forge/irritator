@@ -218,6 +218,15 @@ void for_each_model(const simulation& sim,
 int register_recorded_paths(file_access&          fs,
                             const recorded_paths& paths) noexcept;
 
+/// Gives the graph component @a id a dot file, next to its component file and
+/// with the same name: a graph built in the editor is saved and read again
+/// from this file. A graph component that has a file keeps it.
+/// @return The dot file, or @c undefined<file_path_id>() if @a id is not a
+/// graph component or has no component file.
+file_path_id assign_dot_file(file_access&       fs,
+                             component_access&  ids,
+                             const component_id id) noexcept;
+
 /// Registers the directory @a dir under the name @a name and creates it on
 /// the disk.
 expected<registred_path_id> make_registred_dir(modeling&        mod,

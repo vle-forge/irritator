@@ -15,6 +15,8 @@ set(gui_sources application.cpp application.hpp component-editor.cpp
     generic/modeling.cpp
     generic/simulation.cpp
     graph/modeling.cpp
+    graph/random-graph.cpp
+    graph/random-graph.hpp
     graph/observation.cpp
     graph/simulation.cpp
     grid/modeling.cpp

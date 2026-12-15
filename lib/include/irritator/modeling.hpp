@@ -13,7 +13,6 @@
 #include <irritator/global.hpp>
 #include <irritator/helpers.hpp>
 #include <irritator/macros.hpp>
-#include <irritator/random.hpp>
 #include <irritator/thread.hpp>
 
 #include <array>
@@ -622,18 +621,6 @@ public:
      */
     void clear() noexcept;
 
-    expected<void> init_scale_free_graph(double       alpha,
-                                         double       beta,
-                                         component_id id,
-                                         int          nodes,
-                                         philox_64&   rng) noexcept;
-
-    expected<void> init_small_world_graph(double       probability,
-                                          i32          k,
-                                          component_id id,
-                                          int          nodes,
-                                          philox_64&   rng) noexcept;
-
     /**
      * Add a new node in graph. Grow containers if necessary.
      * @return
@@ -675,22 +662,11 @@ public:
     table<std::string_view, graph_node_id> make_toc() const noexcept;
 };
 
-/// random-graph type:
-/// - scale_free: graph typically has a very skewed degree distribution,
-///   where few vertices have a very high degree and a large number of vertices
-///   have a very small degree. Many naturally evolving networks, such as
-///   the World Wide Web, are scale-free graphs, making these graphs a good
-///   model for certain networking problems.
-/// - small_world: consists of a ring graph (where each vertex is connected to
-///   its k nearest neighbors). Edges in the graph are randomly rewired to
-///   different vertices with a probability p.
+/// The children of a graph component are the vertices of the graph of a dot
+/// file, its connections are the edges.
 class graph_component
 {
 public:
-    static inline constexpr i32 children_max = 4096;
-
-    enum class graph_type : u8 { dot_file, scale_free, small_world };
-
     struct child {
         child(const component_id  compo_id_,
               const graph_node_id node_id_) noexcept;
@@ -740,56 +716,25 @@ public:
                      //!< name and an integer.
     };
 
-    struct dot_file_param {
-        file_path_id file = undefined<file_path_id>();
-    };
-
-    struct scale_free_param {
-        double       alpha = 2.5;
-        double       beta  = 1.e3;
-        component_id id    = undefined<component_id>();
-        int          nodes = 32;
-    };
-
-    struct small_world_param {
-        double       probability = 3e-2;
-        i32          k           = 6;
-        component_id id          = undefined<component_id>();
-        int          nodes       = 32;
-    };
-
-    dot_file_param    dot;
-    scale_free_param  scale;
-    small_world_param small;
+    /// The dot file of the graph @c g: a component without file cannot be
+    /// saved.
+    file_path_id file = undefined<file_path_id>();
 
     graph g;
 
     data_array<input_connection, input_connection_id>   input_connections;
     data_array<output_connection, output_connection_id> output_connections;
 
-    graph_type g_type = graph_type::scale_free;
-
-    philox_64 rng;
-
     std::array<float, 2> top_left_limit{ +INFINITY, +INFINITY };
     std::array<float, 2> bottom_right_limit{ -INFINITY, -INFINITY };
 
     connection_type type = connection_type::name;
-
-    graph_component() noexcept;
 
     name_str make_unique_name_id(const graph_node_id v) const noexcept;
 
     /** Compute top-left and bottom-right limits according to the position and
      * the area of each nodes. */
     void update_position() noexcept;
-
-    /** Assign for each node a position based on a grid.
-     * @param distance_x The distance between node x position.
-     * @param distance_y The distance between node y position.
-     */
-    void assign_grid_position(float distance_x = 10.f,
-                              float distance_y = 10.f) noexcept;
 
     /** Assign top-left and bottom, right limits in infinity position. */
     void reset_position() noexcept;
@@ -819,7 +764,7 @@ public:
                                                   const port_id id) noexcept;
 
     //! build the @c cache and @c cache_connection data_array according to
-    //! current attributes @c children, @c edges and @c random_graph_param.
+    //! current attributes @c children, @c edges.
     //!
     //! @param mod Necessary to read, check and build components and
     //! connections.

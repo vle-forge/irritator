@@ -231,32 +231,25 @@ precede `connections`.
 
 ### Graph component (`"type": "graph"`)
 
-A graph places child components on the vertices of a generated or imported
-graph.
+A graph places child components on the vertices of the graph of a dot file.
 
 ```json
 "type": "graph",
-"graph-type": "small-world",
-"probability": 0.03,
-"k": 6,
-"nodes": 32,
-"children": [ { "component-type": "simple", "path": "user", "directory": "lib", "file": "node.irt" }, ... ],
+"graph-type": "dot-file",
+"path": "user",
+"dir": "lib",
+"file": "network.dot",
 "connections": [
   { "type": "input", "v": 0, "id": "in", "x": "in" },
   { "type": "output", "v": 3, "id": "out", "y": "out" }
 ]
 ```
 
-`graph-type` selects the graph and its parameters:
-
-| `graph-type`  | Members                                                                 |
-|---------------|-------------------------------------------------------------------------|
-| `scale-free`  | `alpha` (> 0), `beta` (> 0), `nodes`, `children`.                       |
-| `small-world` | `probability` (> 0), `k` (≥ 1), `nodes`, `children`.                    |
-| `dot-file`    | `path`, `dir`, `file`: a Graphviz file. The vertices and their components come from this file, so `children` is absent. |
-
-The scale-free and small-world graphs are generated again when the file is
-read. `children` gives the component of each vertex, in vertex order.
+`graph-type` is always `dot-file`: `path`, `dir` and `file` give a Graphviz
+file, which holds the vertices, their components and the edges. Saving the
+component writes this file too. The random graphs (`scale-free`,
+`small-world`) of older files are refused: the graph editor generates them and
+saves them in a dot file.
 
 Graph connections:
 

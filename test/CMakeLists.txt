@@ -58,6 +58,13 @@ target_link_libraries(test-digital-circuits libirritator-digital)
 irritator_add_test(test-leaf leaf.cpp)
 target_link_libraries(test-leaf libirritator-leaf)
 
+# The random graphs of the graph editor: the generators alone, without the
+# graphical interface.
+irritator_add_test(test-random-graph random-graph.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/../app/gui/graph/random-graph.cpp)
+target_include_directories(test-random-graph PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/../app/gui/graph)
+
 # The functional test of Klaus Dormann, GPL-3.0, is not distributed: its image
 # assembled with the default configuration enables a long test of the 6502.
 set(IRRITATOR_6502_FUNCTIONAL_TEST "" CACHE FILEPATH

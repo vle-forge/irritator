@@ -37,6 +37,59 @@ int register_recorded_paths(file_access&          fs,
     return registered;
 }
 
+file_path_id assign_dot_file(file_access&       fs,
+                             component_access&  ids,
+                             const component_id id) noexcept
+{
+    if (not ids.exists(id) or ids.components[id].type != component_type::graph)
+        return undefined<file_path_id>();
+
+    auto* g = ids.graph_components.try_to_get(ids.components[id].id.graph_id);
+    if (not g)
+        return undefined<file_path_id>();
+
+    if (fs.file_paths.try_to_get(g->file))
+        return g->file;
+
+    const auto* compo_file = fs.file_paths.try_to_get(
+      ids.component_file_paths[id].file);
+    if (not compo_file)
+        return undefined<file_path_id>();
+
+    auto name = compo_file->path.sv();
+    if (const auto dot = name.rfind('.'); dot != std::string_view::npos)
+        name = name.substr(0, dot);
+
+    const auto filename = format_n<file_path_str::capacity()>("{}.dot", name);
+    auto file = fs.find_file_in_directory(compo_file->parent, filename.sv(),
+                                          file_type::dot_file);
+    if (not is_defined(file))
+        file = fs.alloc_file(compo_file->parent, filename.sv(),
+                             file_type::dot_file);
+
+    if (not is_defined(file))
+        return undefined<file_path_id>();
+
+    g->file = file;
+
+    // The project and a new read of the component take the graph of the dot
+    // file from this cache, filled with the dot files at the start.
+    for (auto& cached : ids.graphs) {
+        if (cached.file == file) {
+            cached      = g->g;
+            cached.file = file;
+            return file;
+        }
+    }
+
+    if (ids.graphs.can_alloc(1) or ids.graphs.grow<3, 2>()) {
+        auto& cached = ids.graphs.alloc(g->g);
+        cached.file  = file;
+    }
+
+    return file;
+}
+
 expected<registred_path_id> make_registred_dir(
   modeling&              mod,
   const std::string_view name,
