@@ -9,6 +9,7 @@ on:
 jobs:
   build:
     runs-on: windows-latest
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -28,7 +29,7 @@ jobs:
 
     - name: Test
       working-directory: ${{github.workspace}}/build
-      run: ctest -VV -C ${{matrix.BUILD_TYPE}} --rerun-failed --output-on-failure
+      run: ctest -VV -C ${{matrix.BUILD_TYPE}} --rerun-failed --output-on-failure --timeout 1800
 
     - name: Prepare archive
       shell: cmd
@@ -48,6 +49,7 @@ jobs:
   # The fixed-point time with MSVC.
   fixed-time:
     runs-on: windows-latest
+    timeout-minutes: 90
 
     steps:
     - name: Checkout repository and submodules
@@ -63,4 +65,4 @@ jobs:
 
     - name: Test
       working-directory: ${{github.workspace}}/build
-      run: ctest -VV -C Debug --rerun-failed --output-on-failure
+      run: ctest -VV -C Debug --rerun-failed --output-on-failure --timeout 1800
