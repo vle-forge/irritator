@@ -407,20 +407,20 @@ vector<graph_node_id> neighbours(const graph& g, const graph_node_id v) noexcept
 }
 
 /// The attacked cells and their neighbours.
-vector<name_str> observed_cells(const graph_component& g,
-                                const component_id     attack) noexcept
+vector<name_str> observed_cells(const graph&       g,
+                                const component_id attack) noexcept
 {
     vector<name_str> names;
 
-    for (const auto v : g.g.nodes) {
-        if (g.g.node_components[v] != attack)
+    for (const auto v : g.nodes) {
+        if (g.node_components[v] != attack)
             continue;
 
-        for (const auto attacked : neighbours(g.g, v)) {
-            names.emplace_back(g.make_unique_name_id(attacked));
-            for (const auto w : neighbours(g.g, attacked))
+        for (const auto attacked : neighbours(g, v)) {
+            names.emplace_back(graph_component::make_unique_name_id(attacked));
+            for (const auto w : neighbours(g, attacked))
                 if (w != v)
-                    names.emplace_back(g.make_unique_name_id(w));
+                    names.emplace_back(graph_component::make_unique_name_id(w));
         }
     }
 
@@ -518,12 +518,13 @@ status generate(const std::string_view dir, const parameters& p) noexcept
         auto&      g        = ids.graph_components.get(compo.id.graph_id);
 
         compo.name = "leaf";
-        g.file     = dot_file;
         g.type     = graph_component::connection_type::name;
-        g.g        = std::move(*leaf);
-        g.update_position();
 
-        observed = observed_cells(g, attack);
+        auto& graph = *ids.graph_of(g);
+        graph       = std::move(*leaf);
+        graph.file  = dot_file;
+
+        observed = observed_cells(graph, attack);
 
         ids.component_descriptions[compo_id] = description_str(format_n<1024>(
           "A leaf of Arabidopsis thaliana of {} mm2 (seed {}) written by "

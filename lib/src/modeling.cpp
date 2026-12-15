@@ -882,8 +882,21 @@ expected<component_id> component_access::copy(
         dst_id           = alloc_graph_component();
         auto  sub_dst_id = components[dst_id].id.graph_id;
         auto& sub_dst    = graph_components.get(sub_dst_id);
+        const auto& src = graph_components.get(components[src_id].id.graph_id);
+        const auto  own = sub_dst.g_id;
 
-        sub_dst = graph_components.get(components[src_id].id.graph_id);
+        sub_dst = src;
+
+        // The copy shares the graph of a dot file, it copies a graph without
+        // file: the editor would change the graph of both components.
+        auto* src_graph = graph_of(src);
+        auto* own_graph = graphs.try_to_get(own);
+        if (src_graph and own_graph and is_undefined(src_graph->file)) {
+            *own_graph   = *src_graph;
+            sub_dst.g_id = own;
+        } else if (own_graph) {
+            graphs.free(own);
+        }
     } break;
 
     case component_type::hsm: {
@@ -956,7 +969,9 @@ bool component_access::can_alloc_grid_component(int count) noexcept
 bool component_access::can_alloc_graph_component(int count) noexcept
 {
     return can_alloc_component(count) and
-           (graph_components.can_alloc(count) or graph_components.grow<3, 2>());
+           (graph_components.can_alloc(count) or
+            graph_components.grow<3, 2>()) and
+           (graphs.can_alloc(count) or graphs.grow<3, 2>());
 }
 
 bool component_access::can_alloc_generic_component(int count) noexcept
@@ -1043,8 +1058,31 @@ component_id component_access::alloc_graph_component() noexcept
 
     auto& graph           = graph_components.alloc();
     new_compo.id.graph_id = graph_components.get_id(graph);
+    graph.g_id            = graphs.get_id(graphs.alloc());
 
     return new_compo_id;
+}
+
+graph* component_access::graph_of(const graph_component& g) noexcept
+{
+    return graphs.try_to_get(g.g_id);
+}
+
+const graph* component_access::graph_of(const graph_component& g) const noexcept
+{
+    return graphs.try_to_get(g.g_id);
+}
+
+graph* component_access::find_graph(const file_path_id file) noexcept
+{
+    if (is_undefined(file))
+        return nullptr;
+
+    for (auto& g : graphs)
+        if (g.file == file)
+            return &g;
+
+    return nullptr;
 }
 
 component_id component_access::alloc_hsm_component() noexcept
@@ -1113,11 +1151,13 @@ static bool can_add_component(const component_access& ids,
 
     case component_type::graph: {
         auto id = compo.id.graph_id;
-        if (auto* g = ids.graph_components.try_to_get(id); g) {
-            for (const auto edge_id : g->g.nodes)
-                if (not can_add_component(ids, g->g.node_components[edge_id],
-                                          out, search))
-                    return false;
+        if (auto* gc = ids.graph_components.try_to_get(id); gc) {
+            if (const auto* g = ids.graph_of(*gc)) {
+                for (const auto node_id : g->nodes)
+                    if (not can_add_component(ids, g->node_components[node_id],
+                                              out, search))
+                        return false;
+            }
         }
     } break;
 
@@ -1183,7 +1223,12 @@ void component_access::clear(const component_id compo_id) noexcept
         break;
 
     case component_type::graph:
-        graph_components.free(compo.id.graph_id);
+        if (auto* gc = graph_components.try_to_get(compo.id.graph_id)) {
+            // The graph of a dot file stays in the cache of the dot files.
+            if (const auto* g = graph_of(*gc); g and is_undefined(g->file))
+                graphs.free(gc->g_id);
+            graph_components.free(compo.id.graph_id);
+        }
         break;
 
     case component_type::hsm:

@@ -528,7 +528,8 @@ public:
                 return make_error(project_errc::component_cache_error);
 
             auto& value = graph_caches.data.back().value;
-            if (not value.by_node.resize(graph.g.node_components.size(),
+            const auto* g     = ids.graph_of(graph);
+            if (not value.by_node.resize(g ? g->node_components.size() : 0u,
                                          undefined<child_id>()))
                 return make_error(project_errc::memory_error);
 
@@ -1349,11 +1350,13 @@ static auto grid_child(const grid_component&       grid,
                                                         : undefined<child_id>();
 }
 
-static auto graph_child(const graph_component&       graph,
+static auto graph_child(const component_access&      ids,
+                        const graph_component&       graph,
                         const graph_component_cache& cache,
                         const graph_node_id          v) noexcept -> child_id
 {
-    if (not graph.g.nodes.exists(v))
+    const auto* g = ids.graph_of(graph);
+    if (not g or not g->nodes.exists(v))
         return undefined<child_id>();
 
     return std::cmp_less(get_index(v), cache.by_node.size())
@@ -1405,7 +1408,7 @@ static void get_input_models(vector<model_port>&          inputs,
         if (con.x != p)
             continue;
 
-        const auto ch_id = graph_child(graph, cache, con.v);
+        const auto ch_id = graph_child(ids, graph, cache, con.v);
         if (is_undefined(ch_id))
             continue;
 
@@ -1628,7 +1631,7 @@ static void get_output_models(vector<model_port>&          outputs,
         if (con.y != p)
             continue;
 
-        const auto ch_id = graph_child(graph, cache, con.v);
+        const auto ch_id = graph_child(ids, graph, cache, con.v);
         if (is_undefined(ch_id))
             continue;
 
@@ -2259,11 +2262,15 @@ public:
     {
         required_data ret;
 
-        for (const auto id : g.g.nodes) {
+        const auto* graph = ids.graph_of(g);
+        if (not graph)
+            return ret;
+
+        for (const auto id : graph->nodes) {
             const auto idx = get_index(id);
 
-            if (ids.exists(g.g.node_components[idx]))
-                ret += compute(ids, g.g.node_components[idx]);
+            if (ids.exists(graph->node_components[idx]))
+                ret += compute(ids, graph->node_components[idx]);
         }
 
         return ret;

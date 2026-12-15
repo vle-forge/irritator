@@ -519,7 +519,7 @@ public:
     void clear_selected_nodes() noexcept;
 
     /// Frame task: receives the graph built by a task, null if it failed.
-    void receive_graph(std::unique_ptr<graph_component> g) noexcept;
+    void receive_graph(std::unique_ptr<graph> g) noexcept;
 
 private:
     file_selector file_select;
@@ -559,15 +559,13 @@ private:
     component_id       m_id     = undefined<component_id>();
 
     void clear_file_access() noexcept;
-    void build_graph(const graph_component& data) noexcept;
+    void build_graph(const graph& data) noexcept;
 
     bool show(application&, component&) noexcept;
     bool show_scale_free_menu(application& app) noexcept;
     bool show_small_world_menu(application& app) noexcept;
     bool show_dot_file_menu(application& app) noexcept;
-    bool show_graph(application&     app,
-                    component&       compo,
-                    graph_component& data) noexcept;
+    bool show_graph(application& app, component& compo, graph& data) noexcept;
 
 private:
     void read(application& app, component&) noexcept;
@@ -575,8 +573,16 @@ private:
 
     graph_component m_graph;
 
+    /// The copy of the graph of @c m_graph, written back to the modeling at
+    /// each change.
+    graph m_g;
+
     //! A new graph from a dot file or a random generator, to show.
-    std::unique_ptr<graph_component> m_new_graph;
+    std::unique_ptr<graph> m_new_graph;
+
+    /// The next write gives the component the graph @c m_g: the graph of its
+    /// dot file, or a new graph without file.
+    bool m_attach_graph = false;
 
     u64  m_version       = std::numeric_limits<u64>::max();
     bool m_graph_changed = true;

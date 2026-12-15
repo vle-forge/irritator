@@ -716,28 +716,17 @@ public:
                      //!< name and an integer.
     };
 
-    /// The dot file of the graph @c g: a component without file cannot be
-    /// saved.
-    file_path_id file = undefined<file_path_id>();
-
-    graph g;
+    /// The graph in @c component_access::graphs: the graph of a dot file,
+    /// shared by the components that use this file, or a graph built in the
+    /// editor, without file until the component is saved.
+    graph_id g_id = undefined<graph_id>();
 
     data_array<input_connection, input_connection_id>   input_connections;
     data_array<output_connection, output_connection_id> output_connections;
 
-    std::array<float, 2> top_left_limit{ +INFINITY, +INFINITY };
-    std::array<float, 2> bottom_right_limit{ -INFINITY, -INFINITY };
-
     connection_type type = connection_type::name;
 
-    name_str make_unique_name_id(const graph_node_id v) const noexcept;
-
-    /** Compute top-left and bottom-right limits according to the position and
-     * the area of each nodes. */
-    void update_position() noexcept;
-
-    /** Assign top-left and bottom, right limits in infinity position. */
-    void reset_position() noexcept;
+    static name_str make_unique_name_id(const graph_node_id v) noexcept;
 
     //! @brief Check if the input connection already exits.
     bool exists_input_connection(const port_id       x,
@@ -1868,9 +1857,17 @@ struct component_access {
     component_id alloc_component() noexcept;
     component_id alloc_grid_component() noexcept;
     component_id alloc_generic_component() noexcept;
+    /// A new graph component has its own empty graph, without file.
     component_id alloc_graph_component() noexcept;
     component_id alloc_hsm_component() noexcept;
     component_id alloc_sim_component() noexcept;
+
+    /// The graph of @a g, null if it has none.
+    graph*       graph_of(const graph_component& g) noexcept;
+    const graph* graph_of(const graph_component& g) const noexcept;
+
+    /// The graph of the dot file @a file, null if it is not read.
+    graph* find_graph(const file_path_id file) noexcept;
 };
 
 struct file_access {

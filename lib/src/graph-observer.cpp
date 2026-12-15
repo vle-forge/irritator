@@ -91,11 +91,13 @@ status graph_observer::init(project& pj, const component_access& ids) noexcept
     values.clear();
     ++m_generation;
 
-    if (auto* graph = ids.graph_components.try_to_get(
-          ids.components[tn->id].id.graph_id)) {
+    const auto* gc = ids.graph_components.try_to_get(
+      ids.components[tn->id].id.graph_id);
+
+    if (const auto* graph = gc ? ids.graph_of(*gc) : nullptr) {
         // A node is found by its slot: a removed node leaves a hole and the
         // following slots go beyond the number of nodes.
-        const auto len = graph->g.node_components.ssize();
+        const auto len = graph->node_components.ssize();
 
         if (not observers.resize(len) or not values.resize(len))
             return make_error(simulation_errc::observers_container_full);

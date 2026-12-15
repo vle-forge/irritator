@@ -309,7 +309,7 @@ static const graph* get_graph(const component_access& ids,
     if (compo.type != component_type::graph)
         return nullptr;
 
-    return &ids.graph_components.get(compo.id.graph_id).g;
+    return ids.graph_of(ids.graph_components.get(compo.id.graph_id));
 }
 
 auto graph_editor::show(const char*     name,

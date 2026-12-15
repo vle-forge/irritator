@@ -431,12 +431,12 @@ static auto compute_automatic_layout(const project&        pj,
     data.tn_centers[pj.tree_nodes.get_id(tn)] += bound.center();
 }
 
-static auto compute_bound(const graph_component& g) noexcept
+static auto compute_bound(const graph& g) noexcept
 {
     rect_bound bound;
-    for (const auto node_id : g.g.nodes)
-        bound.update(g.g.node_positions[node_id][0],
-                     g.g.node_positions[node_id][1]);
+    for (const auto node_id : g.nodes)
+        bound.update(g.node_positions[node_id][0],
+                     g.node_positions[node_id][1]);
 
     return bound;
 }
@@ -446,22 +446,21 @@ struct max_point_in_vh_lines_result {
     sz vpoints;
 };
 
-static auto max_point_in_vh_lines(const graph_component& g,
-                                  const ImVec2           dist) noexcept
+static auto max_point_in_vh_lines(const graph& g, const ImVec2 dist) noexcept
   -> max_point_in_vh_lines_result
 {
-    vector<float> hlines(g.g.nodes.size(), reserve_tag);
-    vector<float> vlines(g.g.nodes.size(), reserve_tag);
+    vector<float> hlines(g.nodes.size(), reserve_tag);
+    vector<float> vlines(g.nodes.size(), reserve_tag);
 
-    for (const auto& graph_node_id : g.g.nodes) {
-        const auto& pos = g.g.node_positions[graph_node_id];
+    for (const auto& graph_node_id : g.nodes) {
+        const auto& pos = g.node_positions[graph_node_id];
 
         hlines.emplace_back(pos[0]);
         vlines.emplace_back(pos[1]);
     }
 
-    const auto cx = dist.x / to_float(g.g.nodes.size());
-    const auto cy = dist.y / to_float(g.g.nodes.size());
+    const auto cx = dist.x / to_float(g.nodes.size());
+    const auto cy = dist.y / to_float(g.nodes.size());
 
     std::ranges::sort(hlines);
     std::ranges::sort(vlines);
@@ -519,10 +518,10 @@ static void separate_nodes(vector<graph_layout_node>& nodes,
     }
 }
 
-static void compute_automatic_layout(const project&         pj,
-                                     const tree_node&       tn,
-                                     const graph_component& gen,
-                                     auto&                  data) noexcept
+static void compute_automatic_layout(const project&   pj,
+                                     const tree_node& tn,
+                                     const graph&     gen,
+                                     auto&            data) noexcept
 {
     // To keep the graph position, we compute (1) the greater width,height
     // from children and the positions factors from the underlying
@@ -542,11 +541,11 @@ static void compute_automatic_layout(const project&         pj,
         return length > 0.f ? position / length : 0.f;
     };
 
-    vector<graph_layout_node> nodes(gen.g.nodes.size(), reserve_tag);
+    vector<graph_layout_node> nodes(gen.nodes.size(), reserve_tag);
 
     if (width_height.x > 0.f or width_height.y > 0.f) {
-        for (const auto id : gen.g.nodes) {
-            const auto& pos = gen.g.node_positions[id];
+        for (const auto id : gen.nodes) {
+            const auto& pos = gen.node_positions[id];
 
             nodes.push_back(graph_layout_node{
               .id = id,
@@ -558,9 +557,9 @@ static void compute_automatic_layout(const project&         pj,
     } else {
         // A dot file without position: all the nodes are at the same place.
         const auto columns = static_cast<sz>(
-          std::ceil(std::sqrt(static_cast<double>(gen.g.nodes.size()))));
+          std::ceil(std::sqrt(static_cast<double>(gen.nodes.size()))));
 
-        for (const auto id : gen.g.nodes) {
+        for (const auto id : gen.nodes) {
             const auto i = nodes.size();
 
             nodes.push_back(
@@ -578,7 +577,7 @@ static void compute_automatic_layout(const project&         pj,
 
     const auto center = bound.center();
     for (const auto& node : nodes) {
-        const auto uid = gen.make_unique_name_id(node.id);
+        const auto uid = graph_component::make_unique_name_id(node.id);
         shift_child(
           data, pj, tn, uid.sv(), node.x - center.x, node.y - center.y);
     }
@@ -711,8 +710,9 @@ static void compute_rect(auto&                   data,
         break;
 
     case component_type::graph:
-        if (auto* g = ids.graph_components.try_to_get(compo.id.graph_id))
-            compute_automatic_layout(pj, tn, *g, data);
+        if (auto* gc = ids.graph_components.try_to_get(compo.id.graph_id))
+            if (const auto* g = ids.graph_of(*gc))
+                compute_automatic_layout(pj, tn, *g, data);
         break;
 
     case component_type::grid:

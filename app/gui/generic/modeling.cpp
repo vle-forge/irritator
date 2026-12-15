@@ -562,10 +562,11 @@ struct generic_component_editor_data::graph {
                       sub.id.grid_id))
                     ImGui::TextFormat("{}x{}", g->row(), g->column());
             } else if (sub.type == component_type::graph) {
-                if (const auto* g = ids.graph_components.try_to_get(
+                if (const auto* gc = ids.graph_components.try_to_get(
                       sub.id.graph_id))
-                    ImGui::TextFormat("{}v {}e", g->g.nodes.size(),
-                                      g->g.edges.size());
+                    if (const auto* g = ids.graph_of(*gc))
+                        ImGui::TextFormat("{}v {}e", g->nodes.size(),
+                                          g->edges.size());
             }
 
             if (sub.x.empty() and sub.y.empty())

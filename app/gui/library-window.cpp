@@ -405,11 +405,12 @@ static auto is_component_used_in_components(const component_access& ids,
             break;
 
         case component_type::graph:
-            if (const auto* g = ids.graph_components.try_to_get(
+            if (const auto* gc = ids.graph_components.try_to_get(
                   c.id.graph_id)) {
-                for (const auto i : g->g.nodes) {
-                    if (g->g.node_components[i] == id)
-                        return true;
+                if (const auto* g = ids.graph_of(*gc)) {
+                    for (const auto i : g->nodes)
+                        if (g->node_components[i] == id)
+                            return true;
                 }
             }
             break;

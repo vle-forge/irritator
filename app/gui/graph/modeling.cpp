@@ -43,7 +43,7 @@ void show_project_params_menu(graph_component& graph) noexcept
 struct graph_component_editor_data::view {
     application&                  app;
     graph_component_editor_data&  ed;
-    graph_component&              data;
+    graph&                        data;
     mutable component_color_cache colors;
 
     graph_node_id id(const u32 node) const noexcept { return ed.m_nodes[node]; }
@@ -58,8 +58,8 @@ struct graph_component_editor_data::view {
         const auto idx = get_index(id(node));
 
         if (ed.m_position_ids[idx] != id(node)) {
-            const auto& p    = data.g.node_positions[idx];
-            const auto  half = data.g.node_areas[idx] / 2.f;
+            const auto& p    = data.node_positions[idx];
+            const auto  half = data.node_areas[idx] / 2.f;
             const auto  r = ed.m_proj.compute(p[0] + half, p[1] + half, p[2]);
 
             ed.m_position_ids[idx] = id(node);
@@ -71,7 +71,7 @@ struct graph_component_editor_data::view {
 
     std::optional<float> compact_size(const u32 node) const noexcept
     {
-        return std::max(data.g.node_areas[get_index(id(node))], 1e-3f);
+        return std::max(data.node_areas[get_index(id(node))], 1e-3f);
     }
 
     u32 link_count() const noexcept
@@ -81,17 +81,17 @@ struct graph_component_editor_data::view {
 
     bool directed() const noexcept
     {
-        return data.g.flags[graph::option_flags::directed];
+        return data.flags[graph::option_flags::directed];
     }
 
     ImU32 title_color(const u32 node, const bool /*selected*/) const noexcept
     {
-        return colors.get(app, data.g.node_components[get_index(id(node))]);
+        return colors.get(app, data.node_components[get_index(id(node))]);
     }
 
     std::string_view title(const u32 node) const noexcept
     {
-        return data.g.node_names[get_index(id(node))];
+        return data.node_names[get_index(id(node))];
     }
 
     u32 input_count(const u32 /*node*/) const noexcept { return 0; }
@@ -115,7 +115,7 @@ struct graph_component_editor_data::view {
     void for_each_link(Fn&& fn) const noexcept
     {
         for (const auto e : ed.m_edges) {
-            const auto& nodes = data.g.edges_nodes[get_index(e)];
+            const auto& nodes = data.edges_nodes[get_index(e)];
             fn(ed.m_node_indices[get_index(nodes[0].first)], 0u,
                ed.m_node_indices[get_index(nodes[1].first)], 0u);
         }
@@ -149,14 +149,13 @@ static projection_3d::vec3 rotation_center(const graph& g) noexcept
              (min[2] + max[2]) / 2.f };
 }
 
-void graph_component_editor_data::build_graph(
-  const graph_component& data) noexcept
+void graph_component_editor_data::build_graph(const graph& data) noexcept
 {
     constexpr auto none = std::numeric_limits<u32>::max();
 
     vector<graph_node_id> nodes;
-    nodes.reserve(data.g.nodes.size());
-    for (const auto id : data.g.nodes)
+    nodes.reserve(data.nodes.size());
+    for (const auto id : data.nodes)
         nodes.push_back(id);
 
     if (not std::ranges::equal(nodes, m_nodes)) {
@@ -164,24 +163,24 @@ void graph_component_editor_data::build_graph(
         m_editor.reset();
 
         m_node_indices.clear();
-        m_node_indices.resize(data.g.nodes.capacity(), none);
+        m_node_indices.resize(data.nodes.capacity(), none);
         for (u32 i = 0, e = static_cast<u32>(m_nodes.size()); i != e; ++i)
             m_node_indices[get_index(m_nodes[i])] = i;
     }
 
-    if (std::cmp_less(m_positions.size(), data.g.nodes.capacity())) {
-        m_positions.resize(data.g.nodes.capacity(), ImVec2());
-        m_position_ids.resize(data.g.nodes.capacity(),
+    if (std::cmp_less(m_positions.size(), data.nodes.capacity())) {
+        m_positions.resize(data.nodes.capacity(), ImVec2());
+        m_position_ids.resize(data.nodes.capacity(),
                               undefined<graph_node_id>());
     }
 
     const auto old_size = m_edges.size();
     m_edges.clear();
-    for (const auto id : data.g.edges) {
-        const auto& ends = data.g.edges_nodes[get_index(id)];
+    for (const auto id : data.edges) {
+        const auto& ends = data.edges_nodes[get_index(id)];
 
-        if (data.g.nodes.exists(ends[0].first) and
-            data.g.nodes.exists(ends[1].first))
+        if (data.nodes.exists(ends[0].first) and
+            data.nodes.exists(ends[1].first))
             m_edges.push_back(id);
     }
 
@@ -193,7 +192,7 @@ void graph_component_editor_data::build_graph(
 
 bool graph_component_editor_data::show_graph(application& app,
                                              component& /*compo*/,
-                                             graph_component& data) noexcept
+                                             graph& data) noexcept
 {
     auto update = 0;
 
@@ -216,7 +215,7 @@ bool graph_component_editor_data::show_graph(application& app,
     if (m_editor.is_background_hovered() and
         ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
         m_rotating = true;
-        m_proj.update_matrices(m_proj.angles(), rotation_center(data.g));
+        m_proj.update_matrices(m_proj.angles(), rotation_center(data));
         std::ranges::fill(m_position_ids, undefined<graph_node_id>());
     }
 
@@ -247,10 +246,10 @@ bool graph_component_editor_data::show_graph(application& app,
 
         if (ImGui::BeginMenu("Actions")) {
             if (ImGui::MenuItem("New node")) {
-                if (auto id = data.g.alloc_node(); id.has_value()) {
+                if (auto id = data.alloc_node(); id.has_value()) {
                     // The new vertex lies in the plane of the screen through
                     // the center of the rotation.
-                    data.g.node_positions[get_index(*id)] = m_proj.inverse(
+                    data.node_positions[get_index(*id)] = m_proj.inverse(
                       click.x, click.y, m_proj.center()[2]);
                     ++update;
                 } else {
@@ -268,12 +267,12 @@ bool graph_component_editor_data::show_graph(application& app,
                 const auto e = selected_nodes.size();
                 for (sz i = 0; i < e; ++i) {
                     for (sz j = i + 1; j < e; ++j) {
-                        if (data.g.exists_edge(selected_nodes[i],
-                                               selected_nodes[j]))
+                        if (data.exists_edge(selected_nodes[i],
+                                             selected_nodes[j]))
                             continue;
 
-                        if (const auto ret = data.g.alloc_edge(
-                              selected_nodes[i], selected_nodes[j]);
+                        if (const auto ret = data.alloc_edge(selected_nodes[i],
+                                                             selected_nodes[j]);
                             ret.has_error()) {
                             log(log_level::error, [ret](auto& m) {
                                 format(m,
@@ -292,8 +291,8 @@ bool graph_component_editor_data::show_graph(application& app,
             if (not selected_nodes.empty() and
                 ImGui::MenuItem("Delete nodes")) {
                 for (auto id : selected_nodes)
-                    if (data.g.nodes.exists(id)) {
-                        data.g.nodes.free(id);
+                    if (data.nodes.exists(id)) {
+                        data.nodes.free(id);
                         ++update;
                     }
                 m_editor.clear_selection();
@@ -302,8 +301,8 @@ bool graph_component_editor_data::show_graph(application& app,
             if (not selected_edges.empty() and
                 ImGui::MenuItem("Delete edges")) {
                 for (auto id : selected_edges)
-                    if (data.g.edges.exists(id)) {
-                        data.g.edges.free(id);
+                    if (data.edges.exists(id)) {
+                        data.edges.free(id);
                         ++update;
                     }
                 m_editor.clear_selection();
@@ -327,11 +326,10 @@ bool graph_component_editor_data::show_graph(application& app,
     }
 
     if (ev.link_created and
-        not data.g.exists_edge(m_nodes[ev.link_created->out.node],
-                               m_nodes[ev.link_created->in.node])) {
-        if (const auto ret = data.g.alloc_edge(
-              m_nodes[ev.link_created->out.node],
-              m_nodes[ev.link_created->in.node]);
+        not data.exists_edge(m_nodes[ev.link_created->out.node],
+                             m_nodes[ev.link_created->in.node])) {
+        if (const auto ret = data.alloc_edge(m_nodes[ev.link_created->out.node],
+                                             m_nodes[ev.link_created->in.node]);
             ret.has_error())
             log(log_level::error, [ret](auto& m) {
                 format(m, "graph-editor: fail to add more edge {}",
@@ -343,14 +341,14 @@ bool graph_component_editor_data::show_graph(application& app,
 
     if (ev.delete_selection) {
         for (const auto id : selected_edges)
-            if (data.g.edges.exists(id)) {
-                data.g.edges.free(id);
+            if (data.edges.exists(id)) {
+                data.edges.free(id);
                 ++update;
             }
 
         for (const auto id : selected_nodes)
-            if (data.g.nodes.exists(id)) {
-                data.g.nodes.free(id);
+            if (data.nodes.exists(id)) {
+                data.nodes.free(id);
                 ++update;
             }
 
@@ -363,8 +361,8 @@ bool graph_component_editor_data::show_graph(application& app,
             if (m_position_ids[idx] == id) {
                 // The vertex moves in the plane of the screen: it keeps its
                 // depth in the rotated view.
-                auto&      p    = data.g.node_positions[idx];
-                const auto half = data.g.node_areas[idx] / 2.f;
+                auto&      p    = data.node_positions[idx];
+                const auto half = data.node_areas[idx] / 2.f;
                 const auto r = m_proj.compute(p[0] + half, p[1] + half, p[2]);
 
                 // The vertices left in place keep their exact positions.
@@ -384,15 +382,15 @@ bool graph_component_editor_data::show_graph(application& app,
 }
 
 void graph_component_editor_data::receive_graph(
-  std::unique_ptr<graph_component> g) noexcept
+  std::unique_ptr<graph> g) noexcept
 {
     generating  = false;
     m_new_graph = std::move(g);
 }
 
-static void post_new_graph(application&                     app,
-                           const graph_editor_data_id       id,
-                           std::unique_ptr<graph_component> g) noexcept
+static void post_new_graph(application&               app,
+                           const graph_editor_data_id id,
+                           std::unique_ptr<graph>     g) noexcept
 {
     app.post_to_frame([&app, id, g = std::move(g)]() mutable noexcept {
         if (auto* ed = app.graphs.try_to_get(id))
@@ -444,7 +442,7 @@ bool graph_component_editor_data::show_scale_free_menu(
                 app.add_gui_task([&app, id = app.graphs.get_id(*this),
                                   param = m_scale, stream = m_generated++,
                                   d = distance]() noexcept {
-                    auto g   = std::make_unique<graph_component>();
+                    auto g   = std::make_unique<graph>();
                     auto rng = philox_64(random_graph_seed, stream);
                     auto ret = make_scale_free_graph(param, rng);
 
@@ -457,9 +455,8 @@ bool graph_component_editor_data::show_scale_free_menu(
                         });
                         g.reset();
                     } else {
-                        g->g = std::move(*ret);
-                        assign_grid_position(g->g, d.x, d.y);
-                        g->update_position();
+                        *g = std::move(*ret);
+                        assign_grid_position(*g, d.x, d.y);
                     }
 
                     post_new_graph(app, id, std::move(g));
@@ -523,7 +520,7 @@ bool graph_component_editor_data::show_small_world_menu(
                 app.add_gui_task([&app, id = app.graphs.get_id(*this),
                                   param = m_small, stream = m_generated++,
                                   d = distance]() noexcept {
-                    auto g   = std::make_unique<graph_component>();
+                    auto g   = std::make_unique<graph>();
                     auto rng = philox_64(random_graph_seed, stream);
                     auto ret = make_small_world_graph(param, rng);
 
@@ -536,9 +533,8 @@ bool graph_component_editor_data::show_small_world_menu(
                         });
                         g.reset();
                     } else {
-                        g->g = std::move(*ret);
-                        assign_grid_position(g->g, d.x, d.y);
-                        g->update_position();
+                        *g = std::move(*ret);
+                        assign_grid_position(*g, d.x, d.y);
                     }
 
                     post_new_graph(app, id, std::move(g));
@@ -576,12 +572,11 @@ bool graph_component_editor_data::show_dot_file_menu(application& app) noexcept
                                      file_selector::flag::show_cancel_button));
 
               if (selected.save and not generating) {
-                  generating       = true;
-                  m_graph.file     = selected.file_id;
+                  generating = true;
 
                   app.add_gui_task([&app, id = app.graphs.get_id(*this),
                                     file = selected.file_id]() noexcept {
-                      auto g = std::make_unique<graph_component>();
+                      auto g = std::make_unique<graph>();
 
                       const auto read = app.mod.read(
                         [&](const auto& fs, const auto& ids) noexcept {
@@ -594,9 +589,8 @@ bool graph_component_editor_data::show_dot_file_menu(application& app) noexcept
                             if (not dot_graph)
                                 return false;
 
-                            g->g    = std::move(*dot_graph);
+                            *g      = std::move(*dot_graph);
                             g->file = file;
-                            g->update_position();
                             return true;
                         });
 
@@ -668,12 +662,12 @@ bool graph_component_editor_data::graph_component_editor_data::show(
             u += show_dot_file_menu(app);
             ImGui::Separator();
 
-            const auto already_saved_defined = is_defined(m_graph.file);
+            const auto already_saved_defined = is_defined(m_g.file);
             auto       close                 = false;
 
             ImGui::BeginDisabled(not already_saved_defined);
             if (ImGui::MenuItem("Save")) {
-                save_dot_file(app, m_graph.g, m_graph.file);
+                save_dot_file(app, m_g, m_g.file);
             }
             ImGui::EndDisabled();
 
@@ -686,9 +680,12 @@ bool graph_component_editor_data::graph_component_editor_data::show(
                           file_selector::flag::show_save_button,
                           file_selector::flag::show_cancel_button));
 
+                      // The component takes the graph of the new file.
                       if (selected.save) {
-                          m_graph.file = selected.file_id;
-                          save_dot_file(app, m_graph.g, m_graph.file);
+                          m_g.file       = selected.file_id;
+                          m_attach_graph = true;
+                          ++u;
+                          save_dot_file(app, m_g, m_g.file);
                       }
 
                       return selected.close;
@@ -735,7 +732,7 @@ bool graph_component_editor_data::graph_component_editor_data::show(
         ImGui::EndMenuBar();
     }
 
-    u += show_graph(app, compo, m_graph);
+    u += show_graph(app, compo, m_g);
 
     return u > 0;
 }
@@ -760,17 +757,14 @@ bool graph_component_editor_data::show(component_editor& ed,
     int   u   = 0;
 
     if (m_new_graph) {
-        const auto t_l  = m_graph.top_left_limit;
-        const auto b_r  = m_graph.bottom_right_limit;
-        m_graph         = std::move(*m_new_graph);
+        m_g = std::move(*m_new_graph);
         m_new_graph.reset();
         m_graph_changed = true;
+        m_attach_graph  = true;
 
         // The positions of the view are read again from the new graph.
         std::ranges::fill(m_position_ids, undefined<graph_node_id>());
-
-        if (t_l != m_graph.top_left_limit or b_r != m_graph.bottom_right_limit)
-            m_editor.request_fit();
+        m_editor.request_fit();
 
         ++u;
     } else {
@@ -814,37 +808,35 @@ bool graph_component_editor_data::show_selected_nodes(
 
         for (sz row = 0; row < count; ++row) {
             const auto id = selected_nodes[row];
-            if (m_graph.g.nodes.exists(id)) {
+            if (m_g.nodes.exists(id)) {
                 const auto idx = get_index(id);
                 ImGui::PushID(idx);
 
-                name_str name = m_graph.g.node_names[idx];
+                name_str name = m_g.node_names[idx];
                 if (ImGui::InputFilteredString("name", name)) {
                     ++u;
-                    m_graph.g.node_names[idx] = m_graph.g.buffer.append(
-                      name.sv());
+                    m_g.node_names[idx] = m_g.buffer.append(name.sv());
                 }
 
-                if (auto area = m_graph.g.node_areas[idx];
+                if (auto area = m_g.node_areas[idx];
                     ImGui::DragFloat("area", &area, 0.001f, 0.f, FLT_MAX)) {
-                    m_graph.g.node_areas[idx] = area;
+                    m_g.node_areas[idx] = area;
                     ++u;
                 }
 
                 if (auto r = app.component_sel.combobox(
-                      "component", m_graph.g.node_components[idx]);
+                      "component", m_g.node_components[idx]);
                     r) {
-                    m_graph.g.node_components[idx] = r.id;
+                    m_g.node_components[idx] = r.id;
                     ++u;
                 }
 
                 ImGui::LabelFormat("position", "x: {} y: {}",
-                                   m_graph.g.node_positions[idx][0],
-                                   m_graph.g.node_positions[idx][1]);
+                                   m_g.node_positions[idx][0],
+                                   m_g.node_positions[idx][1]);
 
-                if (ids.exists(m_graph.g.node_components[idx])) {
-                    auto& compo = ids
-                                    .components[m_graph.g.node_components[idx]];
+                if (ids.exists(m_g.node_components[idx])) {
+                    auto& compo = ids.components[m_g.node_components[idx]];
                     if (not compo.x.empty()) {
                         if (ImGui::TreeNodeEx("input ports")) {
                             const auto& xnames = compo.x
@@ -882,8 +874,8 @@ bool graph_component_editor_data::show_selected_nodes(
                                                 undefined<component_id>());
             r) {
             for (const auto id : selected_nodes) {
-                if (m_graph.g.nodes.exists(id)) {
-                    m_graph.g.node_components[id] = r.id;
+                if (m_g.nodes.exists(id)) {
+                    m_g.node_components[id] = r.id;
                     ++u;
                 }
             }
@@ -892,8 +884,8 @@ bool graph_component_editor_data::show_selected_nodes(
         static auto area = 1.f;
         if (ImGui::DragFloat("area", &area, 0.001f, 0.f, FLT_MAX)) {
             for (const auto id : selected_nodes) {
-                if (m_graph.g.nodes.exists(id)) {
-                    m_graph.g.node_areas[id] = area;
+                if (m_g.nodes.exists(id)) {
+                    m_g.node_areas[id] = area;
                     ++u;
                 }
             }
@@ -928,37 +920,84 @@ void graph_component_editor_data::read(application& app,
         debug::ensure(compo.type == component_type::graph);
 
         if (auto* g = ids.graph_components.try_to_get(compo.id.graph_id)) {
-            m_graph         = *g;
+            m_graph = *g;
+            if (const auto* gr = ids.graph_of(*g))
+                m_g = *gr;
+            else
+                m_g.clear();
+
             m_graph_changed = true;
             m_version       = version;
         }
     });
 }
 
+/// The graph component @a gc takes the graph @a g: the graph of its dot file,
+/// shared with the other components of this file, or a new graph without
+/// file. Its previous graph without file is freed.
+static void attach_graph(component_access& ids,
+                         graph_component&  gc,
+                         graph&&           g) noexcept
+{
+    const auto old = gc.g_id;
+
+    if (auto* cached = ids.find_graph(g.file)) {
+        const auto file = g.file;
+        *cached         = std::move(g);
+        cached->file    = file;
+        gc.g_id         = ids.graphs.get_id(*cached);
+    } else if (ids.graphs.can_alloc(1) or ids.graphs.grow<3, 2>()) {
+        gc.g_id = ids.graphs.get_id(ids.graphs.alloc(std::move(g)));
+    }
+
+    if (old != gc.g_id)
+        if (const auto* o = ids.graphs.try_to_get(old);
+            o and is_undefined(o->file))
+            ids.graphs.free(old);
+}
+
 void graph_component_editor_data::write(application& app,
                                         component&   compo) noexcept
 {
-    auto c_ptr = std::make_unique<component>(compo);
-    auto g_ptr = std::make_unique<graph_component>(m_graph);
+    auto c_ptr  = std::make_unique<component>(compo);
+    auto gc_ptr = std::make_unique<graph_component>(m_graph);
+    auto g_ptr  = std::make_unique<graph>(m_g);
+    auto attach = std::exchange(m_attach_graph, false);
 
     // The editor keeps its copy until the write is applied: the reads skip the
     // modeling until its version changes, and the first change applies this
     // write (the main thread applies all the posted writes at once).
     m_version = app.mod.version();
 
-    app.post_modeling_write([c = std::move(c_ptr), g = std::move(g_ptr),
-                             id = m_id](auto&, auto& ids) {
+    app.post_modeling_write([c = std::move(c_ptr), gc = std::move(gc_ptr),
+                             g = std::move(g_ptr), id = m_id,
+                             attach](auto&, auto& ids) {
         if (not ids.exists(id))
             return;
 
         const auto type    = c->type;
         ids.components[id] = std::move(*c);
 
-        if (type == component_type::graph) {
-            const auto graph_id = ids.components[id].id.graph_id;
+        if (type != component_type::graph)
+            return;
 
-            if (auto* graph = ids.graph_components.try_to_get(graph_id))
-                *graph = std::move(*g);
+        auto* dst = ids.graph_components.try_to_get(
+          ids.components[id].id.graph_id);
+        if (not dst)
+            return;
+
+        // The graph of the component is the one of the modeling: a write
+        // posted before the read of a new graph keeps it.
+        const auto g_id = dst->g_id;
+        *dst            = std::move(*gc);
+        dst->g_id       = g_id;
+
+        if (attach) {
+            attach_graph(ids, *dst, std::move(*g));
+        } else if (auto* graph = ids.graph_of(*dst)) {
+            const auto file = graph->file;
+            *graph          = std::move(*g);
+            graph->file     = file;
         }
     });
 }

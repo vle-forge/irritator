@@ -16,25 +16,22 @@
 
 namespace irt {
 
-name_str graph_component::make_unique_name_id(
-  const graph_node_id v) const noexcept
+name_str graph_component::make_unique_name_id(const graph_node_id v) noexcept
 {
-    debug::ensure(g.nodes.exists(v));
-
     return format_n<32>("{}", get_index(v));
 }
 
 static auto build_graph_children(
   const component_access&                       ids,
-  const graph_component&                        graph,
+  const graph&                                  g,
   data_array<graph_component::child, child_id>& cache,
   vector<name_str>& cache_names) noexcept -> table<graph_node_id, child_id>
 {
     table<graph_node_id, child_id> tr;
-    tr.data.reserve(graph.g.nodes.ssize());
+    tr.data.reserve(g.nodes.ssize());
 
-    for (const auto node_id : graph.g.nodes) {
-        const auto compo_id = graph.g.node_components[node_id];
+    for (const auto node_id : g.nodes) {
+        const auto compo_id = g.node_components[node_id];
 
         if (ids.exists(compo_id)) {
             auto& ch = cache.alloc(compo_id, node_id);
@@ -50,7 +47,7 @@ static auto build_graph_children(
 
     for (const auto x : tr.data)
         if (is_defined(x.value))
-            cache_names[x.value] = graph.make_unique_name_id(x.id);
+            cache_names[x.value] = graph_component::make_unique_name_id(x.id);
 
     return tr;
 }
@@ -66,16 +63,16 @@ struct get_edges_result {
 
 static auto get_edges(
   const component_access&                             ids,
-  const graph_component&                              graph,
+  const graph&                                        g,
   const table<graph_node_id, child_id>&               vertex,
   const graph_edge_id                                 index,
   const data_array<graph_component::child, child_id>& cache) noexcept
   -> std::optional<get_edges_result>
 {
-    const auto u_id = graph.g.edges_nodes[index][0].first;
-    const auto v_id = graph.g.edges_nodes[index][1].first;
+    const auto u_id = g.edges_nodes[index][0].first;
+    const auto v_id = g.edges_nodes[index][1].first;
 
-    if (graph.g.nodes.exists(u_id) and graph.g.nodes.exists(v_id)) {
+    if (g.nodes.exists(u_id) and g.nodes.exists(v_id)) {
         const auto u = vertex.get(u_id);
         const auto v = vertex.get(v_id);
 
@@ -87,48 +84,14 @@ static auto get_edges(
                         .dst   = *v,
                         .c_src = src->compo_id,
                         .c_dst = dst->compo_id,
-                        .p_src = graph.g.edges_nodes[index][0].second,
-                        .p_dst = graph.g.edges_nodes[index][1].second,
+                        .p_src = g.edges_nodes[index][0].second,
+                        .p_dst = g.edges_nodes[index][1].second,
                     };
             }
         }
     }
 
     return std::nullopt;
-}
-
-void graph_component::update_position() noexcept
-{
-    reset_position();
-
-    for (const auto id : g.nodes) {
-        const auto idx = get_index(id);
-
-        top_left_limit[0] = std::min(
-          top_left_limit[0], g.node_positions[idx][0] - g.node_areas[idx]);
-        top_left_limit[1] = std::min(
-          top_left_limit[1], g.node_positions[idx][1] - g.node_areas[idx]);
-        bottom_right_limit[0] = std::max(
-          bottom_right_limit[0], g.node_positions[idx][0] + g.node_areas[idx]);
-        bottom_right_limit[1] = std::max(
-          bottom_right_limit[1], g.node_positions[idx][1] + g.node_areas[idx]);
-    }
-
-    if (top_left_limit[0] == bottom_right_limit[0]) {
-        top_left_limit[0]     = -1.f;
-        bottom_right_limit[0] = 1.f;
-    }
-
-    if (top_left_limit[1] == bottom_right_limit[1]) {
-        top_left_limit[1]     = -1.f;
-        bottom_right_limit[1] = 1.f;
-    }
-}
-
-void graph_component::reset_position() noexcept
-{
-    top_left_limit     = { +INFINITY, +INFINITY };
-    bottom_right_limit = { -INFINITY, -INFINITY };
 }
 
 static status remove_duplicated_connections(
@@ -201,7 +164,7 @@ static connection_add_result in_out_connection_add(
 
 static connection_add_result named_connection_add(
   const component_access&                ids,
-  const graph_component&                 compo,
+  const graph&                           g,
   const get_edges_result&                edge,
   data_array<connection, connection_id>& cache_connections) noexcept
 {
@@ -225,7 +188,7 @@ static connection_add_result named_connection_add(
               });
           });
 
-        if (not compo.g.flags[graph::option_flags::directed]) {
+        if (not g.flags[graph::option_flags::directed]) {
             c_dst.y.for_each<port_str>(
               [&](const auto sid, const auto& sname) noexcept {
                   c_src.x.for_each<port_str>(
@@ -307,18 +270,19 @@ static connection_add_result named_suffix_connection_add(
 static status build_graph_connections(
   const component_access&                             ids,
   const graph_component&                              graph,
+  const irt::graph&                                   g,
   const table<graph_node_id, child_id>&               vertex,
   const data_array<graph_component::child, child_id>& cache,
   data_array<connection, connection_id>& cache_connections) noexcept
 {
-    if (not cache_connections.reserve(graph.g.edges.capacity()) and
+    if (not cache_connections.reserve(g.edges.capacity()) and
         not cache_connections.grow<2, 1>())
         return make_error(modeling_errc::graph_connection_container_full);
 
     switch (graph.type) {
     case graph_component::connection_type::in_out:
-        for (const auto id : graph.g.edges) {
-            const auto edges_opt = get_edges(ids, graph, vertex, id, cache);
+        for (const auto id : g.edges) {
+            const auto edges_opt = get_edges(ids, g, vertex, id, cache);
 
             if (edges_opt.has_value()) {
                 in_out_connection_add(ids, *edges_opt, cache_connections);
@@ -327,18 +291,18 @@ static status build_graph_connections(
         break;
 
     case graph_component::connection_type::name:
-        for (const auto id : graph.g.edges) {
-            const auto edges_opt = get_edges(ids, graph, vertex, id, cache);
+        for (const auto id : g.edges) {
+            const auto edges_opt = get_edges(ids, g, vertex, id, cache);
 
             if (edges_opt.has_value()) {
-                named_connection_add(ids, graph, *edges_opt, cache_connections);
+                named_connection_add(ids, g, *edges_opt, cache_connections);
             }
         }
         break;
 
     case graph_component::connection_type::name_suffix:
-        for (const auto id : graph.g.edges) {
-            const auto edges_opt = get_edges(ids, graph, vertex, id, cache);
+        for (const auto id : g.edges) {
+            const auto edges_opt = get_edges(ids, g, vertex, id, cache);
 
             if (edges_opt.has_value()) {
                 named_suffix_connection_add(ids, *edges_opt, cache_connections);
@@ -361,12 +325,17 @@ expected<void> graph_component::build_cache(
     cache_connections.clear();
     cache_names.clear();
 
-    cache.reserve(g.nodes.size());
-    if (not cache.can_alloc(g.nodes.size()))
+    const auto* g = ids.graph_of(*this);
+    if (not g)
+        return success();
+
+    cache.reserve(g->nodes.size());
+    if (not cache.can_alloc(g->nodes.size()))
         return make_error(modeling_errc::graph_children_container_full);
 
-    const auto vec = build_graph_children(ids, *this, cache, cache_names);
-    return build_graph_connections(ids, *this, vec, cache, cache_connections);
+    const auto vec = build_graph_children(ids, *g, cache, cache_names);
+    return build_graph_connections(ids, *this, *g, vec, cache,
+                                   cache_connections);
 }
 
 bool graph_component::exists_input_connection(const port_id       x,

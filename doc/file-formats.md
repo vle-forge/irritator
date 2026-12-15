@@ -246,8 +246,9 @@ A graph places child components on the vertices of the graph of a dot file.
 ```
 
 `graph-type` is always `dot-file`: `path`, `dir` and `file` give a Graphviz
-file, which holds the vertices, their components and the edges. Saving the
-component writes this file too. The random graphs (`scale-free`,
+file, which holds the vertices, their components and the edges. The
+components that use the same dot file share its graph. Saving the component
+writes this file too. The random graphs (`scale-free`,
 `small-world`) of older files are refused: the graph editor generates them and
 saves them in a dot file.
 

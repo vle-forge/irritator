@@ -3073,15 +3073,15 @@ struct json_reader {
     bool dispatch_graph_type(const rapidjson::Value& val,
                              const rapidjson::Value& name,
                              const file_access&      files,
-                             graph_component&        graph) noexcept
+                             file_path_id&           file) noexcept
     {
         auto_stack s(this, "component graph type");
 
         debug::ensure(name.IsString());
 
         if ("dot-file"sv == name.GetString()) {
-            graph.file = undefined<file_path_id>();
-            return read_dot_graph_param(val, files, graph);
+            file = undefined<file_path_id>();
+            return read_dot_graph_param(val, files, file);
         }
 
         if ("scale-free"sv == name.GetString() or
@@ -3094,7 +3094,7 @@ struct json_reader {
 
     bool read_dot_graph_param(const rapidjson::Value& val,
                               const file_access&      files,
-                              graph_component&        graph) noexcept
+                              file_path_id&           file) noexcept
     {
         auto_stack s(this, "read dot graph parameters");
 
@@ -3121,7 +3121,7 @@ struct json_reader {
                                                  file_path.sv(), m_reg);
 
             if (files.file_paths.try_to_get(file_id))
-                graph.file = file_id;
+                file = file_id;
             else
                 warning("graph-component: fail to found file {}/{}",
                         dir_path.sv(), file_path.sv());
@@ -3357,24 +3357,40 @@ struct json_reader {
                is_grid_valid(grid);
     }
 
-    bool graph_component_build_graph(const file_access&      files,
-                                     const component_access& ids,
-                                     graph_component&        graph) noexcept
+    /// The components of a dot file share its graph, read at the start of
+    /// the modeling or now for a dot file written since.
+    bool graph_component_build_graph(const file_access& files,
+                                     component_access&  ids,
+                                     graph_component&   graph,
+                                     const file_path_id file) noexcept
     {
         auto_stack s(this, "component graph build graph");
 
-        if (not files.file_paths.try_to_get(graph.file))
+        if (not files.file_paths.try_to_get(file))
             return false;
 
-        for (const auto& g : ids.graphs) {
-            if (g.file == graph.file) {
-                graph.g = g;
-                graph.update_position();
-                return true;
-            }
+        if (const auto* g = ids.find_graph(file)) {
+            graph.g_id = ids.graphs.get_id(*g);
+            return true;
         }
 
-        return false;
+        const auto path = files.get_fs_path(file);
+        if (not path)
+            return error("graph-component: no path for the dot file");
+
+        auto parsed = parse_dot_file(files, ids, *path,
+                                     files.registry_of(file));
+        if (not parsed)
+            return error("graph-component: fail to read the dot file {}",
+                         path->sv());
+
+        if (not ids.graphs.can_alloc(1) and not ids.graphs.grow<3, 2>())
+            return error("too much graphs");
+
+        auto& g    = ids.graphs.alloc(std::move(*parsed));
+        g.file     = file;
+        graph.g_id = ids.graphs.get_id(g);
+        return true;
     }
 
     bool read_graph_child_connection(const rapidjson::Value& val,
@@ -3406,12 +3422,16 @@ struct json_reader {
         if (not(v and child_port and port))
             return error("missing v, id or {} in graph connection", port_key);
 
-        const auto id = graph.g.nodes.get_from_index(*v);
+        const auto* g = ids.graph_of(graph);
+        if (not g)
+            return error("graph connection without graph");
+
+        const auto id = g->nodes.get_from_index(*v);
         if (is_undefined(id))
             return error("bad child vertex {}", *v);
 
         const auto ports = find_connection_ports(
-          ids, compo, graph.g.node_components[id], child_port->sv(), port->sv(),
+          ids, compo, g->node_components[id], child_port->sv(), port->sv(),
           is_input);
 
         if (not ports) {
@@ -3476,13 +3496,14 @@ struct json_reader {
         auto& graph       = ids.graph_components.alloc();
         compo.type        = component_type::graph;
         compo.id.graph_id = ids.graph_components.get_id(graph);
+        auto file         = undefined<file_path_id>();
 
         return for_each_member(
           val, [&](const auto name, const auto& value) noexcept -> bool {
               if ("graph-type"sv == name)
                   return value.IsString() &&
-                         dispatch_graph_type(val, value, files, graph) &&
-                         graph_component_build_graph(files, ids, graph);
+                         dispatch_graph_type(val, value, files, file) &&
+                         graph_component_build_graph(files, ids, graph, file);
 
               if ("connections"sv == name)
                   return read_graph_connections(value, files, ids, compo,
@@ -6936,7 +6957,11 @@ struct json_writer {
         w.Key("graph-type");
         w.String("dot-file");
 
-        const auto* file = files.file_paths.try_to_get(g.file);
+        static const graph empty;
+        const auto*        graph_ptr = ids.graph_of(g);
+        const auto&        gr        = graph_ptr ? *graph_ptr : empty;
+
+        const auto* file = files.file_paths.try_to_get(gr.file);
         const auto* dir  = file ? files.dir_paths.try_to_get(file->parent)
                                 : nullptr;
 
@@ -6952,9 +6977,9 @@ struct json_writer {
                      static_cast<rapidjson::SizeType>(file->path.size()));
         }
 
-        if (auto f = files.get_fs_path(g.file); f.has_value()) {
-            if (not write_dot_file(files, ids, g.g, *f,
-                                   files.registry_of(g.file))) {
+        if (auto f = files.get_fs_path(gr.file); f.has_value()) {
+            if (not write_dot_file(files, ids, gr, *f,
+                                   files.registry_of(gr.file))) {
                 log(
                   log_level::error,
                   [](auto& m, const auto* dir, const auto* file) noexcept {
@@ -6973,10 +6998,10 @@ struct json_writer {
         w.Key("connections");
         w.StartArray();
         for (const auto& con : g.input_connections) {
-            if (not g.g.nodes.exists(con.v))
+            if (not gr.nodes.exists(con.v))
                 continue;
 
-            const auto child_compo_id = g.g.node_components[con.v];
+            const auto child_compo_id = gr.node_components[con.v];
             if (not ids.exists(child_compo_id))
                 continue;
 
@@ -6996,10 +7021,10 @@ struct json_writer {
         }
 
         for (const auto& con : g.output_connections) {
-            if (not g.g.nodes.exists(con.v))
+            if (not gr.nodes.exists(con.v))
                 continue;
 
-            const auto child_compo_id = g.g.node_components[con.v];
+            const auto child_compo_id = gr.node_components[con.v];
             if (not ids.exists(child_compo_id))
                 continue;
 

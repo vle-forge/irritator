@@ -85,6 +85,15 @@ irt::expected<irt::vector<char>> irt_write_dot_buffer(const irt::modeling& mod,
     });
 }
 
+/// The graph of the graph component @a g.
+static irt::graph& graph_of(irt::component_access&      ids,
+                            const irt::graph_component& g) noexcept
+{
+    auto* graph = ids.graph_of(g);
+    boost::ut::expect(boost::ut::fatal(graph != nullptr));
+    return *graph;
+}
+
 /// A ring of @a n vertices and a chord from each even vertex to the fifth
 /// next one: a fixed graph with several degrees.
 static void make_test_graph(irt::graph&             g,
@@ -1087,7 +1096,7 @@ int main()
                     compo_id = ids.alloc_graph_component();
                     auto& g  = ids.graph_components.get(
                       ids.components[compo_id].id.graph_id);
-                    make_test_graph(g.g, cell, 25);
+                    make_test_graph(graph_of(ids, g), cell, 25);
                 } else {
                     compo_id = ids.alloc_grid_component();
                     ids.grid_components.get(ids.components[compo_id].id.grid_id)
@@ -1334,9 +1343,9 @@ int main()
             auto& cg      = ids.components[cg_id];
             auto& g       = ids.graph_components.get(cg.id.graph_id);
             g.type        = irt::graph_component::connection_type::in_out;
-            make_test_graph(g.g, c_id, 25);
+            make_test_graph(graph_of(ids, g), c_id, 25);
 
-            node_size = g.g.nodes.ssize();
+            node_size = graph_of(ids, g).nodes.ssize();
         });
 
         mod.read([&](const auto& fs, const auto& ids) {
@@ -1373,9 +1382,9 @@ int main()
             auto& cg      = ids.components[cg_id];
             auto& g       = ids.graph_components.get(cg.id.graph_id);
             g.type        = irt::graph_component::connection_type::in_out;
-            make_test_graph(g.g, c_id, 64);
-            node_size     = g.g.nodes.ssize();
-            edge_size     = g.g.edges.ssize();
+            make_test_graph(graph_of(ids, g), c_id, 64);
+            node_size = graph_of(ids, g).nodes.ssize();
+            edge_size = graph_of(ids, g).edges.ssize();
         });
 
         mod.read([&](const auto& fs, const auto& ids) {
@@ -1419,10 +1428,10 @@ int main()
             auto& cg      = ids.components[cg_id];
             auto& g       = ids.graph_components.get(cg.id.graph_id);
             g.type        = irt::graph_component::connection_type::name;
-            make_test_graph(g.g, c_id, 64);
+            make_test_graph(graph_of(ids, g), c_id, 64);
 
-            node_size = g.g.nodes.ssize();
-            edge_size = g.g.edges.ssize();
+            node_size = graph_of(ids, g).nodes.ssize();
+            edge_size = graph_of(ids, g).edges.ssize();
         });
 
         mod.read([&](const auto& fs, const auto& ids) {
@@ -1470,10 +1479,10 @@ int main()
             auto& cg      = ids.components[cg_id];
             auto& g       = ids.graph_components.get(cg.id.graph_id);
             g.type        = irt::graph_component::connection_type::name_suffix;
-            make_test_graph(g.g, c_id, 16);
+            make_test_graph(graph_of(ids, g), c_id, 16);
 
-            node_size = g.g.nodes.ssize();
-            edge_size = g.g.edges.ssize();
+            node_size = graph_of(ids, g).nodes.ssize();
+            edge_size = graph_of(ids, g).edges.ssize();
         });
 
         mod.read([&](const auto& fs, const auto& ids) {
@@ -1498,7 +1507,7 @@ int main()
             graph_id   = ids.alloc_graph_component();
             auto& g    = ids.graph_components.get(
               ids.components[graph_id].id.graph_id);
-            make_test_graph(g.g, generic_id, 8);
+            make_test_graph(graph_of(ids, g), generic_id, 8);
 
             // Without component file, the graph has no directory.
             expect(irt::is_undefined(irt::assign_dot_file(fs, ids, graph_id)));
@@ -1510,7 +1519,7 @@ int main()
 
             const auto file = irt::assign_dot_file(fs, ids, graph_id);
             expect(fatal(irt::is_defined(file)));
-            expect(g.file == file);
+            expect(graph_of(ids, g).file == file);
             expect(fs.file_paths.get(file).path.sv() == "net.dot"sv);
             expect(fs.file_paths.get(file).parent == dir);
             expect(fs.file_paths.get(file).type == irt::file_type::dot_file);
@@ -1541,6 +1550,111 @@ int main()
 
             expect(irt::assign_dot_file(fs, ids, graph_id) == existing);
             expect(eq(fs.file_paths.ssize(), 2));
+        });
+    };
+
+    "graph-components-share-the-graph-of-a-dot-file"_test = [] {
+        const irt::temp_directory temp{ "graph-share" };
+        expect(fatal(temp.success()));
+
+        irt::modeling mod;
+        const auto    reg = irt::make_registred_dir(mod, "temp", temp.sv());
+        expect(fatal(reg.has_value()));
+        const auto dir = irt::make_dir(mod, *reg, "net");
+        expect(fatal(dir.has_value()));
+
+        irt::component_id a{ 0 };
+        mod.write([&](auto&, auto& ids) {
+            const auto cell = ids.alloc_generic_component();
+            a               = ids.alloc_graph_component();
+            make_test_graph(graph_of(ids, ids.graph_components.get(
+                                            ids.components[a].id.graph_id)),
+                            cell, 6);
+        });
+
+        // The save gives the graph its dot file, next to the component.
+        expect(fatal(irt::save_component(mod, *dir, a, "net.irt").has_value()));
+        expect(fatal(std::filesystem::exists(std::filesystem::path(temp.sv()) /
+                                             "net" / "net.dot")));
+
+        const auto text = json_save_component(mod, a);
+        const auto json = std::string_view(text.data(), text.size());
+        const auto b    = json_load_component(mod, json);
+        const auto c    = json_load_component(mod, json);
+        expect(fatal(b.has_value() and c.has_value()));
+
+        mod.write([&](auto&, auto& ids) {
+            const auto g_id = [&](const irt::component_id id) {
+                return ids.graph_components.get(ids.components[id].id.graph_id)
+                  .g_id;
+            };
+
+            expect(g_id(*b) == g_id(a));
+            expect(g_id(*c) == g_id(a));
+
+            // A copy shares the graph of the file, a free keeps it.
+            const auto copy = ids.copy(*b);
+            expect(fatal(copy.has_value()));
+            expect(g_id(*copy) == g_id(a));
+
+            const auto graphs = ids.graphs.ssize();
+            ids.free(*copy);
+            ids.free(*c);
+            expect(eq(ids.graphs.ssize(), graphs));
+            expect(ids.graphs.try_to_get(g_id(a)) != nullptr);
+        });
+    };
+
+    "graph-without-file-is-owned-by-its-component"_test = [] {
+        irt::modeling mod;
+
+        mod.write([&](auto&, auto& ids) {
+            const auto cell = ids.alloc_generic_component();
+            const auto a    = ids.alloc_graph_component();
+            auto& ga = ids.graph_components.get(ids.components[a].id.graph_id);
+            make_test_graph(graph_of(ids, ga), cell, 5);
+
+            const auto copy = ids.copy(a);
+            expect(fatal(copy.has_value()));
+            const auto& gc = ids.graph_components.get(
+              ids.components[*copy].id.graph_id);
+
+            expect(gc.g_id != ga.g_id);
+            expect(eq(graph_of(ids, gc).nodes.ssize(), 5));
+            expect(eq(ids.graphs.ssize(), 2));
+
+            ids.free(*copy);
+            expect(eq(ids.graphs.ssize(), 1));
+        });
+    };
+
+    "graph-saved-in-a-read-dot-file-replaces-its-graph"_test = [] {
+        irt::modeling mod;
+
+        mod.write([&](auto& fs, auto& ids) {
+            const auto r    = fs.alloc_registred("r", 0);
+            const auto dir  = fs.alloc_dir(r, "d");
+            const auto dot  = fs.alloc_file(dir, "net.dot",
+                                            irt::file_type::dot_file);
+            const auto cell = ids.alloc_generic_component();
+
+            // The graph read from net.dot, shared by the component a.
+            const auto a = ids.alloc_graph_component();
+            auto& ga = ids.graph_components.get(ids.components[a].id.graph_id);
+            make_test_graph(graph_of(ids, ga), cell, 8);
+            graph_of(ids, ga).file = dot;
+
+            const auto b = ids.alloc_graph_component();
+            auto& gb = ids.graph_components.get(ids.components[b].id.graph_id);
+            make_test_graph(graph_of(ids, gb), cell, 3);
+            ids.component_file_paths[b].file = fs.alloc_file(
+              dir, "net.irt", irt::file_type::component_file);
+
+            expect(irt::assign_dot_file(fs, ids, b) == dot);
+            expect(gb.g_id == ga.g_id);
+            expect(eq(graph_of(ids, ga).nodes.ssize(), 3));
+            expect(graph_of(ids, ga).file == dot);
+            expect(eq(ids.graphs.ssize(), 1));
         });
     };
 
@@ -2142,18 +2256,18 @@ int main()
             const auto graph_id = ids.alloc_graph_component();
             auto&      graph    = ids.components[graph_id];
             auto&      g        = ids.graph_components.get(graph.id.graph_id);
-            expect(fatal(g.g.reserve(4, 0).has_value()));
+            expect(fatal(graph_of(ids, g).reserve(4, 0).has_value()));
 
             for (auto& id : v) {
-                const auto ret = g.g.alloc_node();
+                const auto ret = graph_of(ids, g).alloc_node();
                 expect(fatal(ret.has_value()));
                 id                      = *ret;
-                g.g.node_components[id] = node_id;
+                graph_of(ids, g).node_components[id] = node_id;
             }
 
             // The observed nodes are beyond the number of nodes.
-            g.g.nodes.free(v[0]);
-            g.g.nodes.free(v[1]);
+            graph_of(ids, g).nodes.free(v[0]);
+            graph_of(ids, g).nodes.free(v[1]);
 
             return graph_id;
         });
@@ -2212,17 +2326,18 @@ int main()
             const auto graph_id = ids.alloc_graph_component();
             auto&      graph    = ids.components[graph_id];
             auto&      g        = ids.graph_components.get(graph.id.graph_id);
-            expect(fatal(g.g.reserve(3, 0).has_value()));
+            expect(fatal(graph_of(ids, g).reserve(3, 0).has_value()));
 
             std::array<irt::graph_node_id, 3> v{};
             for (auto& id : v) {
-                const auto ret = g.g.alloc_node();
+                const auto ret = graph_of(ids, g).alloc_node();
                 expect(fatal(ret.has_value()));
                 id                      = *ret;
-                g.g.node_components[id] = node_id;
+                graph_of(ids, g).node_components[id] = node_id;
             }
-            g.g.nodes.free(v[0]);
-            g.g.node_components[v[2]] = irt::undefined<irt::component_id>();
+            graph_of(ids, g).nodes.free(v[0]);
+            graph_of(ids, g)
+              .node_components[v[2]] = irt::undefined<irt::component_id>();
 
             auto graph_in = graph.get_or_add_x("in");
             expect(fatal(g.connect_input(graph_in, v[1], node_in).has_value()));
@@ -3436,14 +3551,14 @@ int main()
         mod.write([&](auto&, auto& ids) {
             auto& cg = ids.components[cg_id];
             auto& g  = ids.graph_components.get(cg.id.graph_id);
-            g.g      = *ret;
+            graph_of(ids, g) = *ret;
 
-            for (const auto id : g.g.nodes)
-                g.g.node_components[id] = compo_id;
+            for (const auto id : graph_of(ids, g).nodes)
+                graph_of(ids, g).node_components[id] = compo_id;
 
             g.type = irt::graph_component::connection_type::name;
-            g.g.flags.reset(irt::graph::option_flags::directed);
-            edge_size = g.g.edges.size() * 2u * 2u;
+            graph_of(ids, g).flags.reset(irt::graph::option_flags::directed);
+            edge_size = graph_of(ids, g).edges.size() * 2u * 2u;
         });
 
         mod.read([&](const auto& fs, const auto& ids) {
@@ -3545,13 +3660,13 @@ int main()
             auto& cg = ids.components[cg_id];
             auto& g  = ids.graph_components.get(cg.id.graph_id);
 
-            g.g = *ret;
+            graph_of(ids, g) = *ret;
 
-            for (const auto id : g.g.nodes)
-                g.g.node_components[id] = compo_id;
+            for (const auto id : graph_of(ids, g).nodes)
+                graph_of(ids, g).node_components[id] = compo_id;
 
             g.type    = irt::graph_component::connection_type::name;
-            edge_size = g.g.edges.size();
+            edge_size = graph_of(ids, g).edges.size();
         });
 
         pj.native_sum_ports = false;
@@ -3707,10 +3822,10 @@ int main()
             auto& cg = ids.components[cg_id];
             auto& g  = ids.graph_components.get(cg.id.graph_id);
 
-            g.g = *ret;
+            graph_of(ids, g) = *ret;
 
-            for (const auto id : g.g.nodes)
-                g.g.node_components[id] = compo_id;
+            for (const auto id : graph_of(ids, g).nodes)
+                graph_of(ids, g).node_components[id] = compo_id;
 
             g.type = irt::graph_component::connection_type::name;
 
@@ -3728,7 +3843,7 @@ int main()
                               ch_head_cnt, irt::connection::port{ .model = 0 })
                      .has_value());
 
-            edge_size = g.g.edges.size();
+            edge_size = graph_of(ids, g).edges.size();
         });
 
         pj.native_sum_ports = false;
@@ -5720,16 +5835,19 @@ int main()
 
             irt::graph_component g;
             g.type = irt::graph_component::connection_type::name_suffix;
+            expect(fatal(ids.graphs.can_alloc(1) or
+                         ids.graphs.template grow<2, 1>()));
+            g.g_id = ids.graphs.get_id(ids.graphs.alloc());
 
-            const auto a = g.g.alloc_node();
-            const auto b = g.g.alloc_node();
+            const auto a = graph_of(ids, g).alloc_node();
+            const auto b = graph_of(ids, g).alloc_node();
             expect(a.has_value() and b.has_value()) << fatal;
-            g.g.node_components[*a] = c_id;
-            g.g.node_components[*b] = c_id;
+            graph_of(ids, g).node_components[*a] = c_id;
+            graph_of(ids, g).node_components[*b] = c_id;
 
-            expect(g.g.alloc_edge(*a, *b).has_value());
-            expect(g.g.alloc_edge(*a, *b).has_value());
-            expect(g.g.alloc_edge(*b, *a).has_value());
+            expect(graph_of(ids, g).alloc_edge(*a, *b).has_value());
+            expect(graph_of(ids, g).alloc_edge(*a, *b).has_value());
+            expect(graph_of(ids, g).alloc_edge(*b, *a).has_value());
 
             irt::data_array<irt::graph_component::child, irt::child_id> cache;
             irt::data_array<irt::connection, irt::connection_id>        cons;

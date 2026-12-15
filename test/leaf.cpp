@@ -832,12 +832,17 @@ int main()
         const auto cells = mod.read([&](const auto&, const auto& ids) {
             irt::vector<irt::name_str> names;
             for (const auto& g : ids.graph_components) {
-                const auto& gr = g.g;
+                const auto* graph = ids.graph_of(g);
+                if (not graph)
+                    continue;
+
+                const auto& gr = *graph;
                 for (const auto e : gr.edges) {
                     const auto& ends = gr.edges_nodes[e];
                     if (gr.node_names[ends[0].first] == "attack")
                         names.emplace_back(
-                          g.make_unique_name_id(ends[1].first));
+                          irt::graph_component::make_unique_name_id(
+                            ends[1].first));
                     else if (gr.node_names[ends[1].first] == "attack")
                         names.emplace_back(
                           g.make_unique_name_id(ends[0].first));

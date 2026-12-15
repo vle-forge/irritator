@@ -14,6 +14,15 @@
 
 namespace irt {
 
+/// The graph of @a g, or an empty graph if it has none.
+static const graph& graph_or_empty(const component_access& ids,
+                                   const graph_component&  g) noexcept
+{
+    static const graph empty;
+    const auto*        ptr = ids.graph_of(g);
+    return ptr ? *ptr : empty;
+}
+
 enum class component_editor_result_type : u8 {
     do_store_component,
     do_store_file_path,
@@ -89,15 +98,13 @@ static void update_child_components(const component_access& ids,
                 break;
         break;
 
-    case component_type::graph:
-        for (const auto id :
-             ids.graph_components.get(compo.id.graph_id).g.nodes) {
-            const auto c_id = ids.graph_components.get(compo.id.graph_id)
-                                .g.node_components[id];
-            if (not push_back_if_not_find(vec, c_id))
+    case component_type::graph: {
+        const auto& g = graph_or_empty(
+          ids, ids.graph_components.get(compo.id.graph_id));
+        for (const auto id : g.nodes)
+            if (not push_back_if_not_find(vec, g.node_components[id]))
                 break;
-        }
-        break;
+    } break;
 
     default:
         break;
@@ -698,11 +705,11 @@ static child_id show_node_selection(ImGuiTextFilter&   filter,
 }
 
 static graph_node_id show_node_selection(ImGuiTextFilter& filter,
-                                         graph_component& graph,
+                                         const graph&     g,
                                          graph_node_id    selected) noexcept
 {
-    const auto label = label_str{ graph.g.nodes.exists(selected)
-                                    ? graph.g.node_names[get_index(selected)]
+    const auto label = label_str{ g.nodes.exists(selected)
+                                    ? g.node_names[get_index(selected)]
                                     : std::string_view{ "-" } };
 
     if (ImGui::BeginCombo("Node", label.c_str())) {
@@ -719,12 +726,12 @@ static graph_node_id show_node_selection(ImGuiTextFilter& filter,
             selected = undefined<graph_node_id>();
         }
 
-        for (const auto id : graph.g.nodes) {
+        for (const auto id : g.nodes) {
             const auto idx = get_index(id);
             ImGui::PushID(idx);
 
-            if (not graph.g.node_names[idx].empty()) {
-                const auto temp = label_str{ graph.g.node_names[idx] };
+            if (not g.node_names[idx].empty()) {
+                const auto temp = label_str{ g.node_names[idx] };
 
                 if (filter.PassFilter(temp.c_str())) {
                     ImGui::PushID(idx);
@@ -1214,7 +1221,8 @@ static bool show_input_connections_new(const component_access& ids,
     con.x = show_input_port(tab.compo, con.x);
 
     if (is_defined(con.x)) {
-        const auto new_selected = show_node_selection(filter, graph, con.v);
+        const auto new_selected = show_node_selection(
+          filter, graph_or_empty(ids, graph), con.v);
         if (new_selected != con.v) {
             con.v  = new_selected;
             con.id = undefined<port_id>();
@@ -1223,7 +1231,8 @@ static bool show_input_connections_new(const component_access& ids,
     }
 
     if (is_defined(con.v)) {
-        const auto sel_compo_id = graph.g.node_components[get_index(con.v)];
+        const auto sel_compo_id = graph_or_empty(ids, graph)
+                                    .node_components[get_index(con.v)];
         if (ids.exists(sel_compo_id)) {
             auto& sel_compo = ids.components[sel_compo_id];
             temp            = sel_compo.x.exists(con.id)
@@ -1291,7 +1300,8 @@ static bool show_output_connections_new(const component_access& ids,
     con.y = show_output_port(tab.compo, con.y);
 
     if (is_defined(con.y)) {
-        const auto new_selected = show_node_selection(filter, graph, con.v);
+        const auto new_selected = show_node_selection(
+          filter, graph_or_empty(ids, graph), con.v);
         if (new_selected != con.v) {
             con.v  = new_selected;
             con.id = undefined<port_id>();
@@ -1299,7 +1309,8 @@ static bool show_output_connections_new(const component_access& ids,
     }
 
     if (is_defined(con.id)) {
-        const auto sel_compo_id = graph.g.node_components[get_index(con.v)];
+        const auto sel_compo_id = graph_or_empty(ids, graph)
+                                    .node_components[get_index(con.v)];
 
         if (ids.exists(sel_compo_id)) {
             auto& sel_compo = ids.components[sel_compo_id];
@@ -1587,19 +1598,21 @@ static bool show_input_connections(const component_access& ids,
             to_del = con_id;
         ImGui::SameLine();
 
-        if (g.g.nodes.exists(con.v)) {
-            auto sub_compo_id = g.g.node_components[get_index(con.v)];
+        if (graph_or_empty(ids, g).nodes.exists(con.v)) {
+            auto sub_compo_id = graph_or_empty(ids, g)
+                                  .node_components[get_index(con.v)];
             if (ids.exists(sub_compo_id)) {
                 auto& sub_compo = ids.components[sub_compo_id];
 
                 if (sub_compo.x.exists(con.id) and tab.compo.x.exists(con.x)) {
                     ImGui::SetNextItemAllowOverlap();
 
-                    ImGui::TextFormat("{} connected to node {} port "
-                                      "{}\n",
-                                      tab.compo.x.get<port_str>(con.x).sv(),
-                                      g.g.node_names[get_index(con.v)],
-                                      sub_compo.x.get<port_str>(con.id).sv());
+                    ImGui::TextFormat(
+                      "{} connected to node {} port "
+                      "{}\n",
+                      tab.compo.x.get<port_str>(con.x).sv(),
+                      graph_or_empty(ids, g).node_names[get_index(con.v)],
+                      sub_compo.x.get<port_str>(con.id).sv());
                 } else
                     to_del = con_id;
             } else
@@ -1635,18 +1648,20 @@ static bool show_output_connections(const component_access& ids,
             to_del = con_id;
         ImGui::SameLine();
 
-        if (g.g.nodes.exists(con.v)) {
-            auto sub_compo_id = g.g.node_components[get_index(con.v)];
+        if (graph_or_empty(ids, g).nodes.exists(con.v)) {
+            auto sub_compo_id = graph_or_empty(ids, g)
+                                  .node_components[get_index(con.v)];
             if (ids.exists(sub_compo_id)) {
                 auto& sub_compo = ids.components[sub_compo_id];
                 if (sub_compo.y.exists(con.id) and tab.compo.y.exists(con.y)) {
                     ImGui::SetNextItemAllowOverlap();
 
-                    ImGui::TextFormat("{} connected to node {} port "
-                                      "{}\n",
-                                      tab.compo.y.get<port_str>(con.y).sv(),
-                                      g.g.node_names[get_index(con.v)],
-                                      sub_compo.y.get<port_str>(con.id).sv());
+                    ImGui::TextFormat(
+                      "{} connected to node {} port "
+                      "{}\n",
+                      tab.compo.y.get<port_str>(con.y).sv(),
+                      graph_or_empty(ids, g).node_names[get_index(con.v)],
+                      sub_compo.y.get<port_str>(con.id).sv());
                 } else
                     to_del = con_id;
             } else

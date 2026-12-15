@@ -44,7 +44,11 @@ file_path_id assign_dot_file(file_access&       fs,
     if (not ids.exists(id) or ids.components[id].type != component_type::graph)
         return undefined<file_path_id>();
 
-    auto* g = ids.graph_components.try_to_get(ids.components[id].id.graph_id);
+    auto* gc = ids.graph_components.try_to_get(ids.components[id].id.graph_id);
+    if (not gc)
+        return undefined<file_path_id>();
+
+    auto* g = ids.graph_of(*gc);
     if (not g)
         return undefined<file_path_id>();
 
@@ -70,21 +74,15 @@ file_path_id assign_dot_file(file_access&       fs,
     if (not is_defined(file))
         return undefined<file_path_id>();
 
-    g->file = file;
-
-    // The project and a new read of the component take the graph of the dot
-    // file from this cache, filled with the dot files at the start.
-    for (auto& cached : ids.graphs) {
-        if (cached.file == file) {
-            cached      = g->g;
-            cached.file = file;
-            return file;
-        }
-    }
-
-    if (ids.graphs.can_alloc(1) or ids.graphs.grow<3, 2>()) {
-        auto& cached = ids.graphs.alloc(g->g);
-        cached.file  = file;
+    // The graph replaces the one read from this file: the components that
+    // share the file read the new graph, as they will from the disk.
+    if (auto* cached = ids.find_graph(file); cached and cached != g) {
+        *cached      = std::move(*g);
+        cached->file = file;
+        ids.graphs.free(gc->g_id);
+        gc->g_id = ids.graphs.get_id(*cached);
+    } else {
+        g->file = file;
     }
 
     return file;
@@ -181,6 +179,10 @@ expected<file_path_id> save_component(modeling&              mod,
         if (ids.component_colors[id] == white)
             ids.component_colors[id] = component_color(
               file.substr(0, file.rfind('.')));
+
+        if (ids.components[id].type == component_type::graph and
+            is_undefined(assign_dot_file(fs, ids, id)))
+            return make_error(modeling_errc::file_error);
 
         irt_check(mod.save(ids, fs, id));
 
