@@ -614,6 +614,26 @@ static bool remove_nodes(generic_component& gen, editor_data& data) noexcept
     return u > 0;
 }
 
+static bool duplicate_nodes(generic_component& gen, editor_data& data) noexcept
+{
+    // The copies grow the children: the selected identifiers are read first.
+    vector<child_id> selected;
+    for (const auto i : data.editor.selected_nodes())
+        if (data.nodes[i].type == node_kind::child)
+            selected.emplace_back(data.nodes[i].child);
+
+    auto u = 0;
+    for (const auto id : selected) {
+        if (gen.duplicate(id, 40.f, 40.f))
+            ++u;
+        else
+            log(log_level::error,
+                [](auto& m) { m = "Generic editor: the children are full"; });
+    }
+
+    return u > 0;
+}
+
 static bool remove_links(generic_component& gen, editor_data& data) noexcept
 {
     auto u = 0;
@@ -1027,13 +1047,19 @@ static bool show_popup_menuitem(const component_access&        ids,
           ImGui::GetMousePosOnOpeningCurrentPopup());
 
         if (not data.editor.selected_links().empty())
-            if (ImGui::MenuItem("Delete selected links")) {
+            if (ImGui::MenuItem("Delete selected links", "Del")) {
                 u += remove_links(gen, data);
                 data.editor.clear_selection();
             }
 
         if (not data.editor.selected_nodes().empty())
-            if (ImGui::MenuItem("Delete selected nodes")) {
+            if (ImGui::MenuItem("Duplicate selected nodes", "D")) {
+                u += duplicate_nodes(gen, data);
+                data.editor.clear_selection();
+            }
+
+        if (not data.editor.selected_nodes().empty())
+            if (ImGui::MenuItem("Delete selected nodes", "Del")) {
                 u += remove_nodes(gen, data);
                 data.editor.clear_selection();
             }
@@ -1044,6 +1070,8 @@ static bool show_popup_menuitem(const component_access&        ids,
         if (ImGui::MenuItem("Automatic layout"))
             data.editor.request_force_layout();
 
+        if (ImGui::MenuItem("Fit", "F"))
+            data.editor.request_fit();
         ImGui::MenuItem("Show minimap", "", &data.editor.show_minimap);
 
         ImGui::Separator();
@@ -1275,6 +1303,11 @@ static bool show_component_editor(component_editor&       ed,
     if (ev.delete_selection) {
         u += remove_links(gen, data);
         u += remove_nodes(gen, data);
+        data.editor.clear_selection();
+    }
+
+    if (ev.duplicate_selection) {
+        u += duplicate_nodes(gen, data);
         data.editor.clear_selection();
     }
 

@@ -54,6 +54,18 @@ struct grid_layout {
                  origin.y + static_cast<float>(row) * step_y() };
     }
 
+    /// The size of the whole grid.
+    constexpr point extent() const noexcept
+    {
+        if (rows <= 0 or cols <= 0)
+            return { 0.f, 0.f };
+
+        const auto shifted = hexagon and rows > 1 ? step_x() * 0.5f : 0.f;
+
+        return { static_cast<float>(cols - 1) * step_x() + size.x + shifted,
+                 static_cast<float>(rows - 1) * step_y() + size.y };
+    }
+
     /// The hexagon in the box of the cell, clockwise from its top.
     constexpr std::array<point, 6> hexagon_of(const int row,
                                               const int col) const noexcept
@@ -112,23 +124,42 @@ struct grid_layout {
 
 /// The zoom and the place of the grid in its canvas.
 struct grid_view {
-    static constexpr float zoom_min = 0.1f;
+    static constexpr float zoom_min = 0.01f;
     static constexpr float zoom_max = 10.f;
 
     float              zoom      = 1.f;
     grid_layout::point scrolling = { 0.f, 0.f }; ///< The grid origin.
+    bool               fit_requested = true;
 
     /// Zooms by @a wheel notches around @a mouse, a point of the canvas: the
-    /// point under the mouse stays in place.
-    constexpr void zoom_around(const float              wheel,
-                               const grid_layout::point mouse) noexcept
+    /// point under the mouse stays in place. A @a fast zoom doubles the zoom
+    /// per notch, as in the node editors.
+    void zoom_around(const float              wheel,
+                     const grid_layout::point mouse,
+                     const bool               fast = false) noexcept
     {
         const auto old = zoom;
-        zoom = std::clamp(zoom * (1.f + wheel * 0.1f), zoom_min, zoom_max);
+        zoom = std::clamp(zoom * std::pow(fast ? 2.f : 1.1f, wheel), zoom_min,
+                          zoom_max);
 
         const auto ratio = zoom / old;
         scrolling.x      = mouse.x - (mouse.x - scrolling.x) * ratio;
         scrolling.y      = mouse.y - (mouse.y - scrolling.y) * ratio;
+    }
+
+    /// Centers a grid of @a extent at zoom 1 in a @a canvas, with a margin.
+    void fit(const grid_layout::point canvas,
+             const grid_layout::point extent) noexcept
+    {
+        fit_requested = false;
+        if (extent.x <= 0.f or extent.y <= 0.f)
+            return;
+
+        zoom = std::clamp(std::min(canvas.x / extent.x, canvas.y / extent.y) *
+                            0.9f,
+                          zoom_min, zoom_max);
+        scrolling = { (canvas.x - extent.x * zoom) * 0.5f,
+                      (canvas.y - extent.y * zoom) * 0.5f };
     }
 };
 

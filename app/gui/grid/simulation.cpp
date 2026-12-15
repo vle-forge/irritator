@@ -48,11 +48,10 @@ static void display_grid_simulation(application&            app,
                                     tree_node&              tn,
                                     const grid_component&   grid) noexcept
 {
-    HelpMarker("Middle button: moves the view. Wheel: zoom. Hover a cell to "
-               "read the values of the grid observers. Right button: selects "
-               "the model of a cell in the project.");
+    HelpMarker("Hover a cell to read the values of the grid observers. Right "
+               "click on a cell: selects its model in the project.");
     ImGui::SameLine();
-    show_grid_view_controls(grid_sim.view);
+    HelpMarker(canvas_navigation_help);
 
     ImVec2 canvas_p0 = ImGui::GetCursorScreenPos();
     ImVec2 canvas_sz = ImGui::GetContentRegionAvail();
@@ -80,7 +79,28 @@ static void display_grid_simulation(application&            app,
     const bool is_hovered = ImGui::IsItemHovered();
     const bool is_active  = ImGui::IsItemActive();
 
-    update_grid_view(grid_sim.view, canvas_p0, is_hovered, is_active);
+    const auto make_layout = [&](const ImVec2 o, const float zoom) {
+        return grid_layout{
+            .origin = { o.x, o.y },
+            .size   = { grid_sim.size.x * zoom, grid_sim.size.y * zoom },
+            .gap  = { grid_sim.distance.x * zoom, grid_sim.distance.y * zoom },
+            .rows = grid.row(),
+            .cols = grid.column(),
+            .hexagon = grid.neighbors == grid_component::neighborhood::six,
+        };
+    };
+
+    {
+        const auto before = make_layout(
+          ImVec2(canvas_p0.x + grid_sim.view.scrolling.x,
+                 canvas_p0.y + grid_sim.view.scrolling.y),
+          grid_sim.view.zoom);
+        const auto on_cell = before.cell_at({ io.MousePos.x, io.MousePos.y });
+
+        update_grid_view(grid_sim.view, canvas_p0, canvas_sz,
+                         make_layout(ImVec2(), 1.f).extent(), is_hovered,
+                         is_active, is_hovered and not on_cell.has_value());
+    }
 
     const ImVec2 origin(canvas_p0.x + grid_sim.view.scrolling.x,
                         canvas_p0.y + grid_sim.view.scrolling.y);
@@ -89,15 +109,7 @@ static void display_grid_simulation(application&            app,
     draw_grid_background(*draw_list, grid_sim.view, canvas_p0, canvas_p1,
                          IM_COL32(200, 200, 200, 40));
 
-    const auto zoom   = grid_sim.view.zoom;
-    const auto layout = grid_layout{
-        .origin  = { origin.x, origin.y },
-        .size    = { grid_sim.size.x * zoom, grid_sim.size.y * zoom },
-        .gap     = { grid_sim.distance.x * zoom, grid_sim.distance.y * zoom },
-        .rows    = grid.row(),
-        .cols    = grid.column(),
-        .hexagon = grid.neighbors == grid_component::neighborhood::six,
-    };
+    const auto layout = make_layout(origin, grid_sim.view.zoom);
 
     for (int row = 0; row < grid.row(); ++row)
         for (int col = 0; col < grid.column(); ++col)
@@ -137,7 +149,10 @@ static void display_grid_simulation(application&            app,
                              ? tn.get_tree_node_id(uid.sv())
                              : std::nullopt;
 
-        if (not tn_id) {
+        if (grid_sim.cell_row < 0) {
+            if (ImGui::MenuItem("Fit", "F"))
+                grid_sim.view.fit_requested = true;
+        } else if (not tn_id) {
             ImGui::TextDisabled("No model in this cell.");
         } else {
             ImGui::TextDisabled("Cell %s", uid.c_str());

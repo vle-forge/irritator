@@ -23,7 +23,7 @@ namespace irt {
 project_editor::project_editor(const modeling&        mod,
                                const std::string_view default_name,
                                project&&              project_) noexcept
-  : output_context{ ImPlot::CreateContext() }
+  : output_context{ create_implot_context() }
   , pj(std::move(project_))
   , sim_player{ pj }
   , graph_eds{ 16 }
@@ -998,7 +998,7 @@ static void show_subplots(application&       app,
                           const ImVec2&      sub_obs_size,
                           variable_observer& vobs) noexcept
 {
-    if (ImPlot::BeginPlot(vobs.name.c_str(), sub_obs_size)) {
+    if (begin_plot(vobs.name.c_str(), sub_obs_size)) {
         ImPlot::SetupLegend(ImPlotLocation_NorthWest);
         ImPlot::SetupAxisLimits(ImAxis_X1,
                                 time_domain::to_real(ed.pj.sim.limits.begin()),
@@ -1021,7 +1021,7 @@ static void show_subplots(application&       app,
                                         name.c_str());
         }
 
-        ImPlot::EndPlot();
+        end_plot();
     }
 }
 
@@ -1173,7 +1173,7 @@ static void show_component_observations(application&    app,
             if (vobs.exists(tn_id)) {
                 ImGui::PushID(
                   get_index(sim_ed.pj.variable_observers.get_id(vobs)));
-                if (ImPlot::BeginPlot(vobs.name.c_str(), sub_obs_size)) {
+                if (begin_plot(vobs.name.c_str(), sub_obs_size)) {
                     ImPlot::SetupLegend(ImPlotLocation_NorthWest);
                     ImPlot::SetupAxisLimits(
                       ImAxis_X1,
@@ -1187,7 +1187,7 @@ static void show_component_observations(application&    app,
                     if (sim_ed.pj.simulation_state !=
                         simulation_status::initializing)
                         show_local_variables_plot(app, sim_ed, vobs, tn_id);
-                    ImPlot::EndPlot();
+                    end_plot();
                 }
                 ImGui::PopID();
 
@@ -1235,7 +1235,7 @@ static void show_component_observations(application&    app,
                     const auto label = format_n<64>(
                       "{}##{}", select_names[select_idx].sv(), select_idx);
 
-                    if (ImPlot::BeginPlot(label.c_str(), ImVec2(-1, 400))) {
+                    if (begin_plot(label.c_str(), ImVec2(-1, 400))) {
                         ImPlot::SetupAxes(
                           nullptr, nullptr, ImPlotAxisFlags_AutoFit,
                           ImPlotAxisFlags_AutoFit | ImPlotAxisFlags_RangeFit);
@@ -1257,7 +1257,7 @@ static void show_component_observations(application&    app,
                             }
                         }
 
-                        ImPlot::EndPlot();
+                        end_plot();
                     }
 
                     ImGui::TreePop();

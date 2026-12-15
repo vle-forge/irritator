@@ -81,7 +81,7 @@ int main()
         const auto                    gy = (mouse.y - v.scrolling.y) / v.zoom;
 
         v.zoom_around(2.f, mouse);
-        expect(eq(v.zoom, 1.2f));
+        expect(std::abs(v.zoom - 1.21f) < 1e-5f);
         expect(std::abs(v.scrolling.x + gx * v.zoom - mouse.x) < 1e-3f);
         expect(std::abs(v.scrolling.y + gy * v.zoom - mouse.y) < 1e-3f);
 
@@ -92,5 +92,31 @@ int main()
         for (int i = 0; i < 100; ++i)
             v.zoom_around(-5.f, mouse);
         expect(eq(v.zoom, irt::grid_view::zoom_min));
+    };
+
+    "the fit centers the whole grid"_test = [] {
+        for (const auto hexagon : { false, true }) {
+            const auto l = make_layout(hexagon);
+            const auto e = l.extent();
+
+            // The last cell ends the extent.
+            const auto last = l.top_left(l.rows - 1, l.cols - 1);
+            expect(e.y == last.y - l.origin.y + l.size.y);
+            if (not hexagon)
+                expect(e.x == last.x - l.origin.x + l.size.x);
+
+            irt::grid_view v;
+            v.fit({ 800.f, 400.f }, e);
+            expect(not v.fit_requested);
+            expect(e.x * v.zoom <= 800.f and e.y * v.zoom <= 400.f);
+            expect(std::abs(v.scrolling.x * 2.f + e.x * v.zoom - 800.f) <
+                   1e-3f);
+            expect(std::abs(v.scrolling.y * 2.f + e.y * v.zoom - 400.f) <
+                   1e-3f);
+        }
+
+        irt::grid_view v;
+        v.fit({ 800.f, 400.f }, { 0.f, 0.f });
+        expect(eq(v.zoom, 1.f));
     };
 }

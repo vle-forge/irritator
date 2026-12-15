@@ -455,7 +455,7 @@ bool show_random_distribution_input(random_factor& src) noexcept
 }
 
 project_external_source_editor::project_external_source_editor() noexcept
-  : context{ ImPlot::CreateContext() }
+  : context{ create_implot_context() }
 {}
 
 project_external_source_editor::~project_external_source_editor() noexcept
@@ -827,7 +827,7 @@ void project_external_source_editor::show(application&    app,
             const auto& vec = plot;
 
             ImPlot::SetNextAxesToFit();
-            if (ImPlot::BeginPlot("External source preview", ImVec2(-1, -1))) {
+            if (begin_plot("External source preview", ImVec2(-1, -1))) {
                 ImPlotSpec spec;
                 spec.LineWeight = 1.f;
                 spec.MarkerSize = 6.f;
@@ -835,7 +835,7 @@ void project_external_source_editor::show(application&    app,
                 ImPlot::PlotScatter("value", vec.data(),
                                     static_cast<int>(vec.size()), 1, 0, spec);
 
-                ImPlot::EndPlot();
+                end_plot();
             }
         }
 

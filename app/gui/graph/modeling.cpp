@@ -289,7 +289,7 @@ bool graph_component_editor_data::show_graph(application& app,
             }
 
             if (not selected_nodes.empty() and
-                ImGui::MenuItem("Delete nodes")) {
+                ImGui::MenuItem("Delete nodes", "Del")) {
                 for (auto id : selected_nodes)
                     if (data.nodes.exists(id)) {
                         data.nodes.free(id);
@@ -299,7 +299,7 @@ bool graph_component_editor_data::show_graph(application& app,
             }
 
             if (not selected_edges.empty() and
-                ImGui::MenuItem("Delete edges")) {
+                ImGui::MenuItem("Delete edges", "Del")) {
                 for (auto id : selected_edges)
                     if (data.edges.exists(id)) {
                         data.edges.free(id);
@@ -318,6 +318,8 @@ bool graph_component_editor_data::show_graph(application& app,
             m_editor.request_fit();
         }
 
+        if (ImGui::MenuItem("Fit", "F"))
+            m_editor.request_fit();
         ImGui::MenuItem("Show minimap", "", &m_editor.show_minimap);
         ImGui::TextDisabled("Shift + drag a node: new edge");
         ImGui::TextDisabled("Right drag: rotate the graph");

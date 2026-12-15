@@ -252,9 +252,6 @@ bool graph_editor::show_canvas(application&    app,
 
     auto clone = false;
     if (ImGui::BeginPopup("Graph-Editor#Popup")) {
-        if (ImGui::MenuItem("Fit"))
-            m_editor.request_fit();
-
         if (ImGui::MenuItem("Reset rotation")) {
             m_proj.update_matrices({ 0.f, 0.f, 0.f }, m_proj.center());
             project(g);
@@ -262,6 +259,8 @@ bool graph_editor::show_canvas(application&    app,
             m_editor.request_fit();
         }
 
+        if (ImGui::MenuItem("Fit", "F"))
+            m_editor.request_fit();
         ImGui::MenuItem("Show minimap", "", &m_editor.show_minimap);
 
         if (obs)

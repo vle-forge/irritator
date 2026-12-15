@@ -1115,6 +1115,8 @@ bool hsm_component_editor_data::show_menu() noexcept
         if (ImGui::MenuItem("Automatic layout"))
             m_editor.request_force_layout();
 
+        if (ImGui::MenuItem("Fit", "F"))
+            m_editor.request_fit();
         ImGui::MenuItem("Show minimap", "", &m_editor.show_minimap);
 
         ImGui::EndPopup();

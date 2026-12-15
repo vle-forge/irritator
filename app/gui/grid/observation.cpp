@@ -4,6 +4,8 @@
 
 #include "application.hpp"
 #include "grid/grid-layout.hpp"
+#include "implot_internal.h"
+#include "internal.hpp"
 
 #include <irritator/helpers.hpp>
 #include <irritator/modeling.hpp>
@@ -28,17 +30,16 @@ void memory_observation_widget::show(memory_observer& mem,
 
         if (span.size() == static_cast<sz>(mem.rows * mem.cols)) {
             ImPlot::PushColormap(mem.color_map);
-            if (ImPlot::BeginPlot(mem.name.c_str(), ImVec2(-1, -1),
-                                  ImPlotFlags_NoLegend |
-                                    ImPlotFlags_NoMouseText |
-                                    ImPlotFlags_Equal)) {
+            if (begin_plot(mem.name.c_str(), ImVec2(-1, -1),
+                           ImPlotFlags_NoLegend | ImPlotFlags_NoMouseText |
+                             ImPlotFlags_Equal)) {
                 ImPlot::SetupAxes(nullptr, nullptr,
                                   ImPlotAxisFlags_NoDecorations,
                                   ImPlotAxisFlags_NoDecorations);
                 ImPlot::PlotHeatmap(mem.name.c_str(), span.data(), mem.rows,
                                     mem.cols, mem.scale_min, mem.scale_max,
                                     nullptr);
-                ImPlot::EndPlot();
+                end_plot();
             }
             ImPlot::PopColormap();
         } else {
@@ -108,9 +109,16 @@ static void show_hexagon_cells(const grid_observer&  grid,
     const auto height = static_cast<double>(l.step_y()) * grid.rows +
                         static_cast<double>(l.size.y - l.step_y());
 
-    ImPlot::SetupAxesLimits(-0.1, static_cast<double>(grid.cols) + 0.6, -0.1,
-                            height + 0.1, ImPlotCond_Once);
+    const auto right = static_cast<double>(grid.cols) + 0.6;
+    ImPlot::SetupAxesLimits(-0.1, right, -0.1, height + 0.1, ImPlotCond_Once);
     ImPlot::SetupFinish();
+
+    // The hexagons are no plot item: the fit asked by F or a double click
+    // needs the corners of the grid.
+    if (ImPlot::FitThisFrame()) {
+        ImPlot::FitPoint(ImPlotPoint(-0.1, -0.1));
+        ImPlot::FitPoint(ImPlotPoint(right, height + 0.1));
+    }
 
     const auto neutral = ImGui::GetColorU32(ImGuiCol_TitleBg);
     auto*      draw    = ImPlot::GetPlotDrawList();
@@ -156,7 +164,7 @@ void grid_observation_widget::show(grid_observer& grid,
 
         if (not span.empty()) {
             ImPlot::PushColormap(grid.color_map);
-            if (ImPlot::BeginPlot(
+            if (begin_plot(
                   grid.name.c_str(), ImVec2(-1, -1),
                   ImPlotFlags_NoLegend | ImPlotFlags_NoMouseText |
                     (grid.hexagon ? ImPlotFlags_Equal : ImPlotFlags_None))) {
@@ -181,7 +189,7 @@ void grid_observation_widget::show(grid_observer& grid,
 
                     show_unobserved_cells(grid);
                 }
-                ImPlot::EndPlot();
+                end_plot();
             }
         }
     }

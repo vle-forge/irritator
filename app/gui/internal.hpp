@@ -12,6 +12,10 @@
 
 #include <imgui.h>
 
+#include "grid/grid-layout.hpp"
+
+struct ImPlotContext;
+
 namespace irt {
 
 constexpr static inline i32 simulation_task_number = 64;
@@ -46,17 +50,39 @@ constexpr ImVec4 to_ImVec4(const std::span<const float, 4> in) noexcept
 //! a merged icon fonts (see docs/FONTS.md)
 void HelpMarker(const char* desc) noexcept;
 
-struct grid_layout;
-struct grid_view;
+/// The navigation shared by every canvas: node editors, grids and plots.
+inline constexpr const char*
+  canvas_navigation_help = "Middle button drag: moves the view. Wheel: zooms "
+                           "at the mouse (Ctrl: "
+                           "faster). F or double click on the background: fits "
+                           "the view. Right "
+                           "click: menu.";
 
-/// The zoom slider and the reset button of a grid canvas.
-void show_grid_view_controls(grid_view& view) noexcept;
+/// The F key fits the hovered canvas, unless a text is typed.
+bool is_fit_key_pressed() noexcept;
 
-/// The middle button moves the grid and the wheel zooms around the mouse.
-void update_grid_view(grid_view&   view,
-                      const ImVec2 canvas_p0,
-                      const bool   is_hovered,
-                      const bool   is_active) noexcept;
+/// Creates an ImPlot context whose mouse follows the other canvases: the
+/// middle button moves, a left drag zooms a box, a left double click fits and
+/// a right click opens the menu.
+ImPlotContext* create_implot_context() noexcept;
+
+/// ImPlot::BeginPlot and ImPlot::EndPlot with the F key that fits the hovered
+/// plot.
+bool begin_plot(const char*   title,
+                const ImVec2& size  = ImVec2(-1, 0),
+                int           flags = 0) noexcept;
+void end_plot() noexcept;
+
+/// The navigation of a grid canvas, as in the node editors: the middle
+/// button moves, the wheel zooms, F or a double click on the background fits
+/// the grid of @a extent at zoom 1.
+void update_grid_view(grid_view&               view,
+                      const ImVec2             canvas_p0,
+                      const ImVec2             canvas_size,
+                      const grid_layout::point extent,
+                      const bool               is_hovered,
+                      const bool               is_active,
+                      const bool               background_hovered) noexcept;
 
 /// The background lines of a grid canvas, moving with the grid.
 void draw_grid_background(ImDrawList&      draw_list,

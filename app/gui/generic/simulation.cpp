@@ -1203,6 +1203,8 @@ int generic_simulation_editor::show_menu(project_editor& pj_ed,
         ImGui::MenuItem("Show internal values", "", &show_internal_values);
         ImGui::MenuItem("Show internal parameters", "", &show_parameter_values);
         ImGui::MenuItem("Show identifiers", "", &show_identifiers);
+        if (ImGui::MenuItem("Fit", "F"))
+            editor.request_fit();
         ImGui::MenuItem("Show minimap", "", &editor.show_minimap);
 
         ImGui::Separator();

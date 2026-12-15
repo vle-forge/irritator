@@ -299,29 +299,20 @@ static void show_toolbar(application&                app,
 
     ImGui::SameLine();
     HelpMarker("Left button: paints the cells with this component, also by "
-               "dragging. Middle button: moves the view. Wheel: zoom. Right "
-               "button: connects a cell to the ports of the grid.");
+               "dragging. Right click on a cell: connects it to the ports of "
+               "the grid.");
 
     ImGui::SameLine();
-    show_grid_view_controls(ed.view);
+    HelpMarker(canvas_navigation_help);
 }
 
-void show_grid_view_controls(grid_view& view) noexcept
-{
-    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 8.f);
-    ImGui::SliderFloat("Zoom", &view.zoom, grid_view::zoom_min,
-                       grid_view::zoom_max, "%.2f",
-                       ImGuiSliderFlags_Logarithmic);
-
-    ImGui::SameLine();
-    if (ImGui::Button("Reset view"))
-        view = grid_view{};
-}
-
-void update_grid_view(grid_view&   view,
-                      const ImVec2 canvas_p0,
-                      const bool   is_hovered,
-                      const bool   is_active) noexcept
+void update_grid_view(grid_view&               view,
+                      const ImVec2             canvas_p0,
+                      const ImVec2             canvas_size,
+                      const grid_layout::point extent,
+                      const bool               is_hovered,
+                      const bool               is_active,
+                      const bool               background_hovered) noexcept
 {
     const auto& io = ImGui::GetIO();
 
@@ -331,8 +322,18 @@ void update_grid_view(grid_view&   view,
     }
 
     if (is_hovered and io.MouseWheel != 0.f)
-        view.zoom_around(io.MouseWheel, { io.MousePos.x - canvas_p0.x,
-                                          io.MousePos.y - canvas_p0.y });
+        view.zoom_around(
+          io.MouseWheel,
+          { io.MousePos.x - canvas_p0.x, io.MousePos.y - canvas_p0.y },
+          io.KeyCtrl);
+
+    if ((is_hovered and is_fit_key_pressed()) or
+        (background_hovered and
+         ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)))
+        view.fit_requested = true;
+
+    if (view.fit_requested)
+        view.fit({ canvas_size.x, canvas_size.y }, extent);
 }
 
 void draw_grid_background(ImDrawList&      draw_list,
@@ -378,14 +379,15 @@ void draw_grid_cell(ImDrawList&        draw_list,
 
 static auto make_grid_layout(const grid_component_editor_data& ed,
                              const grid_component&             grid,
-                             const ImVec2 origin) noexcept -> grid_layout
+                             const ImVec2                      origin,
+                             const float zoom) noexcept -> grid_layout
 {
     return grid_layout{
-        .origin = { origin.x, origin.y },
-        .size   = { ed.size.x * ed.view.zoom, ed.size.y * ed.view.zoom },
-        .gap  = { ed.distance.x * ed.view.zoom, ed.distance.y * ed.view.zoom },
-        .rows = grid.row(),
-        .cols = grid.column(),
+        .origin  = { origin.x, origin.y },
+        .size    = { ed.size.x * zoom, ed.size.y * zoom },
+        .gap     = { ed.distance.x * zoom, ed.distance.y * zoom },
+        .rows    = grid.row(),
+        .cols    = grid.column(),
         .hexagon = grid.neighbors == grid_component::neighborhood::six,
     };
 }
@@ -505,7 +507,19 @@ static bool show_grid(const component_access&     ids,
     const bool is_hovered = ImGui::IsItemHovered();
     const bool is_active  = ImGui::IsItemActive();
 
-    update_grid_view(ed.view, canvas_p0, is_hovered, is_active);
+    {
+        const auto before = make_grid_layout(
+          ed, data,
+          ImVec2(canvas_p0.x + ed.view.scrolling.x,
+                 canvas_p0.y + ed.view.scrolling.y),
+          ed.view.zoom);
+        const auto on_cell = before.cell_at({ io.MousePos.x, io.MousePos.y });
+
+        update_grid_view(ed.view, canvas_p0, canvas_sz,
+                         make_grid_layout(ed, data, ImVec2(), 1.f).extent(),
+                         is_hovered, is_active,
+                         is_hovered and not on_cell.has_value());
+    }
 
     const ImVec2 origin(canvas_p0.x + ed.view.scrolling.x,
                         canvas_p0.y + ed.view.scrolling.y);
@@ -514,7 +528,7 @@ static bool show_grid(const component_access&     ids,
     draw_grid_background(*draw_list, ed.view, canvas_p0, canvas_p1,
                          inner_border);
 
-    const auto layout = make_grid_layout(ed, data, origin);
+    const auto layout = make_grid_layout(ed, data, origin, ed.view.zoom);
     const auto mouse  = layout.cell_at({ io.MousePos.x, io.MousePos.y });
 
     // A drag paints every cell it crosses. The modeling receives the cells at
@@ -564,7 +578,8 @@ static bool show_grid(const component_access&     ids,
         }
 
         if (ed.cell_row < 0) {
-            ImGui::TextDisabled("No cell here.");
+            if (ImGui::MenuItem("Fit", "F"))
+                ed.view.fit_requested = true;
         } else {
             ImGui::TextDisabled("Cell %d,%d: %s", ed.cell_row, ed.cell_col,
                                 cell_name(ids, ed.hovered_component).c_str());

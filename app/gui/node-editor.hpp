@@ -1386,6 +1386,14 @@ void editor::handle_mouse(A& adapter, events& ev) noexcept
                            not m_hovered_link and not m_hovered_input and
                            not m_hovered_output;
 
+    // The same fit as the grids and the plots: the F key over the canvas or a
+    // double click on its background.
+    if ((m_background_hovered and
+         ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) or
+        (free_mouse and not io.WantTextInput and
+         ImGui::IsKeyPressed(ImGuiKey_F, false)))
+        m_fit_requested = true;
+
     // A right click on a link or a node selects it and opens its menu: the
     // right click on the background stays for the menu of the caller.
     if (free_mouse and not read_only and

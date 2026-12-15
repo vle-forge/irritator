@@ -5,6 +5,7 @@
 #include "internal.hpp"
 
 #include <imgui_internal.h>
+#include <implot.h>
 
 namespace irt {
 
@@ -21,6 +22,56 @@ void HelpMarker(const char* desc) noexcept
         }
     } catch (const std::exception& /*e*/) {
     }
+}
+
+bool is_fit_key_pressed() noexcept
+{
+    return not ImGui::GetIO().WantTextInput and
+           ImGui::IsKeyPressed(ImGuiKey_F, false);
+}
+
+ImPlotContext* create_implot_context() noexcept
+{
+    auto* previous = ImPlot::GetCurrentContext();
+    auto* ctx      = ImPlot::CreateContext();
+
+    ImPlot::SetCurrentContext(ctx);
+    auto& map        = ImPlot::GetInputMap();
+    map.Pan          = ImGuiMouseButton_Middle;
+    map.Fit          = ImGuiMouseButton_Left;
+    map.Select       = ImGuiMouseButton_Left;
+    map.SelectCancel = ImGuiMouseButton_Right;
+    map.Menu         = ImGuiMouseButton_Right;
+
+    if (previous)
+        ImPlot::SetCurrentContext(previous);
+
+    return ctx;
+}
+
+// The plots do not nest: the plot under construction is the last begun.
+static ImGuiID current_plot_id = 0;
+
+bool begin_plot(const char* title, const ImVec2& size, const int flags) noexcept
+{
+    current_plot_id = ImGui::GetID(title);
+
+    // The key is read inside the plot, the fit asked before the next one.
+    auto* storage = ImGui::GetStateStorage();
+    if (storage->GetBool(current_plot_id)) {
+        storage->SetBool(current_plot_id, false);
+        ImPlot::SetNextAxesToFit();
+    }
+
+    return ImPlot::BeginPlot(title, size, flags);
+}
+
+void end_plot() noexcept
+{
+    if (ImPlot::IsPlotHovered() and is_fit_key_pressed())
+        ImGui::GetStateStorage()->SetBool(current_plot_id, true);
+
+    ImPlot::EndPlot();
 }
 
 } // namespace irt

@@ -197,7 +197,7 @@ bool flat_simulation_editor::display(application&    app,
             ImGui::OpenPopup("Flat simulation menu");
 
         if (ImGui::BeginPopup("Flat simulation menu")) {
-            if (ImGui::MenuItem("Auto fit camera"))
+            if (ImGui::MenuItem("Fit", "F"))
                 editor.request_fit();
             ImGui::MenuItem("Show minimap", "", &editor.show_minimap);
             ImGui::EndPopup();
