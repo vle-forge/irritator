@@ -410,6 +410,82 @@ expected<output_connection_id> grid_component::connect_output(
     return output_connections.get_id(output_connections.alloc(y, row, col, id));
 }
 
+bool grid_component::is_layout_valid() const noexcept
+{
+    // The odd rows are shifted: a wrapped odd row would meet a shifted row.
+    return neighbors != neighborhood::six or
+           not(any_equal(port_names::offset, in_ports, out_ports) or
+               (any_equal(wrapping, wrap::vertical, wrap::torus) and
+                m_row % 2 != 0));
+}
+
+template<typename PortName>
+static auto neighbor_ports(const neighborhood n, PortName&& port_name) noexcept
+  -> small_vector<std::string_view, 8>
+{
+    small_vector<std::string_view, 8> ret;
+
+    for (const auto d : directions(n)) {
+        const auto name = port_name(d);
+        if (std::ranges::find(ret, name) == ret.end())
+            ret.emplace_back(name);
+    }
+
+    return ret;
+}
+
+small_vector<std::string_view, 8> grid_component::neighbor_output_ports()
+  const noexcept
+{
+    return neighbor_ports(neighbors, [&](const direction d) noexcept {
+        return out_port_name(out_ports, d);
+    });
+}
+
+small_vector<std::string_view, 8> grid_component::neighbor_input_ports()
+  const noexcept
+{
+    return neighbor_ports(neighbors, [&](const direction d) noexcept {
+        return in_port_name(in_ports, d);
+    });
+}
+
+// Freeing invalidates the iteration: the search restarts after each removal,
+// the grid connections are few.
+template<typename Connections>
+static void remove_outside_connections(const grid_component& grid,
+                                       Connections& connections) noexcept
+{
+    for (bool removed = true; removed;) {
+        removed = false;
+        for (auto& con : connections) {
+            if (not grid.is_coord_valid(con.row, con.col)) {
+                connections.free(con);
+                removed = true;
+                break;
+            }
+        }
+    }
+}
+
+void grid_component::reshape(const slimit       rows,
+                             const slimit       cols,
+                             const component_id fill) noexcept
+{
+    vector<component_id> children(rows.value() * cols.value(), fill);
+
+    for (i32 c = 0, ce = std::min(m_column, cols.value()); c < ce; ++c)
+        for (i32 r = 0, re = std::min(m_row, rows.value()); r < re; ++r)
+            children[c * rows.value() + r] = m_children[pos(r, c)];
+
+    m_row      = rows.value();
+    m_column   = cols.value();
+    m_children = std::move(children);
+
+    remove_outside_connections(*this, input_connections);
+    remove_outside_connections(*this, output_connections);
+}
+
 expected<void> grid_component::build_cache(
   const component_access&                      ids,
   data_array<grid_component::child, child_id>& cache,
@@ -420,10 +496,7 @@ expected<void> grid_component::build_cache(
     cache_connections.clear();
     cache_names.clear();
 
-    // The odd rows are shifted: a wrapped odd row would meet a shifted row.
-    if (neighbors == neighborhood::six and
-        (any_equal(port_names::offset, in_ports, out_ports) or
-         (any_equal(wrapping, wrap::vertical, wrap::torus) and m_row % 2)))
+    if (not is_layout_valid())
         return make_error(modeling_errc::grid_hexagon_error);
 
     const auto children = this->cells_number();

@@ -1896,6 +1896,82 @@ int main()
         irt::on_error_callback = callback;
     };
 
+    "grid: the neighbor ports a cell needs"_test = [] {
+        using grid       = irt::grid_component;
+        const auto names = [](const auto& v) {
+            return std::vector<std::string_view>(v.begin(), v.end());
+        };
+
+        grid g;
+        g.neighbors = grid::neighborhood::four;
+        g.out_ports = grid::port_names::single;
+        g.in_ports  = grid::port_names::cardinal;
+        expect(names(g.neighbor_output_ports()) ==
+               std::vector<std::string_view>{ "out" });
+        expect(names(g.neighbor_input_ports()) ==
+               std::vector<std::string_view>{ "S", "N", "E", "W" });
+
+        g.neighbors = grid::neighborhood::eight;
+        g.out_ports = grid::port_names::offset;
+        expect(eq(g.neighbor_output_ports().size(), 8));
+        expect(names(g.neighbor_output_ports()).front() == "45");
+
+        g.neighbors = grid::neighborhood::six;
+        g.in_ports  = grid::port_names::single;
+        expect(names(g.neighbor_input_ports()) ==
+               std::vector<std::string_view>{ "in" });
+    };
+
+    "grid: the hexagonal layout is checked"_test = [] {
+        using grid = irt::grid_component;
+        grid g;
+        g.resize(3, 4, irt::undefined<irt::component_id>());
+        expect(g.is_layout_valid());
+
+        g.neighbors = grid::neighborhood::six;
+        g.in_ports  = grid::port_names::cardinal;
+        g.out_ports = grid::port_names::single;
+        expect(g.is_layout_valid());
+
+        g.wrapping = grid::wrap::torus;
+        expect(not g.is_layout_valid());
+        g.resize(4, 4, irt::undefined<irt::component_id>());
+        expect(g.is_layout_valid());
+
+        g.out_ports = grid::port_names::offset;
+        expect(not g.is_layout_valid());
+    };
+
+    "grid: a reshape keeps the cells and the connections inside"_test = [] {
+        irt::grid_component g;
+        g.resize(3, 3, irt::undefined<irt::component_id>());
+        for (int c = 0; c < 3; ++c)
+            for (int r = 0; r < 3; ++r)
+                g.children()[g.pos(r, c)] = irt::enum_cast<irt::component_id>(
+                  10 * r + c + 1);
+
+        const auto port = irt::enum_cast<irt::port_id>(0);
+        expect(g.connect_input(port, 0, 0, port).has_value());
+        expect(g.connect_input(port, 2, 1, port).has_value());
+        expect(g.connect_output(port, 1, 2, port).has_value());
+
+        const auto fill = irt::enum_cast<irt::component_id>(99);
+        g.reshape(2, 4, fill);
+
+        expect(eq(g.row(), 2) and eq(g.column(), 4));
+        expect(eq(g.children().size(), 8u));
+        for (int c = 0; c < 3; ++c)
+            for (int r = 0; r < 2; ++r)
+                expect(g.children()[g.pos(r, c)] ==
+                       irt::enum_cast<irt::component_id>(10 * r + c + 1));
+        expect(g.children()[g.pos(0, 3)] == fill);
+        expect(g.children()[g.pos(1, 3)] == fill);
+
+        expect(eq(g.input_connections.size(), 1u));
+        expect(eq(g.input_connections.begin()->row, 0));
+        expect(eq(g.output_connections.size(), 1u));
+    };
+
     "grid: the coordinates are checked against the grid size"_test = [] {
         irt::grid_component g;
         g.resize(2, 3, irt::undefined<irt::component_id>());

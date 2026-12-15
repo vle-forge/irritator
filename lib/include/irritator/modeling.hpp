@@ -478,6 +478,20 @@ public:
         std::fill_n(m_children.data(), m_children.size(), id);
     }
 
+    /// Changes the size and keeps the cells inside both sizes: the new cells
+    /// get @a fill and the input and output connections outside the new size
+    /// are removed.
+    void reshape(slimit rows, slimit cols, component_id fill) noexcept;
+
+    /// The neighbor ports, without their `_*` suffix, the cells need to send
+    /// to (`out_ports`) or to receive from (`in_ports`) their neighbors.
+    small_vector<std::string_view, 8> neighbor_output_ports() const noexcept;
+    small_vector<std::string_view, 8> neighbor_input_ports() const noexcept;
+
+    /// A hexagonal grid takes neither offset ports nor an odd number of
+    /// vertically wrapped rows.
+    bool is_layout_valid() const noexcept;
+
     name_str make_unique_name_id(int row, int col) const noexcept;
 
     /**

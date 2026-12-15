@@ -15,6 +15,8 @@
 #include <imgui_internal.h>
 
 #include <algorithm>
+#include <memory>
+#include <span>
 
 namespace irt {
 
@@ -26,137 +28,293 @@ static const char* grid_wrap_names[] = {
 };
 
 static const char* grid_port_names[] = {
-    "single (in[_*] and out[_*] ports)",
-    "cardinal (N, S, W, E, NW, ... ports)",
-    "offset (45, 54, 56, 65, 44, ... ports)",
+    "single (out, in)",
+    "cardinal (N, S, W, E, NW, ...)",
+    "offset (45, 65, 54, 56, 44, ...)",
 };
 
-static const char* grid_neighborhood_names[] = { "four", "eight",
-                                                 "six (hexagon)" };
+static const char* grid_neighborhood_names[] = {
+    "four (N, S, W, E)",
+    "eight (with the diagonals)",
+    "six (hexagons)",
+};
 
-/// The component of every cell if they are all the same.
-static auto get_default_component_id(const grid_component& g) noexcept
-  -> component_id
-{
-    const auto children = g.children();
+static constexpr float grid_zoom_min = 0.1f;
+static constexpr float grid_zoom_max = 10.f;
 
-    if (children.empty() or std::ranges::any_of(children, [&](const auto id) {
-            return id != children.front();
-        }))
-        return undefined<component_id>();
-
-    return children.front();
-}
-
-static bool show_row_column_widgets(grid_component_editor_data& data) noexcept
-{
-    int u = 0;
-
-    u += ImGui::InputInt("rows", &data.rows);
-    u += ImGui::InputInt("columns", &data.columns);
-
-    data.rows    = std::clamp(data.rows, grid_component::slimit::lower_bound(),
-                              grid_component::slimit::upper_bound());
-    data.columns = std::clamp(data.columns,
-                              grid_component::slimit::lower_bound(),
-                              grid_component::slimit::upper_bound());
-
-    return u > 0;
-}
-
-template<typename Enum, std::size_t N>
+/// A combo of the names of an enumeration whose disabled values are grayed.
+template<typename Enum, std::size_t N, typename IsEnabled>
 static bool combo_enum(const char* label,
                        Enum&       value,
-                       const char* const (&names)[N]) noexcept
+                       const char* const (&names)[N],
+                       IsEnabled&& is_enabled) noexcept
 {
-    int selected = ordinal(value);
-    if (ImGui::Combo(label, &selected, names, static_cast<int>(N)) and
-        selected != ordinal(value)) {
-        value = enum_cast<Enum>(selected);
-        return true;
+    auto changed = false;
+
+    if (ImGui::BeginCombo(label, names[ordinal(value)])) {
+        for (std::size_t i = 0; i < N; ++i) {
+            const auto e        = enum_cast<Enum>(i);
+            const auto selected = e == value;
+            const auto flags    = is_enabled(e) ? ImGuiSelectableFlags_None
+                                                : ImGuiSelectableFlags_Disabled;
+
+            if (ImGui::Selectable(names[i], selected, flags) and not selected) {
+                value   = e;
+                changed = true;
+            }
+
+            if (selected)
+                ImGui::SetItemDefaultFocus();
+        }
+
+        ImGui::EndCombo();
     }
 
-    return false;
+    return changed;
 }
 
-static bool show_grid_component_options(grid_component& grid) noexcept
+static small_string<64> join_ports(
+  const std::span<const std::string_view> ports) noexcept
 {
-    int u = 0;
+    small_string<64> ret;
 
-    u += combo_enum("Wrap", grid.wrapping, grid_wrap_names);
-    u += combo_enum("Neighbors", grid.neighbors, grid_neighborhood_names);
-    u += combo_enum("Output ports", grid.out_ports, grid_port_names);
-    u += combo_enum("Input ports", grid.in_ports, grid_port_names);
-
-    if (grid.neighbors == grid_component::neighborhood::six) {
-        if (any_equal(grid_component::port_names::offset, grid.in_ports,
-                      grid.out_ports))
-            ImGui::TextColored(ImVec4(1.f, 0.4f, 0.4f, 1.f),
-                               "A hexagonal grid has no offset ports.");
-
-        if (any_equal(grid.wrapping, grid_component::wrap::vertical,
-                      grid_component::wrap::torus) and
-            grid.row() % 2)
-            ImGui::TextColored(ImVec4(1.f, 0.4f, 0.4f, 1.f),
-                               "A vertically wrapped hexagonal grid needs an "
-                               "even number of rows.");
+    for (const auto port : ports) {
+        if (not ret.empty())
+            ret.append(" ");
+        ret.append(port);
     }
+
+    return ret;
+}
+
+/// The neighbor port of a cell port: `N` for `N` and `N_1`, as the grid
+/// connects the ports with the same suffix.
+static std::string_view port_base(const std::string_view port) noexcept
+{
+    const auto pos = port.find_last_of('_');
+
+    return pos != std::string_view::npos and pos + 1 < port.size()
+             ? port.substr(0, pos)
+             : port;
+}
+
+static bool show_grid_menu(grid_component_editor_data& ed,
+                           grid_component&             grid) noexcept
+{
+    ImGui::InputInt("Rows", &ed.rows);
+    ImGui::InputInt("Columns", &ed.columns);
+
+    ed.rows    = std::clamp(ed.rows, grid_component::slimit::lower_bound(),
+                            grid_component::slimit::upper_bound());
+    ed.columns = std::clamp(ed.columns, grid_component::slimit::lower_bound(),
+                            grid_component::slimit::upper_bound());
+
+    const auto same = ed.rows == grid.row() and ed.columns == grid.column();
+
+    ImGui::BeginDisabled(same);
+    const auto resize = ImGui::Button("Resize");
+    ImGui::EndDisabled();
+
+    ImGui::SameLine();
+    HelpMarker("The cells inside both sizes are kept, the new cells get the "
+               "paint component. The input and output connections of the "
+               "removed cells are deleted.");
+
+    if (resize)
+        grid.reshape(ed.rows, ed.columns, ed.selected_id);
+
+    return resize;
+}
+
+static bool show_connections_menu(grid_component& grid) noexcept
+{
+    using grid_t = grid_component;
+
+    auto       u   = 0;
+    const auto hex = grid.neighbors == grid_t::neighborhood::six;
+
+    if (combo_enum("Neighbors", grid.neighbors, grid_neighborhood_names,
+                   [](auto) { return true; })) {
+        // A hexagonal grid has no offset ports: the cardinal ones replace
+        // them.
+        if (grid.neighbors == grid_t::neighborhood::six) {
+            if (grid.out_ports == grid_t::port_names::offset)
+                grid.out_ports = grid_t::port_names::cardinal;
+            if (grid.in_ports == grid_t::port_names::offset)
+                grid.in_ports = grid_t::port_names::cardinal;
+        }
+
+        ++u;
+    }
+
+    const auto port_enabled = [&](const grid_t::port_names p) {
+        return not hex or p != grid_t::port_names::offset;
+    };
+
+    u += combo_enum("Output ports", grid.out_ports, grid_port_names,
+                    port_enabled);
+    u += combo_enum("Input ports", grid.in_ports, grid_port_names,
+                    port_enabled);
+
+    const auto odd_rows = grid.row() % 2 != 0;
+    u += combo_enum("Wrap", grid.wrapping, grid_wrap_names, [&](auto w) {
+        return not(hex and odd_rows and
+                   any_equal(w, grid_t::wrap::vertical, grid_t::wrap::torus));
+    });
+
+    if (hex and odd_rows)
+        ImGui::TextDisabled("A vertical wrap of hexagons needs an even number "
+                            "of rows.");
+
+    if (not grid.is_layout_valid())
+        ImGui::TextColored(ImVec4(1.f, 0.4f, 0.4f, 1.f),
+                           "This hexagonal grid cannot be built: choose other "
+                           "ports or wrap.");
+
+    ImGui::SeparatorText("Ports of each cell");
+    const auto outs = grid.neighbor_output_ports();
+    const auto ins  = grid.neighbor_input_ports();
+    ImGui::TextFormat("Outputs: {}", join_ports(outs).sv());
+    ImGui::TextFormat("Inputs:  {}", join_ports(ins).sv());
+    ImGui::TextDisabled("A suffix joins the same suffix: N_1 to S_1.");
 
     return u > 0;
 }
 
-static bool show_grid_editor_options(application&                app,
-                                     grid_component_editor_data& ed,
-                                     grid_component&             grid) noexcept
+/// The ports to add to the components of the cells, applied by the modeling
+/// write: the lambda of the write is too small to hold them.
+struct neighbor_ports_to_add {
+    small_vector<component_id, 16>    components;
+    small_vector<std::string_view, 8> outputs;
+    small_vector<std::string_view, 8> inputs;
+};
+
+static bool can_have_ports(const component& c) noexcept
 {
-    auto id = get_default_component_id(grid);
-    auto u  = 0;
+    return any_equal(c.type, component_type::generic, component_type::grid,
+                     component_type::graph);
+}
 
-    {
-        if (auto r = app.component_sel.combobox("Default component", id); r) {
-            id = r.id;
-            ++u;
+static bool has_port(const auto& ports, const std::string_view name) noexcept
+{
+    auto found = false;
+    ports.template for_each<port_str>([&](auto, const auto& str) noexcept {
+        found = found or port_base(str.sv()) == name;
+    });
+    return found;
+}
+
+static bool show_cells_menu(application&            app,
+                            const component_access& ids,
+                            grid_component&         grid) noexcept
+{
+    auto u = 0;
+
+    if (auto r = app.component_sel.combobox("Fill all cells with",
+                                            undefined<component_id>());
+        r) {
+        std::ranges::fill(grid.children(), r.id);
+        ++u;
+    }
+
+    ImGui::SeparatorText("Neighbor ports");
+
+    const auto outs = grid.neighbor_output_ports();
+    const auto ins  = grid.neighbor_input_ports();
+
+    small_vector<component_id, 16> components;
+
+    for (const auto id : grid.children()) {
+        if (not ids.exists(id) or
+            std::ranges::find(components, id) != components.end())
+            continue;
+
+        if (components.full()) {
+            ImGui::TextDisabled("More components are not listed.");
+            break;
         }
 
-        ImGui::SameLine();
-        HelpMarker(
-          "Reset the content of the grid with the selected component.");
+        components.emplace_back(id);
 
-        if (u > 0)
-            std::fill_n(grid.children().data(), grid.children().size(), id);
-    }
-
-    {
-        if (auto r =
-              app.component_sel.combobox("Paint component", ed.selected_id);
-            r) {
-            ed.selected_id = r.id;
-            ++u;
+        const auto&      c = ids.components[id];
+        small_string<64> missing;
+        for (const auto o : outs) {
+            if (not has_port(c.y, o)) {
+                missing.append(" ");
+                missing.append(o);
+            }
         }
-        ImGui::SameLine();
-        HelpMarker("Select a component in the list and draw the grid using the "
-                   "left button of your mouse.");
+        for (const auto i : ins) {
+            if (not has_port(c.x, i)) {
+                missing.append(" ");
+                missing.append(i);
+            }
+        }
+
+        if (missing.empty())
+            ImGui::TextFormat("{}: complete", c.name.sv());
+        else if (can_have_ports(c))
+            ImGui::TextFormat("{}: misses{}", c.name.sv(), missing.sv());
+        else
+            ImGui::TextDisabled("%s: misses%s (its ports are fixed)",
+                                c.name.c_str(), missing.c_str());
     }
 
-    ImGui::TextUnformatted("Create input/outputs ports compatible "
-                           "component:");
+    if (components.empty()) {
+        ImGui::TextDisabled("Paint some cells first.");
+    } else if (ImGui::Button("Add the missing ports")) {
+        auto to_add        = std::make_unique<neighbor_ports_to_add>();
+        to_add->components = components;
+        to_add->outputs.assign(outs.begin(), outs.end());
+        to_add->inputs.assign(ins.begin(), ins.end());
+
+        app.post_modeling_write(
+          [p = std::move(to_add)](auto&, auto& ids) noexcept {
+              for (const auto id : p->components) {
+                  if (not ids.exists(id) or
+                      not can_have_ports(ids.components[id]))
+                      continue;
+
+                  auto& c = ids.components[id];
+                  for (const auto o : p->outputs)
+                      if (not has_port(c.y, o))
+                          c.get_or_add_y(o);
+                  for (const auto i : p->inputs)
+                      if (not has_port(c.x, i))
+                          c.get_or_add_x(i);
+              }
+          });
+    }
 
     ImGui::SameLine();
-    if (ImGui::Button("+ generic")) {
-        app.component_ed.add_generic_component_data();
-    }
-
-    ImGui::SameLine();
-    if (ImGui::Button("+ grid")) {
-        app.component_ed.add_grid_component_data();
-    }
-
-    ImGui::SameLine();
-    if (ImGui::Button("+ graph")) {
-        app.component_ed.add_graph_component_data();
-    }
+    HelpMarker("Adds to the components of the cells the input and output "
+               "ports their neighbors use, as shown in the Connections menu.");
 
     return u > 0;
+}
+
+static void show_toolbar(application&                app,
+                         grid_component_editor_data& ed) noexcept
+{
+    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14.f);
+    if (auto r = app.component_sel.combobox("Paint", ed.selected_id); r)
+        ed.selected_id = r.id;
+
+    ImGui::SameLine();
+    HelpMarker("Left button: paints the cells with this component, also by "
+               "dragging. Middle button: moves the view. Wheel: zoom. Right "
+               "button: connects a cell to the ports of the grid.");
+
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 8.f);
+    ImGui::SliderFloat("Zoom", &ed.zoom, grid_zoom_min, grid_zoom_max, "%.2f",
+                       ImGuiSliderFlags_Logarithmic);
+
+    ImGui::SameLine();
+    if (ImGui::Button("Reset view")) {
+        ed.zoom      = 1.f;
+        ed.scrolling = ImVec2(0.f, 0.f);
+    }
 }
 
 void draw_grid_cell(ImDrawList&        draw_list,
@@ -187,12 +345,85 @@ static auto make_grid_layout(const grid_component_editor_data& ed,
 {
     return grid_layout{
         .origin  = { origin.x, origin.y },
-        .size    = { ed.size.x * ed.zoom[0], ed.size.y * ed.zoom[1] },
-        .gap     = { ed.distance.x * ed.zoom[0], ed.distance.y * ed.zoom[1] },
+        .size    = { ed.size.x * ed.zoom, ed.size.y * ed.zoom },
+        .gap     = { ed.distance.x * ed.zoom, ed.distance.y * ed.zoom },
         .rows    = grid.row(),
         .cols    = grid.column(),
         .hexagon = grid.neighbors == grid_component::neighborhood::six,
     };
+}
+
+static small_string<32> cell_name(const component_access& ids,
+                                  const component_id      id) noexcept
+{
+    return ids.exists(id) ? small_string<32>(ids.components[id].name.sv())
+                          : small_string<32>("empty");
+}
+
+static void log_connection_error(const char* what) noexcept
+{
+    log(log_level::error,
+        [&](auto& m) { format(m, "Grid: the {} connections are full", what); });
+}
+
+/// The context menu of a cell: the connections between the ports of the grid
+/// and the ports of the cell.
+static bool show_cell_menu(const component&            compo,
+                           const component&            cell,
+                           grid_component_editor_data& ed,
+                           grid_component&             grid) noexcept
+{
+    auto u = 0;
+
+    if (ImGui::BeginMenu("Grid input to this cell")) {
+        if (compo.x.empty())
+            ImGui::TextDisabled("Add an input port to the grid first.");
+
+        compo.x.for_each<port_str>([&](const auto gid, const auto& gname) {
+            cell.x.for_each<port_str>([&](const auto cid, const auto& cname) {
+                small_string<128> str;
+                format(str, "grid {} -> cell {}", gname.sv(), cname.sv());
+
+                ImGui::PushID(
+                  static_cast<int>(ordinal(gid) * 4099u + ordinal(cid)));
+                if (ImGui::MenuItem(str.c_str())) {
+                    if (grid.connect_input(gid, ed.cell_row, ed.cell_col, cid))
+                        ++u;
+                    else
+                        log_connection_error("input");
+                }
+                ImGui::PopID();
+            });
+        });
+
+        ImGui::EndMenu();
+    }
+
+    if (ImGui::BeginMenu("This cell to a grid output")) {
+        if (compo.y.empty())
+            ImGui::TextDisabled("Add an output port to the grid first.");
+
+        cell.y.for_each<port_str>([&](const auto cid, const auto& cname) {
+            compo.y.for_each<port_str>([&](const auto gid, const auto& gname) {
+                small_string<128> str;
+                format(str, "cell {} -> grid {}", cname.sv(), gname.sv());
+
+                ImGui::PushID(
+                  static_cast<int>(ordinal(gid) * 4099u + ordinal(cid)));
+                if (ImGui::MenuItem(str.c_str())) {
+                    if (grid.connect_output(gid, ed.cell_row, ed.cell_col, cid))
+                        ++u;
+                    else
+                        log_connection_error("output");
+                }
+                ImGui::PopID();
+            });
+        });
+
+        ImGui::EndMenu();
+    }
+
+    return u > 0;
 }
 
 static bool show_grid(const component_access&     ids,
@@ -203,10 +434,7 @@ static bool show_grid(const component_access&     ids,
 {
     auto u = 0;
 
-    if (ImGui::InputFloat2("Zoom", ed.zoom)) {
-        ed.zoom[0] = ImClamp(ed.zoom[0], 0.1f, 10.f);
-        ed.zoom[1] = ImClamp(ed.zoom[1], 0.1f, 10.f);
-    }
+    show_toolbar(app, ed);
 
     const auto outer_border = to_ImU32(
       app.config.vars.colors[style_color::outer_border]);
@@ -240,11 +468,6 @@ static bool show_grid(const component_access&     ids,
     const bool is_hovered = ImGui::IsItemHovered();
     const bool is_active  = ImGui::IsItemActive();
 
-    const ImVec2 origin(canvas_p0.x + ed.scrolling.x,
-                        canvas_p0.y + ed.scrolling.y);
-    const ImVec2 mouse_pos_in_canvas(io.MousePos.x - origin.x,
-                                     io.MousePos.y - origin.y);
-
     const float mouse_threshold_for_pan = -1.f;
     if (is_active && ImGui::IsMouseDragging(ImGuiMouseButton_Middle,
                                             mouse_threshold_for_pan)) {
@@ -252,12 +475,21 @@ static bool show_grid(const component_access&     ids,
         ed.scrolling.y += io.MouseDelta.y;
     }
 
+    // The wheel zooms around the mouse: the point under it stays in place.
     if (is_hovered and io.MouseWheel != 0.f) {
-        ed.zoom[0] = ed.zoom[0] + (io.MouseWheel * ed.zoom[0] * 0.1f);
-        ed.zoom[1] = ed.zoom[1] + (io.MouseWheel * ed.zoom[1] * 0.1f);
-        ed.zoom[0] = ImClamp(ed.zoom[0], 0.1f, 10.f);
-        ed.zoom[1] = ImClamp(ed.zoom[1], 0.1f, 10.f);
+        const auto old_zoom = ed.zoom;
+        ed.zoom = ImClamp(ed.zoom * (1.f + io.MouseWheel * 0.1f), grid_zoom_min,
+                          grid_zoom_max);
+
+        const auto ratio = ed.zoom / old_zoom;
+        const auto mx    = io.MousePos.x - canvas_p0.x;
+        const auto my    = io.MousePos.y - canvas_p0.y;
+        ed.scrolling.x   = mx - (mx - ed.scrolling.x) * ratio;
+        ed.scrolling.y   = my - (my - ed.scrolling.y) * ratio;
     }
+
+    const ImVec2 origin(canvas_p0.x + ed.scrolling.x,
+                        canvas_p0.y + ed.scrolling.y);
 
     draw_list->PushClipRect(canvas_p0, canvas_p1, true);
     const float GRID_STEP = 64.0f;
@@ -277,9 +509,18 @@ static bool show_grid(const component_access&     ids,
     const auto layout = make_grid_layout(ed, data, origin);
     const auto mouse  = layout.cell_at({ io.MousePos.x, io.MousePos.y });
 
-    if (mouse and is_hovered and
-        ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
-        data.children()[data.pos(mouse->row, mouse->col)] = ed.selected_id;
+    // A drag paints every cell it crosses. The modeling receives the cells at
+    // the release: one write for the whole stroke.
+    if (mouse and is_active and ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+        auto& child = data.children()[data.pos(mouse->row, mouse->col)];
+        if (child != ed.selected_id) {
+            child      = ed.selected_id;
+            ed.painted = true;
+        }
+    }
+
+    if (ed.painted and not ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+        ed.painted = false;
         ++u;
     }
 
@@ -289,14 +530,23 @@ static bool show_grid(const component_access&     ids,
               *draw_list, layout, row, col,
               get_component_u32color(app, data.children()[data.pos(row, col)]));
 
+    if (mouse and is_hovered and
+        not ImGui::IsMouseDown(ImGuiMouseButton_Left) and
+        not ImGui::IsPopupOpen("##GridCell")) {
+        const auto id = data.children()[data.pos(mouse->row, mouse->col)];
+        ImGui::SetTooltip("%d,%d: %s", mouse->row, mouse->col,
+                          cell_name(ids, id).c_str());
+    }
+
     draw_list->PopClipRect();
 
-    if (ImGui::BeginPopupContextItem("##GridComponentEditConnection")) {
+    if (ImGui::BeginPopupContextItem("##GridCell")) {
         if (ImGui::IsWindowAppearing()) {
             const auto click = ImGui::GetMousePosOnOpeningCurrentPopup();
             const auto c     = layout.cell_at({ click.x, click.y });
 
             ed.hovered_component = undefined<component_id>();
+            ed.cell_row          = -1;
             if (c) {
                 ed.cell_row          = c->row;
                 ed.cell_col          = c->col;
@@ -305,86 +555,21 @@ static bool show_grid(const component_access&     ids,
             }
         }
 
-        if (const auto* hovered = ids.exists(ed.hovered_component)
-                                    ? &ids.components[ed.hovered_component]
-                                    : nullptr) {
-            small_string<32> ss;
-            format(ss, "Edit cell {},{}", ed.cell_row, ed.cell_col);
+        if (ed.cell_row < 0) {
+            ImGui::TextDisabled("No cell here.");
+        } else {
+            ImGui::TextDisabled("Cell %d,%d: %s", ed.cell_row, ed.cell_col,
+                                cell_name(ids, ed.hovered_component).c_str());
+            ImGui::Separator();
 
-            if (ImGui::BeginMenu(ss.c_str())) {
-                if (ImGui::BeginMenu("Connect to grid input port")) {
-                    compo.x.for_each<port_str>(
-                      [&](const auto s_id, const auto& s_name) noexcept {
-                          ImGui::PushID(ordinal(s_id));
-
-                          hovered->x.for_each<port_str>(
-                            [&](auto id, auto& name) noexcept {
-                                ImGui::PushID(ordinal(id));
-                                small_string<128> str;
-
-                                format(str,
-                                       "Connect X port {} grid input port {}",
-                                       s_name.sv(),
-                                       name.sv());
-
-                                if (ImGui::MenuItem(str.c_str())) {
-                                    auto ret = data.connect_input(
-                                      s_id, ed.cell_row, ed.cell_col, id);
-                                    if (!ret) {
-                                        log(log_level::error, [](auto& m) {
-                                            m = "Fail to connect input ";
-                                        });
-                                    }
-                                    ++u;
-                                }
-                                ImGui::PopID();
-                            });
-
-                          ImGui::PopID();
-                      });
-                    ImGui::EndMenu();
-                }
-
-                if (ImGui::BeginMenu("Connect from grid output port")) {
-                    hovered->y.for_each<port_str>(
-                      [&](const auto s_id, const auto& s_name) noexcept {
-                          ImGui::PushID(ordinal(s_id));
-
-                          compo.y.for_each<port_str>(
-                            [&](const auto id, const auto& name) noexcept {
-                                ImGui::PushID(ordinal(id));
-                                small_string<128> str;
-
-                                format(str,
-                                       "{} to grid port {}",
-                                       s_name.sv(),
-                                       name.sv());
-
-                                if (ImGui::MenuItem(str.c_str())) {
-                                    auto ret = data.connect_output(
-                                      id, ed.cell_row, ed.cell_col, s_id);
-                                    if (!ret) {
-                                        log(log_level::error, [](auto& m) {
-                                            m = "Fail to connect output ";
-                                        });
-                                    }
-                                    ++u;
-                                }
-                                ImGui::PopID();
-                            });
-
-                          ImGui::PopID();
-                      });
-
-                    ImGui::EndMenu();
-                }
-
-                ImGui::EndMenu();
-            }
+            if (ids.exists(ed.hovered_component))
+                u += show_cell_menu(compo, ids.components[ed.hovered_component],
+                                    ed, data);
+            else
+                ImGui::TextDisabled("Paint the cell to connect it.");
         }
+
         ImGui::EndPopup();
-    } else {
-        ed.hovered_component = undefined<component_id>();
     }
 
     return u > 0;
@@ -410,23 +595,21 @@ bool grid_component_editor_data::show(component_editor&       ed,
                           ImGuiChildFlags_None,
                           ImGuiWindowFlags_MenuBar)) {
         if (ImGui::BeginMenuBar()) {
-            if (ImGui::BeginMenu("Model")) {
-                u += show_row_column_widgets(*this);
-                if (ImGui::Button("generate")) {
-                    m_grid.resize(rows, columns, undefined<component_id>());
-                    ++u;
-                    ImGui::CloseCurrentPopup();
-                }
+            if (ImGui::BeginMenu("Grid")) {
+                u += show_grid_menu(*this, m_grid);
+                ImGui::EndMenu();
+            } else {
+                rows    = m_grid.row();
+                columns = m_grid.column();
+            }
+
+            if (ImGui::BeginMenu("Connections")) {
+                u += show_connections_menu(m_grid);
                 ImGui::EndMenu();
             }
 
-            if (ImGui::BeginMenu("Options")) {
-                u += show_grid_component_options(m_grid);
-                ImGui::EndMenu();
-            }
-
-            if (ImGui::BeginMenu("Edit")) {
-                u += show_grid_editor_options(app, *this, m_grid);
+            if (ImGui::BeginMenu("Cells")) {
+                u += show_cells_menu(app, ids, m_grid);
                 ImGui::EndMenu();
             }
 
@@ -498,7 +681,7 @@ static bool display_input_output_connections(const component_access& ids,
                         ImGui::TextFormat("{}", child_port.value());
 
                         ImGui::TableNextColumn();
-                        if (ImGui::Button("del"))
+                        if (ImGui::Button("Delete"))
                             to_del = grid.input_connections.get_id(con);
                         ImGui::PopID();
                     }
@@ -560,7 +743,7 @@ static bool display_input_output_connections(const component_access& ids,
                         ImGui::TextFormat("{}", child_port.value());
 
                         ImGui::TableNextColumn();
-                        if (ImGui::Button("del"))
+                        if (ImGui::Button("Delete"))
                             to_del = grid.output_connections.get_id(con);
                         ImGui::PopID();
                     }

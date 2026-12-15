@@ -485,11 +485,13 @@ public:
     ImVec2           distance{ 5.f, 5.f };
     ImVec2           size{ 30.f, 30.f };
     ImVec2           scrolling{ 0.f, 0.f };
-    float            zoom[2]{ 1.f, 1.f };
+    float            zoom              = 1.f;
     component_id     hovered_component = undefined<component_id>();
 
-    int rows    = 10; ///< The size of the next generated grid.
+    int rows    = 10; ///< The size typed in the Grid menu.
     int columns = 10;
+
+    bool painted = false; ///< A stroke of the paint is not written yet.
 
     int cell_row = 0; ///< The cell of the context menu.
     int cell_col = 0;
