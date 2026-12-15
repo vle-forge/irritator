@@ -174,6 +174,8 @@ enum class project_errc : std::int16_t {
                               logical_memory or its area leaves the memory. */
     hsm_source_missing,    /**< A state machine reads a source but its
                               wrapper has none. */
+    component_recursive,   /**< A component contains itself, directly or
+                              through its children. */
 };
 
 enum class modeling_errc : std::int16_t {

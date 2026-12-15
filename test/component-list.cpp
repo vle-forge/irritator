@@ -90,6 +90,12 @@ int main()
             expect(list.makes_loop(ids, middle, outer));
             expect(not list.makes_loop(ids, irt::undefined<irt::component_id>(),
                                        outer));
+
+            const auto& grid = ids.grid_components.get(
+              ids.components[outer].id.grid_id);
+            expect(irt::find_recursive_use(ids, inner, grid.uses()) == middle);
+            expect(irt::is_undefined(
+              irt::find_recursive_use(ids, other, grid.uses())));
         });
     };
 

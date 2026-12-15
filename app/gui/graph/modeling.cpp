@@ -950,7 +950,6 @@ static void attach_graph(component_access& ids,
                          graph&&           g) noexcept
 {
     const auto old = gc.g_id;
-    g.update_component_uses();
 
     if (auto* cached = ids.find_graph(g.file)) {
         const auto file = g.file;
@@ -985,6 +984,16 @@ void graph_component_editor_data::write(application& app,
                              attach](auto&, auto& ids) {
         if (not ids.exists(id))
             return;
+
+        // The editor changes the nodes of its copy without counting them.
+        g->update_component_uses();
+        if (const auto bad = find_recursive_use(
+              ids, id,
+              std::span(g->component_uses.data(), g->component_uses.size()));
+            is_defined(bad)) {
+            log_recursive_use(ids, id, bad);
+            return;
+        }
 
         const auto type    = c->type;
         ids.components[id] = std::move(*c);

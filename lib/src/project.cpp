@@ -1273,6 +1273,12 @@ static auto make_tree_recursive(project_to_simulation&  sc,
 
     debug::ensure(ids.exists(compo_id));
 
+    // A file or an editor can make a component contain itself: without this
+    // check the tree would grow until the memory or the stack is exhausted.
+    for (const auto* tn = &parent; tn; tn = tn->tree.get_parent())
+        if (tn->id == compo_id)
+            return make_error(project_errc::component_recursive);
+
     auto&      new_tree = sc.pj.tree_nodes.alloc(compo_id, unique_id);
     const auto tn_id    = sc.pj.tree_nodes.get_id(new_tree);
     new_tree.tree.set_id(&new_tree);
@@ -2223,6 +2229,11 @@ class treenode_require_computer
 public:
     table<component_id, required_data> map;
 
+    // The components being computed, from the top: one found again contains
+    // itself and would recurse until the stack is exhausted.
+    vector<component_id> path;
+    bool                 recursive = false;
+
     required_data compute(const component_access&  ids,
                           const generic_component& g) noexcept
     {
@@ -2246,12 +2257,15 @@ public:
     {
         required_data ret;
 
-        for (auto r = 0; r < g.row(); ++r) {
-            for (auto c = 0; c < g.column(); ++c) {
+        for (const auto& use : g.uses()) {
+            if (not ids.exists(use.id))
+                continue;
 
-                if (ids.exists(g.children()[g.pos(r, c)]))
-                    ret += compute(ids, g.children()[g.pos(r, c)]);
-            }
+            const auto one   = compute(ids, use.id);
+            const auto count = static_cast<std::size_t>(use.count);
+            ret.tree_node_nb += one.tree_node_nb * count;
+            ret.model_nb += one.model_nb * count;
+            ret.hsm_nb += one.hsm_nb * count;
         }
 
         return ret;
@@ -2282,9 +2296,16 @@ public:
         required_data ret{ .tree_node_nb = 1 };
         const auto&   c = ids.components[c_id];
 
+        if (recursive or std::ranges::find(path, c_id) != path.end()) {
+            recursive = true;
+            return ret;
+        }
+
         if (auto* ptr = map.get(c_id)) {
             ret = *ptr;
         } else {
+            path.emplace_back(c_id);
+
             switch (c.type) {
             case component_type::generic: {
                 auto s_id = c.id.generic_id;
@@ -2315,6 +2336,7 @@ public:
                 break;
             }
 
+            path.pop_back();
             map.set(c_id, ret);
         }
 
@@ -2326,12 +2348,20 @@ public:
      * into the @c project and estimates number of @c irt::model and @c
      * @c irt::hierarchical_state_machine, @c irt::simulation to fill the @C
      * irt::simulation structures. */
-    static required_data compute_memory_required(const component_access& ids,
-                                                 const component_id c) noexcept
+    static expected<required_data> compute_memory_required(
+      const component_access& ids,
+      const component_id      c) noexcept
     {
         treenode_require_computer trc;
 
-        return ids.exists(c) ? trc.compute(ids, c) : required_data{};
+        if (not ids.exists(c))
+            return required_data{};
+
+        const auto ret = trc.compute(ids, c);
+        if (trc.recursive)
+            return make_error(project_errc::component_recursive);
+
+        return ret;
     }
 };
 
@@ -2388,8 +2418,12 @@ status project::set(const component_access& ids,
 {
     clear();
 
-    const auto req = treenode_require_computer::compute_memory_required(
+    const auto req_or = treenode_require_computer::compute_memory_required(
       ids, compo_id);
+    if (not req_or)
+        return req_or.error();
+
+    const auto req = *req_or;
 
     if (not tree_nodes.reserve(req.tree_node_nb))
         return make_error(project_errc::memory_error);

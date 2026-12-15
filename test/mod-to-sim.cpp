@@ -5585,6 +5585,48 @@ int main()
         expect(build(true).has_value());
     };
 
+    "project: a component that contains itself is refused"_test = [] {
+        const auto build = [](const bool through_grid) {
+            irt::modeling     mod;
+            irt::project      pj;
+            irt::component_id top{};
+
+            mod.write([&](auto&, auto& ids) {
+                top       = ids.alloc_generic_component();
+                auto& gen = ids.generic_components.get(
+                  ids.components[top].id.generic_id);
+                expect(fatal(gen.grow_children(2)));
+                gen.alloc(irt::dynamics_type::counter);
+
+                if (through_grid) {
+                    const auto grid = ids.alloc_grid_component();
+                    ids.grid_components.get(ids.components[grid].id.grid_id)
+                      .resize(2, 2, top);
+                    gen.alloc(grid);
+                } else {
+                    gen.alloc(top);
+                }
+            });
+
+            const auto callback    = irt::on_error_callback;
+            irt::on_error_callback = nullptr;
+            irt::status ret        = irt::success();
+            mod.read([&](const auto& fs, const auto& ids) {
+                ret = pj.set(ids, fs, top);
+            });
+            irt::on_error_callback = callback;
+            return ret;
+        };
+
+        for (const auto through_grid : { false, true }) {
+            const auto ret = build(through_grid);
+            expect(not ret.has_value());
+            if (not ret.has_value())
+                expect(ret.error() ==
+                       irt::error_code(irt::project_errc::component_recursive));
+        }
+    };
+
     "json: the scale of the ta of a generator survives a round trip"_test = [] {
         irt::modeling mod;
 

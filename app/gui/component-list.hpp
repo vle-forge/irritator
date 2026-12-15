@@ -67,6 +67,17 @@ private:
     bool contains(const component_access& ids, const component_id id) noexcept;
 };
 
+/// @return The first component of @a uses that contains @a parent, or is
+/// @a parent: an undefined id if none would make an infinite tree.
+component_id find_recursive_use(const component_access&        ids,
+                                component_id                   parent,
+                                std::span<const component_use> uses) noexcept;
+
+/// Tells the user that @a parent refuses @a child, which contains it.
+void log_recursive_use(const component_access& ids,
+                       component_id            parent,
+                       component_id            child) noexcept;
+
 /// A component used by the children of a tree node, as the model selector
 /// shows it: a grid cell or a graph node.
 struct cell_entry {

@@ -7,6 +7,8 @@
 #include <algorithm>
 #include <cctype>
 
+#include <irritator/format.hpp>
+
 namespace irt {
 
 static bool contains_nocase(const std::string_view text,
@@ -181,6 +183,29 @@ bool component_list::makes_loop(const component_access& ids,
     }
 
     return contains(ids, child);
+}
+
+component_id find_recursive_use(
+  const component_access&              ids,
+  const component_id                   parent,
+  const std::span<const component_use> uses) noexcept
+{
+    for (const auto& use : uses)
+        if (ids.exists(use.id) and not ids.can_add(parent, use.id))
+            return use.id;
+
+    return undefined<component_id>();
+}
+
+void log_recursive_use(const component_access& ids,
+                       const component_id      parent,
+                       const component_id      child) noexcept
+{
+    log(log_level::error, [&](auto& m) noexcept {
+        format(m, "modeling: {} is not changed, {} contains it",
+               ids.components[parent].name.sv(),
+               ids.components[child].name.sv());
+    });
 }
 
 void build_cell_entries(const project&          pj,

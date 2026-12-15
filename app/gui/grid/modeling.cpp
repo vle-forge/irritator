@@ -840,6 +840,12 @@ void grid_component_editor_data::write(application& app,
         if (not ids.exists(id))
             return;
 
+        if (const auto bad = find_recursive_use(ids, id, g->uses());
+            is_defined(bad)) {
+            log_recursive_use(ids, id, bad);
+            return;
+        }
+
         const auto type    = c->type;
         ids.components[id] = std::move(*c);
 
