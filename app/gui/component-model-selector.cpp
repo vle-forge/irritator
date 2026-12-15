@@ -3,6 +3,7 @@
 // http://www.boost.org/LICENSE_1_0.txt)
 
 #include "application.hpp"
+#include "internal.hpp"
 
 #include <irritator/core.hpp>
 #include <irritator/format.hpp>
@@ -13,233 +14,211 @@
 
 namespace irt {
 
-static void try_append(const application&                             app,
-                       const project&                                 pj,
-                       const tree_node&                               tn,
-                       vector<std::pair<tree_node_id, component_id>>& out,
-                       vector<name_str>& names) noexcept
+bool component_model_selector::is_in_cell(const project&     pj,
+                                          const tree_node_id tn) const noexcept
 {
-    debug::ensure(out.size() == names.size());
-
-    if (auto it = std::find_if(
-          out.begin(),
-          out.end(),
-          [&](const auto& elem) noexcept { return elem.second == tn.id; });
-        it == out.end()) {
-        app.mod.read([&](const auto&, const auto& ids) noexcept {
-            if (ids.exists(tn.id)) {
-                out.emplace_back(
-                  std::make_pair(pj.tree_nodes.get_id(tn), tn.id));
-                names.emplace_back(ids.components[tn.id].name.sv());
-            }
-        });
-    }
-}
-
-static bool update_lists(
-  const application&                             app,
-  const project&                                 pj,
-  const tree_node_id                             parent_id,
-  vector<tree_node*>&                            stack,
-  vector<std::pair<tree_node_id, component_id>>& components,
-  vector<name_str>&                              names) noexcept
-{
-    stack.clear();
-    components.clear();
-    names.clear();
-
-    if (auto* tn = pj.tree_nodes.try_to_get(parent_id)) {
-        if (auto* child = tn->tree.get_child()) {
-            stack.emplace_back(child);
-            while (!stack.empty()) {
-                auto cur = stack.back();
-                stack.pop_back();
-
-                try_append(app, pj, *cur, components, names);
-
-                if (auto* sibling = cur->tree.get_sibling(); sibling)
-                    stack.emplace_back(sibling);
-            }
-        }
-
-        return true;
-    }
+    for (const auto* cur = pj.tree_nodes.try_to_get(tn); cur;
+         cur             = cur->tree.get_parent())
+        if (pj.tree_nodes.get_id(*cur) == m_cell_tn)
+            return true;
 
     return false;
 }
 
-void component_model_selector::component_comboxbox(
-  const char*      label,
-  const data_type& data) noexcept
+bool component_model_selector::is_choice_valid(const project& pj) const noexcept
 {
-    static constexpr const char* empty = "undefined";
+    const auto* tn = pj.tree_nodes.try_to_get(m_choice.tn_id);
+    if (not tn or not is_in_cell(pj, m_choice.tn_id) or
+        not pj.sim.models.try_to_get(m_choice.mdl_id))
+        return false;
 
-    const auto preview =
-      component_selected == -1 ? empty : data.names[component_selected].c_str();
+    auto found = false;
+    for_each_model(pj.sim, *tn, [&](const auto, const auto& mdl) noexcept {
+        found = found or pj.sim.models.get_id(mdl) == m_choice.mdl_id;
+    });
 
-    if (ImGui::BeginCombo(label, preview)) {
-        if (ImGui::Selectable("undefined", component_selected == -1)) {
-            component_selected = -1;
-            compo_id           = undefined<component_id>();
-        }
-
-        for (sz i = 0, e = data.names.size(); i != e; ++i) {
-            const auto is_selected = static_cast<sz>(component_selected) == i;
-
-            if (ImGui::Selectable(data.names[i].c_str(), is_selected)) {
-                component_selected = static_cast<int>(i);
-                tn_id              = data.components[component_selected].first;
-                compo_id           = data.components[component_selected].second;
-            }
-        }
-
-        ImGui::EndCombo();
-    }
+    return found;
 }
 
-void component_model_selector::observable_model_treenode(
-  const project&   pj,
-  const tree_node& tn) noexcept
+void component_model_selector::update(const project&     pj,
+                                      const tree_node_id parent_id,
+                                      const component_id compo_id,
+                                      const tree_node_id tn_id,
+                                      const model_id     mdl_id) noexcept
 {
     auto& app = container_of(this, &application::component_model_sel);
 
     app.mod.read([&](const auto&, const auto& ids) noexcept {
-        if (ids.exists(tn.id)) {
-            const auto& compo = ids.components[tn.id];
-            const auto  label =
-              format_n<32>("{} ({})##{}",
-                           compo.name.sv(),
-                           component_type_names[ordinal(compo.type)],
-                           ordinal(tn.id));
-
-            if (compo.type == component_type::generic) {
-                ImGui::PushID(get_index(pj.tree_nodes.get_id(tn)));
-                if (ImGui::TreeNodeEx(label.c_str(),
-                                      ImGuiTreeNodeFlags_DefaultOpen)) {
-                    for_each_model(
-                      pj.sim,
-                      tn,
-                      [&](const std::string_view /*uid*/,
-                          const auto& mdl) noexcept {
-                          const auto current_mdl_id = pj.sim.models.get_id(mdl);
-                          ImGui::PushID(get_index(current_mdl_id));
-
-                          const auto current_tn_id = pj.tree_nodes.get_id(tn);
-                          if (ImGui::Selectable(
-                                dynamics_type_names[ordinal(mdl.type)],
-                                tn_id == current_tn_id &&
-                                  mdl_id == current_mdl_id,
-                                ImGuiSelectableFlags_DontClosePopups)) {
-                              tn_id  = current_tn_id;
-                              mdl_id = current_mdl_id;
-                          }
-
-                          ImGui::PopID();
-                      });
-
-                    ImGui::TreePop();
-                }
-                ImGui::PopID();
-            }
-        }
+        build_cell_entries(pj, ids, parent_id, m_cells);
     });
+
+    m_choice  = access{ .parent_id = parent_id,
+                        .compo_id  = undefined<component_id>(),
+                        .tn_id     = undefined<tree_node_id>(),
+                        .mdl_id    = undefined<model_id>() };
+    m_cell_tn = undefined<tree_node_id>();
+
+    const auto it = std::ranges::find_if(
+      m_cells, [&](const auto& c) noexcept { return c.id == compo_id; });
+    if (it == m_cells.end())
+        return;
+
+    m_choice.compo_id = compo_id;
+    m_cell_tn         = it->tn;
+    m_choice.tn_id    = tn_id;
+    m_choice.mdl_id   = mdl_id;
+
+    if (not is_choice_valid(pj)) {
+        m_choice.tn_id  = undefined<tree_node_id>();
+        m_choice.mdl_id = undefined<model_id>();
+    }
 }
 
-void component_model_selector::observable_model_treenode(
-  const project&   pj,
-  const data_type& data) noexcept
+void component_model_selector::show_tree(const project&          pj,
+                                         const component_access& ids,
+                                         const tree_node&        tn) noexcept
 {
-    debug::ensure(0 <= component_selected);
-    debug::ensure(std::cmp_less(component_selected, data.names.size()));
-    debug::ensure(is_defined(compo_id));
-    debug::ensure(compo_id == data.components[component_selected].second);
-    debug::ensure(is_defined(tn_id));
-    debug::ensure(tn_id == data.components[component_selected].first);
+    const auto tn_id   = pj.tree_nodes.get_id(tn);
+    const auto is_root = tn_id == m_cell_tn;
+    const auto name    = ids.exists(tn.id) ? ids.components[tn.id].name.sv()
+                                           : std::string_view("?");
 
-    small_vector<tree_node*, max_component_stack_size> stack;
+    small_string<96> label;
+    if (is_root)
+        format(label, "{} (first cell)", name);
+    else
+        format(label, "{} ({})", tn.unique_id.sv(), name);
 
-    if (auto* tn_grid = pj.tree_nodes.try_to_get(tn_id)) {
-        observable_model_treenode(pj, *tn_grid);
+    ImGui::PushID(static_cast<int>(get_index(tn_id)));
 
-        if (auto* top = tn_grid->tree.get_child(); top) {
-            stack.emplace_back(top);
+    if (ImGui::TreeNodeEx(label.c_str(), is_root
+                                           ? ImGuiTreeNodeFlags_DefaultOpen
+                                           : ImGuiTreeNodeFlags_None)) {
+        auto models = 0;
+        for_each_model(
+          pj.sim, tn,
+          [&](const std::string_view uid, const auto& mdl) noexcept {
+              const auto id = pj.sim.models.get_id(mdl);
+              ++models;
 
-            while (!stack.empty()) {
-                auto cur = stack.back();
-                stack.pop_back();
+              small_string<96> item;
+              format(item, "{}##{}", uid, get_index(id));
 
-                observable_model_treenode(pj, *cur);
+              if (ImGui::Selectable(item.c_str(),
+                                    m_choice.tn_id == tn_id and
+                                      m_choice.mdl_id == id,
+                                    ImGuiSelectableFlags_DontClosePopups)) {
+                  m_choice.tn_id  = tn_id;
+                  m_choice.mdl_id = id;
+              }
 
-                if (auto* sibling = cur->tree.get_sibling(); sibling)
-                    stack.emplace_back(sibling);
+              ImGui::SameLine();
+              ImGui::TextDisabled("%s", dynamics_type_names[ordinal(mdl.type)]);
+          });
 
-                if (auto* child = cur->tree.get_child(); child)
-                    stack.emplace_back(child);
-            }
+        auto children = 0;
+        for (const auto* ch = tn.tree.get_child(); ch;
+             ch             = ch->tree.get_sibling()) {
+            ++children;
+            show_tree(pj, ids, *ch);
         }
+
+        if (models == 0 and children == 0)
+            ImGui::TextDisabled("No model to observe.");
+
+        ImGui::TreePop();
     }
+
+    ImGui::PopID();
+}
+
+void component_model_selector::show_choice(const project& pj) const noexcept
+{
+    const auto* tn  = pj.tree_nodes.try_to_get(m_choice.tn_id);
+    const auto* mdl = pj.sim.models.try_to_get(m_choice.mdl_id);
+
+    if (not tn or not mdl) {
+        ImGui::TextDisabled("Choose a model in the tree.");
+        return;
+    }
+
+    // The path from the cell down to the model, read bottom up.
+    small_vector<const tree_node*, max_component_stack_size> path;
+    for (const auto* cur = tn; cur and pj.tree_nodes.get_id(*cur) != m_cell_tn;
+         cur             = cur->tree.get_parent())
+        if (not path.full())
+            path.emplace_back(cur);
+
+    small_string<254> text("cell");
+    for (auto i = path.size(); i > 0; --i) {
+        text.append(" > ");
+        text.append(path[i - 1]->unique_id.sv());
+    }
+
+    if (const auto* uid = tn->model_id_to_unique_id.get(m_choice.mdl_id)) {
+        text.append(" > ");
+        text.append(uid->sv());
+    }
+
+    ImGui::TextFormat("Observed: {} ({})", text.sv(),
+                      dynamics_type_names[ordinal(mdl->type)]);
 }
 
 std::optional<component_model_selector::access>
 component_model_selector::combobox(const char*    label,
                                    const project& pj) noexcept
 {
-    std::optional<access> ret;
-
-    debug::ensure(data.components.size() == data.names.size());
-    debug::ensure(std::cmp_less(component_selected, data.names.size()));
-
-    component_comboxbox(label, data);
-    if (is_defined(compo_id)) {
-        observable_model_treenode(pj, data);
-        if (is_defined(tn_id) and is_defined(mdl_id))
-            ret = component_model_selector::access{ .parent_id = parent_id,
-                                                    .compo_id  = compo_id,
-                                                    .tn_id     = tn_id,
-                                                    .mdl_id    = mdl_id };
-    }
-
-    return ret;
-}
-
-void component_model_selector::update(const project&     pj,
-                                      const tree_node_id parent_id_,
-                                      const component_id compo_id_,
-                                      const tree_node_id tn_id_,
-                                      const model_id     mdl_id_) noexcept
-{
     auto& app = container_of(this, &application::component_model_sel);
 
-    component_selected = -1;
-    parent_id          = parent_id_;
-    compo_id           = compo_id_;
-    tn_id              = tn_id_;
-    mdl_id             = mdl_id_;
+    small_string<96> preview("(choose a component)");
+    for (const auto& c : m_cells)
+        if (c.id == m_choice.compo_id)
+            format(preview, "{} ({}, x{})", c.name.sv(),
+                   component_type_names[ordinal(c.type)], c.count);
 
-    debug::ensure(pj.tree_nodes.try_to_get(parent_id));
+    if (ImGui::BeginCombo(label, preview.c_str())) {
+        for (const auto& c : m_cells) {
+            small_string<96> item;
+            format(item, "{}##{}", c.name.sv(), ordinal(c.id));
 
-    if (not update_lists(app, pj, parent_id, data.stack_tree_nodes,
-                         data.components, data.names)) {
-        component_selected = -1;
-        parent_id          = undefined<tree_node_id>();
-        compo_id           = undefined<component_id>();
-        tn_id              = undefined<tree_node_id>();
-        mdl_id             = undefined<model_id>();
-
-        using namespace std::string_view_literals;
-
-        log(log_level::error,
-            "component-model-selector: fail to update component list"sv);
-    } else {
-        component_selected = -1;
-        for (sz i = 0, e = data.components.size(); i != e; ++i) {
-            if (data.components[i].second == compo_id &&
-                data.components[i].first == tn_id) {
-                component_selected = static_cast<int>(i);
-                break;
+            if (ImGui::Selectable(item.c_str(), c.id == m_choice.compo_id) and
+                c.id != m_choice.compo_id) {
+                m_choice.compo_id = c.id;
+                m_choice.tn_id    = undefined<tree_node_id>();
+                m_choice.mdl_id   = undefined<model_id>();
+                m_cell_tn         = c.tn;
             }
+
+            ImGui::SameLine();
+            ImGui::TextDisabled("%s, used %d times",
+                                component_type_names[ordinal(c.type)], c.count);
         }
+
+        if (m_cells.empty())
+            ImGui::TextDisabled("No child to observe.");
+
+        ImGui::EndCombo();
     }
+
+    if (const auto* cell = pj.tree_nodes.try_to_get(m_cell_tn)) {
+        if (ImGui::BeginChild(
+              "##models",
+              ImVec2(ImGui::GetFontSize() * 30.f, ImGui::GetFontSize() * 16.f),
+              ImGuiChildFlags_Borders)) {
+            app.mod.read([&](const auto&, const auto& ids) noexcept {
+                show_tree(pj, ids, *cell);
+            });
+        }
+        ImGui::EndChild();
+    }
+
+    show_choice(pj);
+
+    if (is_defined(m_choice.compo_id) and is_defined(m_choice.tn_id) and
+        is_defined(m_choice.mdl_id))
+        return m_choice;
+
+    return std::nullopt;
 }
 
 } // namespace irt

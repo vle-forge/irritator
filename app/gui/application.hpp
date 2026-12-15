@@ -1639,6 +1639,11 @@ private:
     mutable small_string<64> m_filter;
 };
 
+/**
+ * Chooses the model an observer reads in each cell of a grid or node of a
+ * graph: a component among the children of the observed tree node, then a
+ * model in the tree of its first child.
+ */
 class component_model_selector
 {
 public:
@@ -1651,45 +1656,30 @@ public:
 
     component_model_selector() noexcept = default;
 
-    /** Display a @c ImGui::ComboBox and a @c ImGui::TreeNode for the hierarchy
-     * of @c tree_node given in update function.
-     *
-     * @param label The @a ImGui::ComboBox label.
-     * @param pj The project to use to build the combobox.
-     * @return An optional access structure with valid data if a component is
-     * selected.
-     */
-    std::optional<access> combobox(const char*    label,
-                                   const project& pj) noexcept;
-
-    /** Update the components cache with component. */
+    /// Starts a choice among the children of @a parent, from the previous
+    /// choice which is kept if it is still valid.
     void update(const project&     pj,
                 const tree_node_id parent_id,
                 const component_id compo_id,
                 const tree_node_id tn_id,
                 const model_id     mdl_id) noexcept;
 
+    /// The combo of the components, the tree of the models and the choice.
+    /// @return The access once a model is chosen.
+    std::optional<access> combobox(const char*    label,
+                                   const project& pj) noexcept;
+
 private:
-    struct data_type {
-        vector<std::pair<tree_node_id, component_id>> components;
-        vector<name_str>                              names;
-        vector<tree_node*>                            stack_tree_nodes;
-    };
+    vector<cell_entry> m_cells;
+    access             m_choice;
+    tree_node_id       m_cell_tn = undefined<tree_node_id>();
 
-    data_type data;
-
-    tree_node_id parent_id = undefined<tree_node_id>();
-    tree_node_id tn_id     = undefined<tree_node_id>();
-    model_id     mdl_id    = undefined<model_id>();
-    component_id compo_id  = undefined<component_id>();
-
-    mutable int component_selected = -1;
-
-    void component_comboxbox(const char* label, const data_type& data) noexcept;
-    void observable_model_treenode(const project&   pj,
-                                   const data_type& data) noexcept;
-    void observable_model_treenode(const project&   pj,
-                                   const tree_node& tn) noexcept;
+    bool is_in_cell(const project& pj, const tree_node_id tn) const noexcept;
+    bool is_choice_valid(const project& pj) const noexcept;
+    void show_tree(const project&          pj,
+                   const component_access& ids,
+                   const tree_node&        tn) noexcept;
+    void show_choice(const project& pj) const noexcept;
 };
 
 class simulation_to_cpp
@@ -1919,21 +1909,15 @@ private:
 
 /// Display dialog box to choose a @c model in a hierarchy of a @c tree_node
 /// build from the @c tree_node @c tn that reference a grid component.
+/// A button that opens the choice of the model an observer reads.
+/// @return True when the observer changed.
+template<typename Observer>
 bool show_select_model_box(const char*     button_label,
                            const char*     popup_label,
                            application&    app,
                            project_editor& ed,
                            tree_node&      tn,
-                           grid_observer&  access) noexcept;
-
-/// Display dialog box to choose a @c model in a hierarchy of a @c tree_node
-/// build from the @c tree_node @c tn that reference a graph component.
-bool show_select_model_box(const char*     button_label,
-                           const char*     popup_label,
-                           application&    app,
-                           project_editor& ed,
-                           tree_node&      tn,
-                           graph_observer& access) noexcept;
+                           Observer&       access) noexcept;
 
 bool show_local_observers(application&            app,
                           project_editor&         ed,

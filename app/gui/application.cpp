@@ -1006,12 +1006,13 @@ void rename_observation(name_str&              name,
         name = next;
 }
 
+template<typename Observer>
 bool show_select_model_box(const char*     button_label,
                            const char*     popup_label,
                            application&    app,
                            project_editor& ed,
                            tree_node&      tn,
-                           grid_observer&  access) noexcept
+                           Observer&       access) noexcept
 {
     auto ret = false;
 
@@ -1023,33 +1024,26 @@ bool show_select_model_box(const char*     button_label,
         ImGui::OpenPopup(popup_label);
     }
 
-    ImVec2 center = ImGui::GetMainViewport()->GetCenter();
+    const auto center = ImGui::GetMainViewport()->GetCenter();
     ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
     if (ImGui::BeginPopupModal(popup_label, nullptr,
                                ImGuiWindowFlags_AlwaysAutoResize)) {
+        const auto r = app.component_model_sel.combobox("Component", ed.pj);
 
-        if (const auto r = app.component_model_sel.combobox(
-              "Select model to observe grid", ed.pj);
-            r.has_value()) {
-            if (ImGui::Button("OK", ImVec2(120, 0))) {
-                access.parent_id = r->parent_id;
-                access.compo_id  = r->compo_id;
-                access.tn_id     = r->tn_id;
-                access.mdl_id    = r->mdl_id;
-                ImGui::CloseCurrentPopup();
-                ret = true;
-            }
-
-            ImGui::SetItemDefaultFocus();
-            ImGui::SameLine();
-            if (ImGui::Button("Cancel", ImVec2(120, 0))) {
-                ImGui::CloseCurrentPopup();
-            }
-        } else {
-            if (ImGui::Button("Cancel", ImVec2(120, 0))) {
-                ImGui::CloseCurrentPopup();
-            }
+        ImGui::BeginDisabled(not r.has_value());
+        if (ImGui::Button("OK", ImVec2(120, 0)) and r) {
+            access.parent_id = r->parent_id;
+            access.compo_id  = r->compo_id;
+            access.tn_id     = r->tn_id;
+            access.mdl_id    = r->mdl_id;
+            ImGui::CloseCurrentPopup();
+            ret = true;
         }
+        ImGui::EndDisabled();
+
+        ImGui::SameLine();
+        if (ImGui::Button("Cancel", ImVec2(120, 0)))
+            ImGui::CloseCurrentPopup();
 
         ImGui::EndPopup();
     }
@@ -1057,57 +1051,19 @@ bool show_select_model_box(const char*     button_label,
     return ret;
 }
 
-bool show_select_model_box(const char*     button_label,
-                           const char*     popup_label,
-                           application&    app,
-                           project_editor& ed,
-                           tree_node&      tn,
-                           graph_observer& access) noexcept
-{
-    auto ret = false;
+template bool show_select_model_box<grid_observer>(const char*,
+                                                   const char*,
+                                                   application&,
+                                                   project_editor&,
+                                                   tree_node&,
+                                                   grid_observer&) noexcept;
 
-    if (ImGui::Button(button_label)) {
-        debug::ensure(ed.pj.tree_nodes.get_id(tn) == access.parent_id);
-        app.component_model_sel.update(ed.pj, access.parent_id, access.compo_id,
-                                       access.tn_id, access.mdl_id);
-
-        ImGui::OpenPopup(popup_label);
-    }
-
-    ImVec2 center = ImGui::GetMainViewport()->GetCenter();
-    ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    if (ImGui::BeginPopupModal(popup_label, nullptr,
-                               ImGuiWindowFlags_AlwaysAutoResize)) {
-
-        if (const auto r = app.component_model_sel.combobox(
-              "Select model to observe graph", ed.pj);
-            r.has_value()) {
-
-            if (ImGui::Button("OK", ImVec2(120, 0))) {
-                access.parent_id = r->parent_id;
-                access.compo_id  = r->compo_id;
-                access.tn_id     = r->tn_id;
-                access.mdl_id    = r->mdl_id;
-                ImGui::CloseCurrentPopup();
-                ret = true;
-            }
-
-            ImGui::SetItemDefaultFocus();
-            ImGui::SameLine();
-            if (ImGui::Button("Cancel", ImVec2(120, 0))) {
-                ImGui::CloseCurrentPopup();
-            }
-        } else {
-            if (ImGui::Button("Cancel", ImVec2(120, 0))) {
-                ImGui::CloseCurrentPopup();
-            }
-        }
-
-        ImGui::EndPopup();
-    }
-
-    return ret;
-}
+template bool show_select_model_box<graph_observer>(const char*,
+                                                    const char*,
+                                                    application&,
+                                                    project_editor&,
+                                                    tree_node&,
+                                                    graph_observer&) noexcept;
 
 static void post_plot(application&                  app,
                       const std::span<const double> values) noexcept
