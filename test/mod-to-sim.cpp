@@ -5687,17 +5687,18 @@ int main()
             const auto ok  = find("ok");
             const auto net = find("net");
             expect(irt::is_loaded(status(ok)));
-            expect(irt::is_loaded(status(net)));
-            expect(ids.find_recursive_child(net) == net);
+            expect(status(net) == irt::component_file_status::unreadable);
+            expect(irt::is_undefined(ids.find_recursive_child(net)));
             expect(irt::is_undefined(ids.find_recursive_child(ok)));
 
-            // The files in a loop are not read: their names are unknown.
+            // The files in a loop are not read, the graph in a loop is
+            // cleared.
             auto unreadable = 0;
             for (const auto id : ids)
                 if (ids.components[id].file_status ==
                     irt::component_file_status::unreadable)
                     ++unreadable;
-            expect(eq(unreadable, 4));
+            expect(eq(unreadable, 5));
         });
 
         auto loops = 0, unreadable_dependency = 0;

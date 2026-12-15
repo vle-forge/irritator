@@ -603,13 +603,16 @@ void modeling::fill_pending_components() noexcept
         }
 
         // A dot file names its nodes' components without waiting for them:
-        // its loops are only seen once every component is read.
+        // its loops are only seen once every component is read. They are all
+        // found before any is cleared, which would hide the others.
+        vector<component_id> in_loop;
         for (const auto id : ids) {
             if (not is_loaded(ids.components[id].file_status))
                 continue;
 
             if (const auto child = ids.find_recursive_child(id);
                 is_defined(child)) {
+                in_loop.emplace_back(id);
                 log(log_level::error, [&](auto& m) noexcept {
                     if (child == id)
                         format(m, "modeling: {} contains itself",
@@ -620,6 +623,11 @@ void modeling::fill_pending_components() noexcept
                                ids.components[child].name.sv());
                 });
             }
+        }
+
+        for (const auto id : in_loop) {
+            ids.clear(id);
+            ids.components[id].file_status = component_file_status::unreadable;
         }
     });
 }
