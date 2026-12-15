@@ -171,6 +171,8 @@ static status browse_directory(file_access&          fs,
         auto it = std::filesystem::directory_iterator{ path, ec };
         auto et = std::filesystem::directory_iterator{};
 
+        dir.flags.set(fs_flag::access_error, static_cast<bool>(ec));
+
         for (; it != et; it = it.increment(ec)) {
             if (not it->is_regular_file())
                 continue;
@@ -267,28 +269,32 @@ int file_access::browse_registred(const registred_path_id id) noexcept
     const auto old = file_paths.ssize();
 
     if (auto* r = registred_paths.try_to_get(id)) {
+        r->flags.reset(fs_flag::access_error);
+
         try {
             std::filesystem::path p(r->path.sv());
             std::error_code       ec;
 
-            if (std::filesystem::exists(p, ec)) {
-                if (const auto ret = browse_dirs_registred(*this, *r, p);
-                    ret.has_error()) {
-                    r->flags[fs_flag::access_error];
-                } else {
-                    r->flags[fs_flag::read];
-                }
+            // Opening the directory also finds a file or a directory without
+            // the right to read it.
+            const std::filesystem::directory_iterator readable{ p, ec };
+
+            if (not ec) {
+                if (browse_dirs_registred(*this, *r, p).has_error())
+                    r->flags.set(fs_flag::access_error);
             } else {
-                r->flags[fs_flag::access_error];
+                r->flags.set(fs_flag::access_error);
 
                 log(log_level::error, [&](auto& m) noexcept {
                     format(m,
-                           "modeling: registred path {} with value `{}' does "
-                           "not exists",
+                           "modeling: registred path {} with value `{}' can "
+                           "not be read",
                            r->name.sv(), r->path.sv());
                 });
             }
         } catch (...) {
+            r->flags.set(fs_flag::access_error);
+
             log(log_level::error, [&](auto& m) noexcept {
                 format(m,
                        "modelig: file system error registred patg {} with "
@@ -1330,6 +1336,67 @@ component_id component_access::find_recursive_child(
     default:
         break;
     }
+
+    return undefined<component_id>();
+}
+
+static bool is_used_by(const component_access& ids,
+                       const component&        user,
+                       const component_id      id) noexcept
+{
+    const auto is_id = [id](const auto& use) noexcept { return use.id == id; };
+
+    switch (user.type) {
+    case component_type::generic: {
+        const auto* g = ids.generic_components.try_to_get(user.id.generic_id);
+        if (not g)
+            return false;
+
+        for (const auto& ch : g->children) {
+            if (ch.type == child_type::component) {
+                if (ch.id.compo_id == id)
+                    return true;
+                continue;
+            }
+
+            const auto& p = g->children_parameters[g->children.get_id(ch)];
+            if (ch.id.mdl_type == dynamics_type::hsm_wrapper and
+                p.integers[hsm_wrapper_tag::id] == ordinal(id))
+                return true;
+
+            if (ch.id.mdl_type == dynamics_type::simulation_wrapper and
+                p.integers[simulation_wrapper_tag::id] == ordinal(id))
+                return true;
+        }
+        return false;
+    }
+
+    case component_type::grid: {
+        const auto* g = ids.grid_components.try_to_get(user.id.grid_id);
+        return g and std::ranges::any_of(g->uses(), is_id);
+    }
+
+    case component_type::graph: {
+        const auto* gc = ids.graph_components.try_to_get(user.id.graph_id);
+        const auto* g  = gc ? ids.graph_of(*gc) : nullptr;
+        return g and std::ranges::any_of(g->component_uses, is_id);
+    }
+
+    case component_type::none:
+    case component_type::hsm:
+    case component_type::simulation:
+        break;
+    }
+
+    return false;
+}
+
+component_id component_access::find_user(const component_id id) const noexcept
+{
+    if (exists(id))
+        for (const auto user : ids)
+            if (user != id and is_used_by(*this, components[user], id))
+                return user;
 
     return undefined<component_id>();
 }

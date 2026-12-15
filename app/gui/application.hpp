@@ -1439,21 +1439,8 @@ public:
     };
 
     library_window() noexcept
-      : stack(max_component_stack_size, reserve_tag)
-      , open_file_list(open_file_list_size, reserve_tag)
+      : open_file_list(open_file_list_size, reserve_tag)
     {}
-
-    enum class is_component_deletable_t : u8 {
-        deletable,
-        used_by_component,
-        used_by_project
-    };
-
-    /** Test if the component @c id is not used in any other component and any
-     * other projects. */
-    is_component_deletable_t is_component_deletable(
-      const application& app,
-      const component_id id) noexcept;
 
     void show() noexcept;
 
@@ -1463,7 +1450,12 @@ public:
     bool is_open = true;
 
 private:
-    vector<const tree_node*> stack;
+    /// What the user is asked to confirm the deletion of.
+    struct deletion {
+        component_id compo_id = undefined<component_id>();
+        file_path_id file_id  = undefined<file_path_id>();
+        bool         request  = false;
+    } to_delete;
 
     /// Stores the list of opened files.
     table<file_path_id, file_target> open_file_list;
@@ -1474,11 +1466,10 @@ private:
                                                     file_type::data_file,
                                                     file_type::dot_file);
 
-    is_component_deletable_t is_component_deletable(
-      const application&      app,
-      const component_access& ids,
-      const component_id      id) noexcept;
-
+    void show_delete_modal() noexcept;
+    void show_component_popup_menu(const file_access&,
+                                   const component_access&,
+                                   const component_id) noexcept;
     void show_menu() noexcept;
     void show_file_treeview(const file_access&,
                             const component_access&,

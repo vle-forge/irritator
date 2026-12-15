@@ -1903,6 +1903,11 @@ struct component_access {
     /// undefined id if @a id does not contain itself.
     component_id find_recursive_child(const component_id id) const noexcept;
 
+    /// @return The first other component that uses @a id: as a child, a cell,
+    /// a node or through a HSM or simulation wrapper. An undefined id if
+    /// @a id is not used.
+    component_id find_user(const component_id id) const noexcept;
+
     bool can_alloc_component(int count) noexcept;
     bool can_alloc_grid_component(int count) noexcept;
     bool can_alloc_generic_component(int count) noexcept;

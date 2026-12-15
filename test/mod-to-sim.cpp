@@ -5715,6 +5715,81 @@ int main()
         expect(eq(unreadable_dependency, 1));
     };
 
+    "modeling: the user of a component is found"_test = [] {
+        irt::modeling mod;
+
+        mod.write([](auto&, auto& ids) {
+            const auto add_generic = [&ids]() {
+                const auto id  = ids.alloc_generic_component();
+                auto&      gen = ids.generic_components.get(
+                  ids.components[id].id.generic_id);
+                expect(fatal(gen.grow_children(2)));
+                return id;
+            };
+
+            const auto generic_of = [&ids](const auto id) -> auto& {
+                return ids.generic_components.get(
+                  ids.components[id].id.generic_id);
+            };
+
+            const auto child = add_generic();
+            const auto user  = add_generic();
+            generic_of(user).alloc(child);
+            expect(ids.find_user(child) == user);
+            expect(irt::is_undefined(ids.find_user(user)));
+
+            const auto cell = add_generic();
+            const auto grid = ids.alloc_grid_component();
+            ids.grid_components.get(ids.components[grid].id.grid_id)
+              .resize(2, 2, cell);
+            expect(ids.find_user(cell) == grid);
+
+            const auto wrap = [&](const irt::dynamics_type type,
+                                  const auto index, const auto used) {
+                const auto id  = add_generic();
+                auto&      gen = generic_of(id);
+                auto&      ch  = gen.alloc(type);
+                gen.children_parameters[gen.children.get_id(ch)]
+                  .integers[index] = irt::ordinal(used);
+                return id;
+            };
+
+            const auto hsm = ids.alloc_hsm_component();
+            const auto sim = ids.alloc_sim_component();
+            expect(irt::is_undefined(ids.find_user(hsm)));
+
+            const auto hsm_user = wrap(irt::dynamics_type::hsm_wrapper,
+                                       irt::hsm_wrapper_tag::id, hsm);
+            const auto sim_user = wrap(irt::dynamics_type::simulation_wrapper,
+                                       irt::simulation_wrapper_tag::id, sim);
+            expect(ids.find_user(hsm) == hsm_user);
+            expect(ids.find_user(sim) == sim_user);
+        });
+    };
+
+    "modeling: a registred path that can not be read is flagged"_test = [] {
+        const auto temp_path = irt::temp_directory{ "registred-flags"sv };
+        const auto missing = (std::filesystem::path(temp_path.sv()) / "missing")
+                               .string();
+
+        irt::modeling mod;
+        mod.write([&](auto& fs, auto&) {
+            const auto good                   = fs.alloc_registred("good", 0);
+            const auto bad                    = fs.alloc_registred("bad", 0);
+            fs.registred_paths.get(good).path = temp_path.sv();
+            fs.registred_paths.get(bad).path  = std::string_view(missing);
+            fs.browse_registreds();
+
+            const auto flag = irt::fs_flag::access_error;
+            expect(not fs.registred_paths.get(good).flags[flag]);
+            expect(fs.registred_paths.get(bad).flags[flag]);
+
+            std::filesystem::create_directories(missing);
+            fs.browse_registreds();
+            expect(not fs.registred_paths.get(bad).flags[flag]);
+        });
+    };
+
     "json: the scale of the ta of a generator survives a round trip"_test = [] {
         irt::modeling mod;
 

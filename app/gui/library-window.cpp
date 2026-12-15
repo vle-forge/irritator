@@ -11,36 +11,36 @@
 
 namespace irt {
 
-static bool can_delete_component(application& app, component_id id) noexcept
+/// @return Why the component can not be deleted, empty if it can.
+static small_string<96> deletion_obstacle(const application&      app,
+                                          const component_access& ids,
+                                          const component_id      id) noexcept
 {
-    using namespace std::string_view_literals;
+    if (const auto user = ids.find_user(id); is_defined(user))
+        return format_n<96>("used by {}", ids.components[user].name.sv());
 
-    switch (app.library_wnd.is_component_deletable(app, id)) {
-    case library_window::is_component_deletable_t::deletable:
-        return true;
+    for (const auto& ed : app.pjs)
+        for (const auto& tn : ed.pj.tree_nodes)
+            if (tn.id == id)
+                return format_n<96>("used by the project {}", ed.title.sv());
 
-    case library_window::is_component_deletable_t::used_by_component:
-        log(log_level::info, "library: can not delete this component. This "
-                             "component is used in another component"sv);
-        break;
-
-    case library_window::is_component_deletable_t::used_by_project:
-        log(log_level::info, "library: can not delete this component. This "
-                             "component is used in a project"sv);
-        break;
-    }
-
-    return false;
+    return {};
 }
 
-static void show_component_popup_menu(application&            app,
-                                      const component_access& ids,
-                                      const file_access&      fs,
-                                      const component_id      compo_id) noexcept
+void library_window::show_component_popup_menu(
+  const file_access&      fs,
+  const component_access& ids,
+  const component_id      compo_id) noexcept
 {
     using namespace std::string_view_literals;
 
+    auto& app = container_of(this, &application::library_wnd);
+
     if (ImGui::BeginPopupContextItem()) {
+        const auto loaded   = is_loaded(ids.components[compo_id].file_status);
+        const auto file_id  = ids.component_file_paths[compo_id].file;
+        const auto is_saved = fs.file_paths.try_to_get(file_id) != nullptr;
+
         if (ImGui::MenuItem("New generic component"))
             app.component_ed.add_generic_component_data();
 
@@ -58,56 +58,100 @@ static void show_component_popup_menu(application&            app,
 
         ImGui::Separator();
 
-        if (ImGui::MenuItem("Copy")) {
-            app.post_modeling_write(
-              [&app, compo_id](auto&, auto& ids) noexcept {
-                  if (not ids.can_alloc_component(1)) {
-                      log(log_level::error,
-                          "library: fail to copy model: too many component"sv);
-                      return;
-                  }
+        if (ImGui::MenuItem("Copy", nullptr, false, loaded)) {
+            app.post_modeling_write([compo_id](auto&, auto& ids) noexcept {
+                if (not ids.can_alloc_component(1)) {
+                    log(log_level::error,
+                        "library: fail to copy model: too many component"sv);
+                    return;
+                }
 
-                  const auto c = ids.copy(compo_id);
-                  if (c.has_error()) {
-                      log(log_level::error, "library: fail to copy model"sv);
-                      return;
-                  }
-                  app.component_sel.update();
-              });
+                const auto c = ids.copy(compo_id);
+                if (c.has_error()) {
+                    log(log_level::error, "library: fail to copy model"sv);
+                    return;
+                }
+            });
         }
 
-        if (ImGui::MenuItem("Open as text file")) {
+        if (ImGui::MenuItem("Open as text file", nullptr, false, is_saved)) {
             if (app.file_viewers.can_alloc(1)) {
                 auto& viewer = app.file_viewers.alloc();
-                viewer.update(app, ids.component_file_paths[compo_id].file);
+                viewer.update(app, file_id);
             }
         }
 
-        if (ImGui::MenuItem("Set as main project model")) {
+        if (ImGui::MenuItem("Set as main project model", nullptr, false,
+                            loaded)) {
             app.try_set_component_as_project(fs, ids, compo_id);
         }
 
-        if (ImGui::MenuItem("Delete component")) {
-            if (can_delete_component(app, compo_id)) {
-                app.component_ed.close(compo_id);
-
-                app.post_modeling_write(
-                  [&app, compo_id](auto& fs, auto& ids) noexcept {
-                      const auto& filep = ids.component_file_paths[compo_id];
-                      if (is_undefined(filep.file))
-                          return;
-
-                      // Also forgets the file, otherwise the library keeps
-                      // an entry to a file that no longer exists.
-                      fs.remove_file(filep.file);
-                      ids.free(compo_id);
-                      app.component_sel.update();
-                  });
-            }
-        }
+        const auto obstacle = deletion_obstacle(app, ids, compo_id);
+        if (ImGui::MenuItem("Delete component", obstacle.c_str(), false,
+                            obstacle.empty()))
+            to_delete = { .compo_id = compo_id,
+                          .file_id  = file_id,
+                          .request  = true };
 
         ImGui::EndPopup();
     }
+}
+
+void library_window::show_delete_modal() noexcept
+{
+    constexpr auto title = "Delete?##library-delete";
+
+    auto& app = container_of(this, &application::library_wnd);
+
+    if (std::exchange(to_delete.request, false))
+        ImGui::OpenPopup(title);
+
+    const auto center = ImGui::GetMainViewport()->GetCenter();
+    ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    if (not ImGui::BeginPopupModal(title, nullptr,
+                                   ImGuiWindowFlags_AlwaysAutoResize))
+        return;
+
+    const auto compo_id = to_delete.compo_id;
+    const auto file_id  = to_delete.file_id;
+
+    app.mod.read([&](const auto& fs, const auto& ids) noexcept {
+        if (ids.exists(compo_id))
+            ImGui::TextFormat("Component: {}",
+                              ids.components[compo_id].name.sv());
+
+        if (const auto file = make_file(fs, file_id); file.has_value())
+            ImGui::TextFormat("The file {} is removed from the disk.",
+                              file->sv());
+        else
+            ImGui::TextUnformatted("This component was never saved.");
+    });
+    ImGui::TextUnformatted("This can not be undone.");
+
+    if (ImGui::Button("Delete", ImVec2(120, 0))) {
+        if (is_defined(compo_id)) {
+            app.component_ed.close(compo_id);
+            app.post_modeling_write(
+              [compo_id, file_id](auto& fs, auto& ids) noexcept {
+                  fs.remove_file(file_id);
+                  ids.free(compo_id);
+              });
+        } else {
+            if (const auto open_file = get_open_file(file_id))
+                app.request_close_project_window(open_file->pj_id);
+
+            app.post_modeling_write(
+              [file_id](auto& fs, auto&) noexcept { fs.remove_file(file_id); });
+        }
+        ImGui::CloseCurrentPopup();
+    }
+
+    ImGui::SameLine();
+    if (ImGui::Button("Cancel", ImVec2(120, 0)))
+        ImGui::CloseCurrentPopup();
+    ImGui::SetItemDefaultFocus();
+
+    ImGui::EndPopup();
 }
 
 void library_window::show_file_project(const file_access&      fs,
@@ -140,19 +184,10 @@ void library_window::show_file_project(const file_access&      fs,
 
         ImGui::Separator();
 
-        if (fs.file_paths.try_to_get(file_id)) {
-            if (ImGui::MenuItem("Delete file")) {
-                if (is_project_open) {
-                    if (auto* pj = app.pjs.try_to_get(target_file->pj_id)) {
-                        app.request_close_project_window(app.pjs.get_id(*pj));
-                    }
-                }
-
-                app.post_modeling_write([file_id](auto& fs, auto&) noexcept {
-                    fs.remove_file(file_id);
-                });
-            }
-        }
+        if (ImGui::MenuItem("Delete file"))
+            to_delete = { .compo_id = undefined<component_id>(),
+                          .file_id  = file_id,
+                          .request  = true };
 
         ImGui::EndPopup();
     }
@@ -166,6 +201,10 @@ void library_window::show_file_component(const file_access&      fs,
     const bool  selected = app.component_ed.is_component_open(id);
     const auto& compo    = ids.components[id];
     const auto  status   = compo.file_status;
+
+    const auto* f = fs.file_paths.try_to_get(ids.component_file_paths[id].file);
+    if (not f)
+        return;
 
     ImGui::PushID(ordinal(id));
 
@@ -187,26 +226,26 @@ void library_window::show_file_component(const file_access&      fs,
 
     ImGui::SameLine();
 
-    const auto& c    = ids.components[id];
-    const auto& file = ids.component_file_paths[id];
-    const auto* f    = fs.file_paths.try_to_get(file.file);
+    // The name is in the file: an unreadable one has no name.
+    const auto name = compo.name.empty()
+                        ? format_n<160>("{}", f->path.sv())
+                        : format_n<160>("{} ({})", compo.name.sv(),
+                                        f->path.sv());
 
-    if (not f)
-        return;
+    // A disabled item has no popup menu: an unreadable file keeps its own, to
+    // be opened as text or deleted.
+    const auto loaded = is_loaded(status);
+    if (not loaded)
+        ImGui::PushStyleColor(ImGuiCol_Text,
+                              ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
 
-    const auto name    = format_n<63>("{} ({})", c.name.sv(), f->path.sv());
-    const auto disable = not is_loaded(status);
-    const auto flags   = disable ? ImGuiSelectableFlags_Disabled
-                                 : ImGuiSelectableFlags_AllowDoubleClick;
+    if (ImGui::Selectable(name.c_str(), selected) and loaded)
+        app.component_ed.request_to_open(id);
 
-    if (ImGui::Selectable(name.c_str(), selected, flags)) {
-        if (ImGui::IsMouseDoubleClicked(0))
-            app.try_set_component_as_project(fs, ids, id);
-        else
-            app.component_ed.request_to_open(id);
-    }
+    if (not loaded)
+        ImGui::PopStyleColor();
 
-    show_component_popup_menu(app, ids, fs, id);
+    show_component_popup_menu(fs, ids, id);
     ImGui::PopID();
 
     ImGui::PushStyleColor(ImGuiCol_Text,
@@ -263,16 +302,11 @@ void library_window::show_notsaved_content(
                 }
 
                 ImGui::SameLine(50.f);
-                if (ImGui::Selectable(compo.name.c_str(), selected,
-                                      ImGuiSelectableFlags_AllowDoubleClick)) {
-                    if (ImGui::IsMouseDoubleClicked(0))
-                        app.try_set_component_as_project(fs, ids, id);
-                    else
-                        app.component_ed.request_to_open(id);
-                }
-                ImGui::PopID();
+                if (ImGui::Selectable(compo.name.c_str(), selected))
+                    app.component_ed.request_to_open(id);
 
-                show_component_popup_menu(app, ids, fs, id);
+                show_component_popup_menu(fs, ids, id);
+                ImGui::PopID();
             }
         }
     }
@@ -311,14 +345,15 @@ void library_window::show_dirpath_content(
   const bitflags<file_type> flags) noexcept
 {
     if (dir.flags[fs_flag::access_error]) {
-        ImGui::TextFormatDisabled("{} (error)", dir.path.sv());
+        ImGui::TextFormatDisabled("{} (can not be read)", dir.path.sv());
         return;
     }
 
     const auto dir_id = fs.dir_paths.get_id(dir);
-    const auto label  = format_n<32>("{}##{}", dir.path.sv(), ordinal(dir_id));
 
-    if (ImGui::TreeNodeEx(label.c_str(), ImGuiTreeNodeFlags_DefaultOpen)) {
+    ImGui::PushID(static_cast<int>(get_index(dir_id)));
+    if (ImGui::TreeNodeEx("dir", ImGuiTreeNodeFlags_DefaultOpen, "%s",
+                          dir.path.c_str())) {
         if (flags[file_type::component_file]) {
             for (const auto id : ids.ids) {
                 const auto& file = ids.component_file_paths[id];
@@ -346,6 +381,7 @@ void library_window::show_dirpath_content(
 
         ImGui::TreePop();
     }
+    ImGui::PopID();
 }
 
 void library_window::show_repertories_content(
@@ -355,127 +391,30 @@ void library_window::show_repertories_content(
 {
     for (const auto id : fs.recorded_paths) {
         const auto* reg_dir = fs.registred_paths.try_to_get(id);
-        if (not reg_dir or reg_dir->flags[fs_flag::access_error])
+        if (not reg_dir)
             continue;
 
-        const auto label = format_n<32>(
-          "{}##{}", reg_dir->name.empty() ? "unknown" : reg_dir->name.c_str(),
-          ordinal(id));
+        const auto* name = reg_dir->name.empty() ? "unknown"
+                                                 : reg_dir->name.c_str();
 
-        ImGui::PushID(reg_dir);
-        if (ImGui::TreeNodeEx(label.c_str(), ImGuiTreeNodeFlags_DefaultOpen)) {
+        if (reg_dir->flags[fs_flag::access_error]) {
+            ImGui::TextFormatDisabled("{} (can not be read)", name);
+            ImGui::SetItemTooltip("%s", reg_dir->path.c_str());
+            continue;
+        }
+
+        ImGui::PushID(static_cast<int>(get_index(id)));
+        if (ImGui::TreeNodeEx("reg", ImGuiTreeNodeFlags_DefaultOpen, "%s",
+                              name)) {
             for (const auto dir_id : reg_dir->children) {
                 auto* dir = fs.dir_paths.try_to_get(dir_id);
-                if (dir and not dir->flags[fs_flag::access_error])
+                if (dir)
                     show_dirpath_content(fs, ids, *dir, flags);
             }
             ImGui::TreePop();
         }
         ImGui::PopID();
     }
-}
-
-static auto is_component_used_in_components(const component_access& ids,
-                                            const component_id      id) noexcept
-  -> bool
-{
-    for (const auto c_id : ids) {
-        const auto& c = ids.components[c_id];
-
-        switch (c.type) {
-        case component_type::generic:
-            if (const auto* g = ids.generic_components.try_to_get(
-                  c.id.generic_id)) {
-                if (std::ranges::any_of(
-                      g->children, [id](const auto& ch) noexcept -> bool {
-                          return ch.type == child_type::component and
-                                 ch.id.compo_id == id;
-                      }))
-                    return true;
-            }
-            break;
-
-        case component_type::grid:
-            if (const auto* g = ids.grid_components.try_to_get(c.id.grid_id)) {
-                if (std::ranges::any_of(
-                      g->uses(),
-                      [id](const auto& u) noexcept { return u.id == id; }))
-                    return true;
-            }
-            break;
-
-        case component_type::graph:
-            if (const auto* gc = ids.graph_components.try_to_get(
-                  c.id.graph_id)) {
-                if (const auto* g = ids.graph_of(*gc)) {
-                    if (std::ranges::any_of(
-                          g->component_uses,
-                          [id](const auto& u) noexcept { return u.id == id; }))
-                        return true;
-                }
-            }
-            break;
-
-        case component_type::simulation:
-        case component_type::hsm:
-        case component_type::none:
-            break;
-        }
-    }
-
-    return false;
-};
-
-static auto is_component_used_in_projects(
-  const application&        app,
-  const component_id        id,
-  vector<const tree_node*>& stack) noexcept -> bool
-{
-    for (const auto& pj : app.pjs) {
-        stack.clear();
-        auto* head = pj.pj.tree_nodes.try_to_get(pj.pj.tn_head());
-        if (head == nullptr)
-            continue;
-
-        stack.push_back(head);
-        while (not stack.empty()) {
-            auto cur = stack.back();
-            stack.pop_back();
-
-            if (cur->id == id)
-                return true;
-
-            if (auto* sibling = cur->tree.get_sibling(); sibling)
-                stack.emplace_back(sibling);
-
-            if (auto* child = cur->tree.get_child(); child)
-                stack.emplace_back(child);
-        }
-    }
-
-    return false;
-}
-
-auto library_window::is_component_deletable(const application&      app,
-                                            const component_access& ids,
-                                            const component_id      id) noexcept
-  -> is_component_deletable_t
-{
-    return is_component_used_in_components(ids, id)
-             ? is_component_deletable_t::used_by_component
-           : is_component_used_in_projects(app, id, stack)
-             ? is_component_deletable_t::used_by_project
-             : is_component_deletable_t::deletable;
-}
-
-auto library_window::is_component_deletable(const application& app,
-                                            const component_id id) noexcept
-  -> is_component_deletable_t
-{
-    return app.mod.read(
-      [&](const auto&, const auto& ids) noexcept -> is_component_deletable_t {
-          return is_component_deletable(app, ids, id);
-      });
 }
 
 void library_window::show_menu() noexcept
@@ -526,7 +465,7 @@ void library_window::show_menu() noexcept
                 if (ImGui::MenuItem(internal_component_names[i])) {
                     app
                       .post_modeling_write(
-                        [&app, i](auto&, auto& ids) noexcept {
+                        [i](auto&, auto& ids) noexcept {
                             const auto compo_id = ids.alloc_generic_component();
 
                             if (is_undefined(compo_id)) {
@@ -534,6 +473,7 @@ void library_window::show_menu() noexcept
                                     std::string_view(
                                       "library: can not allocate a new "
                                       "component"));
+                                return;
                             }
 
                             const auto ret = ids.copy(
@@ -547,7 +487,6 @@ void library_window::show_menu() noexcept
                                            "component",
                                            internal_component_names[i]);
                                 });
-                            app.component_sel.update();
                         });
                 }
             }
@@ -614,6 +553,8 @@ void library_window::show() noexcept
             ImGui::EndTabBar();
         }
     });
+
+    show_delete_modal();
 
     ImGui::End();
 }
