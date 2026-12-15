@@ -1016,11 +1016,11 @@ static auto make_tree_leaf(project_to_simulation&          sc,
     return new_mdl_id;
 }
 
-static status make_tree_recursive(project_to_simulation&  sc,
-                                  const component_access& ids,
-                                  const file_access&      fs,
-                                  tree_node&              new_tree,
-                                  generic_component&      src) noexcept
+static status make_tree_recursive(project_to_simulation&   sc,
+                                  const component_access&  ids,
+                                  const file_access&       fs,
+                                  tree_node&               new_tree,
+                                  const generic_component& src) noexcept
 {
     new_tree.children.resize(src.children.max_used());
 
@@ -1074,7 +1074,7 @@ static status make_tree_recursive(project_to_simulation&  sc,
                                   const component_access& ids,
                                   const file_access&      fs,
                                   tree_node&              new_tree,
-                                  grid_component&         src) noexcept
+                                  const grid_component&   src) noexcept
 {
     const auto  src_id    = ids.grid_components.get_id(src);
     const auto* src_cache = sc.grid_caches.get(src_id);
@@ -1110,7 +1110,7 @@ static status make_tree_recursive(project_to_simulation&  sc,
                                   const component_access& ids,
                                   const file_access&      fs,
                                   tree_node&              new_tree,
-                                  graph_component&        src) noexcept
+                                  const graph_component&  src) noexcept
 {
     const auto  src_id    = ids.graph_components.get_id(src);
     const auto* src_cache = sc.graph_caches.get(src_id);
@@ -1222,11 +1222,12 @@ static status external_source_copy(const file_access&                fs,
     return success();
 }
 
-static status make_tree_recursive([[maybe_unused]] project_to_simulation& sc,
-                                  [[maybe_unused]] const component_access&,
-                                  [[maybe_unused]] const file_access&,
-                                  [[maybe_unused]] tree_node&     new_tree,
-                                  [[maybe_unused]] hsm_component& src) noexcept
+static status make_tree_recursive(
+  [[maybe_unused]] project_to_simulation& sc,
+  [[maybe_unused]] const component_access&,
+  [[maybe_unused]] const file_access&,
+  [[maybe_unused]] tree_node&           new_tree,
+  [[maybe_unused]] const hsm_component& src) noexcept
 {
     debug::ensure(sc.pj.sim.hsms.can_alloc());
 

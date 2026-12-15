@@ -2256,13 +2256,15 @@ public:
     //!
     //! @param id Identifier to get.
     //! @return T or nullptr
-    T* try_to_get(Identifier id) const noexcept;
+    T*       try_to_get(Identifier id) noexcept;
+    const T* try_to_get(Identifier id) const noexcept;
 
     //! @brief Get a T directly from the index in the array.
     //!
     //! @param index The array.
     //! @return T or nullptr.
-    T* try_to_get_from_pos(std::integral auto index) const noexcept;
+    T*       try_to_get_from_pos(std::integral auto index) noexcept;
+    const T* try_to_get_from_pos(std::integral auto index) const noexcept;
 
     //! @brief Return next valid item.
     //! @code
@@ -4583,7 +4585,13 @@ bool data_array<T, Identifier, A>::exists(Identifier id) const noexcept
 }
 
 template<typename T, typename Identifier, typename A>
-T* data_array<T, Identifier, A>::try_to_get(Identifier id) const noexcept
+T* data_array<T, Identifier, A>::try_to_get(Identifier id) noexcept
+{
+    return const_cast<T*>(std::as_const(*this).try_to_get(id));
+}
+
+template<typename T, typename Identifier, typename A>
+const T* data_array<T, Identifier, A>::try_to_get(Identifier id) const noexcept
 {
     if (get_key(id)) {
         auto index = get_index(id);
@@ -4597,6 +4605,13 @@ T* data_array<T, Identifier, A>::try_to_get(Identifier id) const noexcept
 
 template<typename T, typename Identifier, typename A>
 T* data_array<T, Identifier, A>::try_to_get_from_pos(
+  std::integral auto index) noexcept
+{
+    return const_cast<T*>(std::as_const(*this).try_to_get_from_pos(index));
+}
+
+template<typename T, typename Identifier, typename A>
+const T* data_array<T, Identifier, A>::try_to_get_from_pos(
   std::integral auto index) const noexcept
 {
     debug::ensure(std::cmp_greater_equal(index, 0));

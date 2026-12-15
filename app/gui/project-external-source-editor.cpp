@@ -103,7 +103,7 @@ auto show_data_file_input(const file_access&               fs,
     auto ret = undefined<file_path_id>();
 
     if (auto* dir = fs.dir_paths.try_to_get(dir_id)) {
-        const auto preview = [](file_path* f) noexcept -> const char* {
+        const auto preview = [](const file_path* f) noexcept -> const char* {
             return f ? f->path.c_str() : "-";
         }(fs.file_paths.try_to_get(file_id));
         ret = file_id;
