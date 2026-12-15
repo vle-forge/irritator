@@ -39,9 +39,6 @@ static const char* grid_neighborhood_names[] = {
     "six (hexagons)",
 };
 
-static constexpr float grid_zoom_min = 0.1f;
-static constexpr float grid_zoom_max = 10.f;
-
 /// A combo of the names of an enumeration whose disabled values are grayed.
 template<typename Enum, std::size_t N, typename IsEnabled>
 static bool combo_enum(const char* label,
@@ -306,15 +303,55 @@ static void show_toolbar(application&                app,
                "button: connects a cell to the ports of the grid.");
 
     ImGui::SameLine();
+    show_grid_view_controls(ed.view);
+}
+
+void show_grid_view_controls(grid_view& view) noexcept
+{
     ImGui::SetNextItemWidth(ImGui::GetFontSize() * 8.f);
-    ImGui::SliderFloat("Zoom", &ed.zoom, grid_zoom_min, grid_zoom_max, "%.2f",
+    ImGui::SliderFloat("Zoom", &view.zoom, grid_view::zoom_min,
+                       grid_view::zoom_max, "%.2f",
                        ImGuiSliderFlags_Logarithmic);
 
     ImGui::SameLine();
-    if (ImGui::Button("Reset view")) {
-        ed.zoom      = 1.f;
-        ed.scrolling = ImVec2(0.f, 0.f);
+    if (ImGui::Button("Reset view"))
+        view = grid_view{};
+}
+
+void update_grid_view(grid_view&   view,
+                      const ImVec2 canvas_p0,
+                      const bool   is_hovered,
+                      const bool   is_active) noexcept
+{
+    const auto& io = ImGui::GetIO();
+
+    if (is_active and ImGui::IsMouseDragging(ImGuiMouseButton_Middle, -1.f)) {
+        view.scrolling.x += io.MouseDelta.x;
+        view.scrolling.y += io.MouseDelta.y;
     }
+
+    if (is_hovered and io.MouseWheel != 0.f)
+        view.zoom_around(io.MouseWheel, { io.MousePos.x - canvas_p0.x,
+                                          io.MousePos.y - canvas_p0.y });
+}
+
+void draw_grid_background(ImDrawList&      draw_list,
+                          const grid_view& view,
+                          const ImVec2     canvas_p0,
+                          const ImVec2     canvas_p1,
+                          const ImU32      color) noexcept
+{
+    const float step = 64.f * view.zoom;
+
+    for (float x = std::fmod(view.scrolling.x, step);
+         x < canvas_p1.x - canvas_p0.x; x += step)
+        draw_list.AddLine(ImVec2(canvas_p0.x + x, canvas_p0.y),
+                          ImVec2(canvas_p0.x + x, canvas_p1.y), color);
+
+    for (float y = std::fmod(view.scrolling.y, step);
+         y < canvas_p1.y - canvas_p0.y; y += step)
+        draw_list.AddLine(ImVec2(canvas_p0.x, canvas_p0.y + y),
+                          ImVec2(canvas_p1.x, canvas_p0.y + y), color);
 }
 
 void draw_grid_cell(ImDrawList&        draw_list,
@@ -344,11 +381,11 @@ static auto make_grid_layout(const grid_component_editor_data& ed,
                              const ImVec2 origin) noexcept -> grid_layout
 {
     return grid_layout{
-        .origin  = { origin.x, origin.y },
-        .size    = { ed.size.x * ed.zoom, ed.size.y * ed.zoom },
-        .gap     = { ed.distance.x * ed.zoom, ed.distance.y * ed.zoom },
-        .rows    = grid.row(),
-        .cols    = grid.column(),
+        .origin = { origin.x, origin.y },
+        .size   = { ed.size.x * ed.view.zoom, ed.size.y * ed.view.zoom },
+        .gap  = { ed.distance.x * ed.view.zoom, ed.distance.y * ed.view.zoom },
+        .rows = grid.row(),
+        .cols = grid.column(),
         .hexagon = grid.neighbors == grid_component::neighborhood::six,
     };
 }
@@ -468,43 +505,14 @@ static bool show_grid(const component_access&     ids,
     const bool is_hovered = ImGui::IsItemHovered();
     const bool is_active  = ImGui::IsItemActive();
 
-    const float mouse_threshold_for_pan = -1.f;
-    if (is_active && ImGui::IsMouseDragging(ImGuiMouseButton_Middle,
-                                            mouse_threshold_for_pan)) {
-        ed.scrolling.x += io.MouseDelta.x;
-        ed.scrolling.y += io.MouseDelta.y;
-    }
+    update_grid_view(ed.view, canvas_p0, is_hovered, is_active);
 
-    // The wheel zooms around the mouse: the point under it stays in place.
-    if (is_hovered and io.MouseWheel != 0.f) {
-        const auto old_zoom = ed.zoom;
-        ed.zoom = ImClamp(ed.zoom * (1.f + io.MouseWheel * 0.1f), grid_zoom_min,
-                          grid_zoom_max);
-
-        const auto ratio = ed.zoom / old_zoom;
-        const auto mx    = io.MousePos.x - canvas_p0.x;
-        const auto my    = io.MousePos.y - canvas_p0.y;
-        ed.scrolling.x   = mx - (mx - ed.scrolling.x) * ratio;
-        ed.scrolling.y   = my - (my - ed.scrolling.y) * ratio;
-    }
-
-    const ImVec2 origin(canvas_p0.x + ed.scrolling.x,
-                        canvas_p0.y + ed.scrolling.y);
+    const ImVec2 origin(canvas_p0.x + ed.view.scrolling.x,
+                        canvas_p0.y + ed.view.scrolling.y);
 
     draw_list->PushClipRect(canvas_p0, canvas_p1, true);
-    const float GRID_STEP = 64.0f;
-
-    for (float x = fmodf(ed.scrolling.x, GRID_STEP); x < canvas_sz.x;
-         x += GRID_STEP)
-        draw_list->AddLine(ImVec2(canvas_p0.x + x, canvas_p0.y),
-                           ImVec2(canvas_p0.x + x, canvas_p1.y),
-                           inner_border);
-
-    for (float y = fmodf(ed.scrolling.y, GRID_STEP); y < canvas_sz.y;
-         y += GRID_STEP)
-        draw_list->AddLine(ImVec2(canvas_p0.x, canvas_p0.y + y),
-                           ImVec2(canvas_p1.x, canvas_p0.y + y),
-                           inner_border);
+    draw_grid_background(*draw_list, ed.view, canvas_p0, canvas_p1,
+                         inner_border);
 
     const auto layout = make_grid_layout(ed, data, origin);
     const auto mouse  = layout.cell_at({ io.MousePos.x, io.MousePos.y });

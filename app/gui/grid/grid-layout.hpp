@@ -5,6 +5,7 @@
 #ifndef ORG_VLEPROJECT_IRRITATOR_APP_GRID_LAYOUT_2026
 #define ORG_VLEPROJECT_IRRITATOR_APP_GRID_LAYOUT_2026
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <limits>
@@ -106,6 +107,28 @@ struct grid_layout {
         }
 
         return found;
+    }
+};
+
+/// The zoom and the place of the grid in its canvas.
+struct grid_view {
+    static constexpr float zoom_min = 0.1f;
+    static constexpr float zoom_max = 10.f;
+
+    float              zoom      = 1.f;
+    grid_layout::point scrolling = { 0.f, 0.f }; ///< The grid origin.
+
+    /// Zooms by @a wheel notches around @a mouse, a point of the canvas: the
+    /// point under the mouse stays in place.
+    constexpr void zoom_around(const float              wheel,
+                               const grid_layout::point mouse) noexcept
+    {
+        const auto old = zoom;
+        zoom = std::clamp(zoom * (1.f + wheel * 0.1f), zoom_min, zoom_max);
+
+        const auto ratio = zoom / old;
+        scrolling.x      = mouse.x - (mouse.x - scrolling.x) * ratio;
+        scrolling.y      = mouse.y - (mouse.y - scrolling.y) * ratio;
     }
 };
 

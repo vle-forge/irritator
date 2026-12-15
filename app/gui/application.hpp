@@ -18,6 +18,7 @@
 
 #include "dialog.hpp"
 #include "graph/random-graph.hpp"
+#include "grid/grid-layout.hpp"
 
 #define IMGUI_DEFINE_MATH_OPERATORS
 #include "implot.h"
@@ -484,8 +485,7 @@ public:
 
     ImVec2           distance{ 5.f, 5.f };
     ImVec2           size{ 30.f, 30.f };
-    ImVec2           scrolling{ 0.f, 0.f };
-    float            zoom              = 1.f;
+    grid_view        view;
     component_id     hovered_component = undefined<component_id>();
 
     int rows    = 10; ///< The size typed in the Grid menu.
@@ -1002,10 +1002,11 @@ public:
 
     grid_component_id current_id = undefined<grid_component_id>();
 
-    ImVec2 zoom{ 1.f, 1.f };
-    ImVec2 scrolling{ 1.f, 1.f };
-    ImVec2 size{ 30.f, 30.f };
-    ImVec2 distance{ 5.f, 5.f };
+    grid_view view;
+    ImVec2    size{ 30.f, 30.f };
+    ImVec2    distance{ 5.f, 5.f };
+    int       cell_row = -1; ///< The cell of the context menu.
+    int       cell_col = -1;
 };
 
 struct hsm_simulation_editor {

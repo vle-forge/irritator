@@ -6,6 +6,8 @@
 
 #include <boost/ut.hpp>
 
+#include <cmath>
+
 static irt::grid_layout make_layout(const bool hexagon) noexcept
 {
     return irt::grid_layout{ .origin  = { 10.f, 20.f },
@@ -67,5 +69,28 @@ int main()
           { l.top_left(1, 0).x + 20.f, 20.f + 38.f });
         expect(fatal(between.has_value()));
         expect(eq(between->row, 1) and eq(between->col, 0));
+    };
+
+    "the wheel zooms around the mouse"_test = [] {
+        irt::grid_view v;
+        v.scrolling = { 10.f, 20.f };
+
+        // The grid point under the mouse, before and after the zoom.
+        const irt::grid_layout::point mouse{ 110.f, 70.f };
+        const auto                    gx = (mouse.x - v.scrolling.x) / v.zoom;
+        const auto                    gy = (mouse.y - v.scrolling.y) / v.zoom;
+
+        v.zoom_around(2.f, mouse);
+        expect(eq(v.zoom, 1.2f));
+        expect(std::abs(v.scrolling.x + gx * v.zoom - mouse.x) < 1e-3f);
+        expect(std::abs(v.scrolling.y + gy * v.zoom - mouse.y) < 1e-3f);
+
+        for (int i = 0; i < 100; ++i)
+            v.zoom_around(5.f, mouse);
+        expect(eq(v.zoom, irt::grid_view::zoom_max));
+
+        for (int i = 0; i < 100; ++i)
+            v.zoom_around(-5.f, mouse);
+        expect(eq(v.zoom, irt::grid_view::zoom_min));
     };
 }

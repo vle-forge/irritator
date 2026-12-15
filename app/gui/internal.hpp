@@ -47,6 +47,23 @@ constexpr ImVec4 to_ImVec4(const std::span<const float, 4> in) noexcept
 void HelpMarker(const char* desc) noexcept;
 
 struct grid_layout;
+struct grid_view;
+
+/// The zoom slider and the reset button of a grid canvas.
+void show_grid_view_controls(grid_view& view) noexcept;
+
+/// The middle button moves the grid and the wheel zooms around the mouse.
+void update_grid_view(grid_view&   view,
+                      const ImVec2 canvas_p0,
+                      const bool   is_hovered,
+                      const bool   is_active) noexcept;
+
+/// The background lines of a grid canvas, moving with the grid.
+void draw_grid_background(ImDrawList&      draw_list,
+                          const grid_view& view,
+                          const ImVec2     canvas_p0,
+                          const ImVec2     canvas_p1,
+                          const ImU32      color) noexcept;
 
 /// Draws a cell of a grid component, a hexagon for a hexagonal grid.
 void draw_grid_cell(ImDrawList&        draw_list,

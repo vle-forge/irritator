@@ -20,15 +20,39 @@
 
 namespace irt {
 
-static bool display_grid_simulation(application&            app,
+/// The values the grid observers of @a tn read in the cell, one per line.
+static void show_observed_values(const project_editor& ed,
+                                 const tree_node&      tn,
+                                 const grid_component& grid,
+                                 const int             row,
+                                 const int             col) noexcept
+{
+    const auto index = static_cast<sz>(grid.pos(row, col));
+
+    for (const auto id : tn.grid_observer_ids) {
+        const auto* obs = ed.pj.grid_observers.try_to_get(id);
+        if (not obs)
+            continue;
+
+        const auto values = obs->get_values();
+        if (index < values.size() and index < obs->observers.size() and
+            is_defined(obs->observers[index]))
+            ImGui::TextFormat("{}: {:.6g}", obs->name.sv(), values[index]);
+    }
+}
+
+static void display_grid_simulation(application&            app,
+                                    project_editor&         ed,
+                                    const component_access& ids,
                                     grid_simulation_editor& grid_sim,
                                     tree_node&              tn,
                                     const grid_component&   grid) noexcept
 {
-    if (ImGui::InputFloat2("Zoom", &grid_sim.zoom.x)) {
-        grid_sim.zoom[0] = ImClamp(grid_sim.zoom[0], 0.1f, 10.f);
-        grid_sim.zoom[1] = ImClamp(grid_sim.zoom[1], 0.1f, 10.f);
-    }
+    HelpMarker("Middle button: moves the view. Wheel: zoom. Hover a cell to "
+               "read the values of the grid observers. Right button: selects "
+               "the model of a cell in the project.");
+    ImGui::SameLine();
+    show_grid_view_controls(grid_sim.view);
 
     ImVec2 canvas_p0 = ImGui::GetCursorScreenPos();
     ImVec2 canvas_sz = ImGui::GetContentRegionAvail();
@@ -56,48 +80,20 @@ static bool display_grid_simulation(application&            app,
     const bool is_hovered = ImGui::IsItemHovered();
     const bool is_active  = ImGui::IsItemActive();
 
-    const ImVec2 origin(canvas_p0.x + grid_sim.scrolling.x,
-                        canvas_p0.y + grid_sim.scrolling.y);
-    const ImVec2 mouse_pos_in_canvas(io.MousePos.x - origin.x,
-                                     io.MousePos.y - origin.y);
+    update_grid_view(grid_sim.view, canvas_p0, is_hovered, is_active);
 
-    const float mouse_threshold_for_pan = -1.f;
-    if (is_active && ImGui::IsMouseDragging(ImGuiMouseButton_Middle,
-                                            mouse_threshold_for_pan)) {
-        grid_sim.scrolling.x += io.MouseDelta.x;
-        grid_sim.scrolling.y += io.MouseDelta.y;
-    }
-
-    if (is_hovered and io.MouseWheel != 0.f) {
-        grid_sim.zoom[0] =
-          grid_sim.zoom[0] + (io.MouseWheel * grid_sim.zoom[0] * 0.1f);
-        grid_sim.zoom[1] =
-          grid_sim.zoom[1] + (io.MouseWheel * grid_sim.zoom[1] * 0.1f);
-        grid_sim.zoom[0] = ImClamp(grid_sim.zoom[0], 0.1f, 10.f);
-        grid_sim.zoom[1] = ImClamp(grid_sim.zoom[1], 0.1f, 10.f);
-    }
+    const ImVec2 origin(canvas_p0.x + grid_sim.view.scrolling.x,
+                        canvas_p0.y + grid_sim.view.scrolling.y);
 
     draw_list->PushClipRect(canvas_p0, canvas_p1, true);
-    const float GRID_STEP = 64.0f;
+    draw_grid_background(*draw_list, grid_sim.view, canvas_p0, canvas_p1,
+                         IM_COL32(200, 200, 200, 40));
 
-    for (float x = fmodf(grid_sim.scrolling.x, GRID_STEP); x < canvas_sz.x;
-         x += GRID_STEP)
-        draw_list->AddLine(ImVec2(canvas_p0.x + x, canvas_p0.y),
-                           ImVec2(canvas_p0.x + x, canvas_p1.y),
-                           IM_COL32(200, 200, 200, 40));
-
-    for (float y = fmodf(grid_sim.scrolling.y, GRID_STEP); y < canvas_sz.y;
-         y += GRID_STEP)
-        draw_list->AddLine(ImVec2(canvas_p0.x, canvas_p0.y + y),
-                           ImVec2(canvas_p1.x, canvas_p0.y + y),
-                           IM_COL32(200, 200, 200, 40));
-
+    const auto zoom   = grid_sim.view.zoom;
     const auto layout = grid_layout{
         .origin  = { origin.x, origin.y },
-        .size    = { grid_sim.size.x * grid_sim.zoom[0],
-                     grid_sim.size.y * grid_sim.zoom[1] },
-        .gap     = { grid_sim.distance.x * grid_sim.zoom[0],
-                     grid_sim.distance.y * grid_sim.zoom[1] },
+        .size    = { grid_sim.size.x * zoom, grid_sim.size.y * zoom },
+        .gap     = { grid_sim.distance.x * zoom, grid_sim.distance.y * zoom },
         .rows    = grid.row(),
         .cols    = grid.column(),
         .hexagon = grid.neighbors == grid_component::neighborhood::six,
@@ -111,42 +107,62 @@ static bool display_grid_simulation(application&            app,
 
     draw_list->PopClipRect();
 
-    if (ImGui::BeginPopupContextItem("Canvas-Context")) {
-        const auto click_pos = ImGui::GetMousePosOnOpeningCurrentPopup();
+    const auto mouse = layout.cell_at({ io.MousePos.x, io.MousePos.y });
+    if (mouse and is_hovered and not ImGui::IsPopupOpen("##GridSimCell")) {
+        const auto id = grid.children()[grid.pos(mouse->row, mouse->col)];
 
-        if (const auto c = layout.cell_at({ click_pos.x, click_pos.y }); c) {
-            const auto irow      = c->row;
-            const auto icol      = c->col;
-            const auto uid       = grid.make_unique_name_id(irow, icol);
-            const auto tn_id_opt = tn.get_tree_node_id(uid.sv());
-
-            if (tn_id_opt.has_value()) {
-                if (ImGui::BeginMenu("Action")) {
-                    if (ImGui::MenuItem("open"))
-                        debug::breakpoint();
-                    // app.project_wnd.select(pj,
-                    // pj.tree_nodes.get(*tn_id_opt));
-                    ImGui::EndMenu();
-                }
-            }
+        if (ImGui::BeginTooltip()) {
+            ImGui::TextFormat("{},{}: {}", mouse->row, mouse->col,
+                              ids.exists(id) ? ids.components[id].name.sv()
+                                             : std::string_view("empty"));
+            show_observed_values(ed, tn, grid, mouse->row, mouse->col);
+            ImGui::EndTooltip();
         }
-        ImGui::EndPopup();
     }
 
-    return true;
+    if (ImGui::BeginPopupContextItem("##GridSimCell")) {
+        if (ImGui::IsWindowAppearing()) {
+            const auto click = ImGui::GetMousePosOnOpeningCurrentPopup();
+            const auto c     = layout.cell_at({ click.x, click.y });
+
+            grid_sim.cell_row = c ? c->row : -1;
+            grid_sim.cell_col = c ? c->col : -1;
+        }
+
+        const auto uid   = grid_sim.cell_row >= 0
+                             ? grid.make_unique_name_id(grid_sim.cell_row,
+                                                        grid_sim.cell_col)
+                             : name_str{};
+        const auto tn_id = grid_sim.cell_row >= 0
+                             ? tn.get_tree_node_id(uid.sv())
+                             : std::nullopt;
+
+        if (not tn_id) {
+            ImGui::TextDisabled("No model in this cell.");
+        } else {
+            ImGui::TextDisabled("Cell %s", uid.c_str());
+            ImGui::Separator();
+
+            if (ImGui::MenuItem("Select in the project tree"))
+                ed.select(app, *tn_id);
+        }
+
+        ImGui::EndPopup();
+    }
 }
 
 void grid_simulation_editor::reset() noexcept
 {
     current_id = undefined<grid_component_id>();
-    zoom       = ImVec2{ 1.f, 1.f };
-    scrolling  = ImVec2{ 1.f, 1.f };
+    view       = grid_view{};
     size       = ImVec2{ 30.f, 30.f };
     distance   = ImVec2{ 5.f, 5.f };
+    cell_row   = -1;
+    cell_col   = -1;
 }
 
-bool grid_simulation_editor::display(application& app,
-                                     project_editor& /*ed*/,
+bool grid_simulation_editor::display(application&      app,
+                                     project_editor&   ed,
                                      tree_node&        tn,
                                      grid_component_id grid_id) noexcept
 {
@@ -157,8 +173,10 @@ bool grid_simulation_editor::display(application& app,
 
     return app.mod.read(
       [&](const auto&, const component_access& ids) noexcept -> bool {
-          if (auto* g = ids.grid_components.try_to_get(grid_id))
-              return display_grid_simulation(app, *this, tn, *g);
+          if (auto* g = ids.grid_components.try_to_get(grid_id)) {
+              display_grid_simulation(app, ed, ids, *this, tn, *g);
+              return true;
+          }
 
           return false;
       });
@@ -175,12 +193,12 @@ bool show_local_observers(application&            app,
     auto is_modified = false;
 
     if (ImGui::BeginTable("Grid observers", 6)) {
-        ImGui::TableSetupColumn("name");
-        ImGui::TableSetupColumn("scale");
-        ImGui::TableSetupColumn("color");
-        ImGui::TableSetupColumn("time-step");
-        ImGui::TableSetupColumn("model");
-        ImGui::TableSetupColumn("delete");
+        ImGui::TableSetupColumn("Name");
+        ImGui::TableSetupColumn("Scale");
+        ImGui::TableSetupColumn("Colors");
+        ImGui::TableSetupColumn("Time step");
+        ImGui::TableSetupColumn("Model");
+        ImGui::TableSetupColumn("");
         ImGui::TableHeadersRow();
 
         for_specified_data(
@@ -268,7 +286,7 @@ bool show_local_observers(application&            app,
 
               ImGui::TableNextColumn();
 
-              if (ImGui::Button("del"))
+              if (ImGui::Button("Delete"))
                   to_del = id;
 
               ImGui::PopID();
