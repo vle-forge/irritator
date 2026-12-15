@@ -1755,6 +1755,37 @@ int main()
         irt::on_error_callback = callback;
     };
 
+    "generic: a duplicated child keeps its parameters"_test = [] {
+        irt::generic_component gen;
+        expect(fatal(gen.grow_children(1)));
+
+        auto&      src    = gen.alloc(irt::dynamics_type::constant);
+        const auto src_id = gen.children.get_id(src);
+        gen.children_parameters[get_index(src_id)].reals[0] = 42.0;
+        gen.children_positions[get_index(src_id)].x         = 10.f;
+        gen.children_positions[get_index(src_id)].y         = 20.f;
+
+        // The children are full: the copy grows them.
+        while (gen.children.can_alloc(1))
+            gen.alloc(irt::dynamics_type::counter);
+
+        auto* copy = gen.duplicate(src_id, 5.f, 6.f);
+        expect(fatal(copy != nullptr));
+
+        const auto copy_id = gen.children.get_id(*copy);
+        const auto i       = get_index(copy_id);
+        expect(copy_id != src_id);
+        expect(copy->type == irt::child_type::model);
+        expect(copy->id.mdl_type == irt::dynamics_type::constant);
+        expect(eq(gen.children_parameters[i].reals[0], 42.0));
+        expect(eq(gen.children_positions[i].x, 15.f));
+        expect(eq(gen.children_positions[i].y, 26.f));
+        expect(gen.children_names[i].sv() !=
+               gen.children_names[get_index(src_id)].sv());
+
+        expect(gen.duplicate(irt::child_id{ 12345 }, 0.f, 0.f) == nullptr);
+    };
+
     "grid: four cardinal neighbors"_test = [] {
         using grid   = irt::grid_component;
         const auto r = make_grid_links(

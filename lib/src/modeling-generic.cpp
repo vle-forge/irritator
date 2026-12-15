@@ -73,6 +73,28 @@ generic_component::child& generic_component::alloc(
     return child;
 }
 
+generic_component::child* generic_component::duplicate(const child_id id,
+                                                       const float    dx,
+                                                       const float dy) noexcept
+{
+    if (not children.exists(id) or not grow_children())
+        return nullptr;
+
+    // The growth moves the children: the source is read after it.
+    const auto src  = children.get(id);
+    auto&      copy = src.type == child_type::model ? alloc(src.id.mdl_type)
+                                                    : alloc(src.id.compo_id);
+    const auto from = get_index(id);
+    const auto to   = get_index(children.get_id(copy));
+    copy.flags      = src.flags;
+
+    children_parameters[to]  = children_parameters[from];
+    children_positions[to].x = children_positions[from].x + dx;
+    children_positions[to].y = children_positions[from].y + dy;
+
+    return &copy;
+}
+
 bool generic_component::exists(const child&           src,
                                const connection::port p_src,
                                const child&           dst,

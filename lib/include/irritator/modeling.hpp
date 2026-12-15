@@ -354,6 +354,14 @@ public:
     child& alloc(const component_id id) noexcept;
     child& alloc(const dynamics_type type) noexcept;
 
+    /// Copies the child, its parameters and its position moved by @a dx and
+    /// @a dy, under a new name and without its connections.
+    /// @return The copy or nothing when @a id is unknown or the children
+    /// cannot grow.
+    child* duplicate(const child_id id,
+                     const float    dx,
+                     const float    dy) noexcept;
+
     /** Grow the children @a data_array until @a count children can be
      *  allocated and resize the @a children_positions, @a children_names and
      *  @a children_parameters vectors to match the new capacity.
