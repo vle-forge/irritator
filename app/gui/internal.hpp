@@ -50,6 +50,11 @@ constexpr ImVec4 to_ImVec4(const std::span<const float, 4> in) noexcept
 //! a merged icon fonts (see docs/FONTS.md)
 void HelpMarker(const char* desc) noexcept;
 
+/// The search field of a list, changed at each key.
+bool FilterInput(const char*         hint,
+                 small_string<64>&   filter,
+                 ImGuiInputTextFlags flags = 0) noexcept;
+
 /// The navigation shared by every canvas: node editors, grids and plots.
 inline constexpr const char*
   canvas_navigation_help = "Middle button drag: moves the view. Wheel: zooms "

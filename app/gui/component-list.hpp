@@ -67,6 +67,39 @@ private:
     bool contains(const component_access& ids, const component_id id) noexcept;
 };
 
+/// A component or another file, as the library shows it.
+struct library_entry {
+    component_entry info; ///< Without id, type and name for another file.
+    dir_path_id     dir_id  = undefined<dir_path_id>();
+    file_path_id    file_id = undefined<file_path_id>();
+    file_type       kind    = file_type::component_file;
+
+    /// The name is in the file: an unreadable component may have none.
+    std::string_view label() const noexcept
+    {
+        return info.name.empty() ? info.file.sv() : info.name.sv();
+    }
+};
+
+/// The components, readable or not, and the files of every directory, rebuilt
+/// when the modeling changes.
+class library_list
+{
+public:
+    /// Rebuilds the entries if the version of the modeling changed.
+    void update(const modeling& mod) noexcept;
+
+    void build(const file_access& fs, const component_access& ids) noexcept;
+
+    /// The entries of a directory sorted by kind then by label. An undefined
+    /// @a id gives the components without file.
+    std::span<const library_entry> in_directory(dir_path_id id) const noexcept;
+
+private:
+    vector<library_entry> m_entries;
+    u64                   m_version = std::numeric_limits<u64>::max();
+};
+
 /// @return The first component of @a uses that contains @a parent, or is
 /// @a parent: an undefined id if none would make an infinite tree.
 component_id find_recursive_use(const component_access&        ids,

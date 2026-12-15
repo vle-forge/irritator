@@ -48,6 +48,20 @@ bool matches(const component_entry& e, const std::string_view filter) noexcept
     return true;
 }
 
+static void fill_place(const file_access& fs,
+                       const file_path&   f,
+                       component_entry&   e) noexcept
+{
+    e.file = f.path.sv();
+
+    if (const auto* d = fs.dir_paths.try_to_get(f.parent)) {
+        e.dir = d->path.sv();
+
+        if (const auto* r = fs.registred_paths.try_to_get(d->parent))
+            e.registry = r->name.sv();
+    }
+}
+
 void component_list::update(const modeling& mod) noexcept
 {
     const auto version = mod.version();
@@ -78,16 +92,8 @@ void component_list::build(const file_access&      fs,
         e->name = c.name.sv();
 
         if (const auto* f = fs.file_paths.try_to_get(
-              ids.component_file_paths[id].file)) {
-            e->file = f->path.sv();
-
-            if (const auto* d = fs.dir_paths.try_to_get(f->parent)) {
-                e->dir = d->path.sv();
-
-                if (const auto* r = fs.registred_paths.try_to_get(d->parent))
-                    e->registry = r->name.sv();
-            }
-        }
+              ids.component_file_paths[id].file))
+            fill_place(fs, *f, *e);
     }
 
     std::ranges::sort(m_entries, [](const auto& a, const auto& b) noexcept {
@@ -99,6 +105,74 @@ void component_list::build(const file_access&      fs,
             return a.dir.sv() < b.dir.sv();
         return a.file.sv() < b.file.sv();
     });
+}
+
+void library_list::update(const modeling& mod) noexcept
+{
+    const auto version = mod.version();
+    if (version == m_version)
+        return;
+
+    m_version = version;
+    mod.read([&](const auto& fs, const auto& ids) noexcept { build(fs, ids); });
+}
+
+void library_list::build(const file_access&      fs,
+                         const component_access& ids) noexcept
+{
+    m_entries.clear();
+
+    for (const auto id : ids) {
+        auto* e = m_entries.emplace_back();
+        if (not e)
+            break;
+
+        e->info.id   = id;
+        e->info.type = ids.components[id].type;
+        e->info.name = ids.components[id].name.sv();
+
+        const auto file_id = ids.component_file_paths[id].file;
+        if (const auto* f = fs.file_paths.try_to_get(file_id)) {
+            e->file_id = file_id;
+            e->dir_id  = f->parent;
+            fill_place(fs, *f, e->info);
+        }
+    }
+
+    for (const auto& f : fs.file_paths) {
+        if (f.type == file_type::component_file)
+            continue;
+
+        auto* e = m_entries.emplace_back();
+        if (not e)
+            break;
+
+        e->kind    = f.type;
+        e->file_id = fs.file_paths.get_id(f);
+        e->dir_id  = f.parent;
+        fill_place(fs, f, e->info);
+    }
+
+    std::ranges::sort(m_entries, [](const auto& a, const auto& b) noexcept {
+        if (a.dir_id != b.dir_id)
+            return ordinal(a.dir_id) < ordinal(b.dir_id);
+        if (a.kind != b.kind)
+            return ordinal(a.kind) < ordinal(b.kind);
+        if (a.label() != b.label())
+            return a.label() < b.label();
+        return a.info.file.sv() < b.info.file.sv();
+    });
+}
+
+std::span<const library_entry> library_list::in_directory(
+  const dir_path_id id) const noexcept
+{
+    const auto r = std::ranges::equal_range(
+      std::span(m_entries.data(), m_entries.size()), ordinal(id),
+      std::ranges::less{},
+      [](const auto& e) noexcept { return ordinal(e.dir_id); });
+
+    return std::span(r.begin(), r.end());
 }
 
 /// Calls @a fn once for each component used directly by @a c.

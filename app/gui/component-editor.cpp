@@ -2387,8 +2387,6 @@ static auto display_component_editor(component_editor&      ed,
                                  do_store_external_source])
                         ids.components[tab->id]
                           .file_status = component_file_status::modified;
-
-                    app.component_sel.update();
                 });
         }
     }
@@ -2623,7 +2621,6 @@ void component_editor::add_generic_component_data() noexcept
         if (const auto compo_id = ids.alloc_generic_component();
             is_defined(compo_id)) {
             request_to_open(compo_id);
-            app.component_sel.update();
         }
     });
 }
@@ -2636,7 +2633,6 @@ void component_editor::add_grid_component_data() noexcept
         if (const auto compo_id = ids.alloc_grid_component();
             is_defined(compo_id)) {
             request_to_open(compo_id);
-            app.component_sel.update();
         }
     });
 }
@@ -2649,7 +2645,6 @@ void component_editor::add_graph_component_data() noexcept
         if (const auto compo_id = ids.alloc_graph_component();
             is_defined(compo_id)) {
             request_to_open(compo_id);
-            app.component_sel.update();
         }
     });
 }
@@ -2662,7 +2657,6 @@ void component_editor::add_hsm_component_data() noexcept
         if (const auto compo_id = ids.alloc_hsm_component();
             is_defined(compo_id)) {
             request_to_open(compo_id);
-            app.component_sel.update();
         }
     });
 }
@@ -2675,7 +2669,6 @@ void component_editor::add_simulation_component_data() noexcept
         if (const auto compo_id = ids.alloc_sim_component();
             is_defined(compo_id)) {
             request_to_open(compo_id);
-            app.component_sel.update();
         }
     });
 }

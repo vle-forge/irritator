@@ -1426,71 +1426,57 @@ public:
     show_result_t display_tab_content(tab& t) noexcept;
 };
 
+/// The components, the projects and the other files of the registred paths,
+/// then what is not saved.
 class library_window
 {
 public:
-    constexpr static inline const char* name                = "Library";
-    constexpr static inline auto        open_file_list_size = 64;
-
-    union file_target {
-        project_id   pj_id = undefined<project_id>();
-        component_id compo_id;
-        graph_id     g_id;
-    };
-
-    library_window() noexcept
-      : open_file_list(open_file_list_size, reserve_tag)
-    {}
+    constexpr static inline const char* name = "Library";
 
     void show() noexcept;
-
-    void add_open_file(const file_path_id, const project_id) noexcept;
-    std::optional<file_target> get_open_file(const file_path_id) noexcept;
 
     bool is_open = true;
 
 private:
+    library_list     m_list;
+    small_string<64> m_filter;
+
+    /// The kinds of files shown in the tab of all the files.
+    bitflags<file_type> m_kinds = bitflags<file_type>(file_type::component_file,
+                                                      file_type::project_file,
+                                                      file_type::txt_file,
+                                                      file_type::data_file,
+                                                      file_type::dot_file);
+
     /// What the user is asked to confirm the deletion of.
     struct deletion {
         component_id compo_id = undefined<component_id>();
         file_path_id file_id  = undefined<file_path_id>();
         bool         request  = false;
-    } to_delete;
+    } m_to_delete;
 
-    /// Stores the list of opened files.
-    table<file_path_id, file_target> open_file_list;
+    bool is_shown(const library_entry&       e,
+                  const bitflags<file_type>& kinds) const noexcept;
 
-    bitflags<file_type> flags = bitflags<file_type>(file_type::component_file,
-                                                    file_type::project_file,
-                                                    file_type::txt_file,
-                                                    file_type::data_file,
-                                                    file_type::dot_file);
-
-    void show_delete_modal() noexcept;
-    void show_component_popup_menu(const file_access&,
-                                   const component_access&,
-                                   const component_id) noexcept;
     void show_menu() noexcept;
-    void show_file_treeview(const file_access&,
-                            const component_access&,
-                            const bitflags<file_type>) noexcept;
-    void show_repertories_content(const file_access&,
-                                  const component_access&,
-                                  const bitflags<file_type>) noexcept;
-    void show_dirpath_content(const file_access&,
-                              const component_access&,
-                              const dir_path&,
-                              const bitflags<file_type>) noexcept;
-    void show_notsaved_content(const file_access&,
-                               const component_access&,
-                               const bitflags<file_type>) noexcept;
-    void show_file_component(const file_access&,
-                             const component_access&,
-                             const component_id) noexcept;
-    void show_file_project(const file_access&,
-                           const component_access&,
-                           const file_path&,
-                           const file_path_id) noexcept;
+    void show_delete_modal() noexcept;
+    void show_tree(const file_access&,
+                   const component_access&,
+                   const bitflags<file_type>& kinds) noexcept;
+    void show_directory(const component_access&,
+                        const dir_path_id,
+                        const dir_path&,
+                        const bitflags<file_type>& kinds) noexcept;
+    void show_not_saved(const file_access&,
+                        const component_access&,
+                        const bitflags<file_type>& kinds) noexcept;
+
+    void show_entry(const component_access&, const library_entry&) noexcept;
+    void show_component(const component_access&, const library_entry&) noexcept;
+    void show_component_menu(const component_access&,
+                             const library_entry&) noexcept;
+    void show_project(const library_entry&) noexcept;
+    void show_text_file(const library_entry&) noexcept;
 };
 
 class settings_window
@@ -1601,9 +1587,6 @@ class component_selector
 {
 public:
     component_selector() noexcept = default;
-
-    /// Rebuilds the list if the modeling changed: the widgets call it.
-    void update() noexcept;
 
     struct result_t {
         component_id id;
@@ -1803,6 +1786,12 @@ public:
 
     /// Free the @a project according to the @a project_id
     void free_project_window(const project_id id) noexcept;
+
+    /// @return The window of the project file, undefined if it is not open.
+    project_id find_project_window(const file_path_id file_id) const noexcept;
+
+    /// Opens a window with the content of the file.
+    void open_text_file(const file_path_id file_id) noexcept;
 
     /// Closes the project window at the end of the dock: the windows that ask
     /// it read the modeling or browse the projects.

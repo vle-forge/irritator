@@ -9,6 +9,20 @@
 
 namespace irt {
 
+bool FilterInput(const char*               hint,
+                 small_string<64>&         filter,
+                 const ImGuiInputTextFlags flags) noexcept
+{
+    auto typed = filter;
+    if (not ImGui::InputTextWithHint("##filter", hint, typed.begin(),
+                                     static_cast<size_t>(typed.capacity()),
+                                     flags))
+        return false;
+
+    filter.assign(std::string_view(typed.c_str()));
+    return true;
+}
+
 void HelpMarker(const char* desc) noexcept
 {
     try {

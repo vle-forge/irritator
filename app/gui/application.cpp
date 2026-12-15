@@ -535,17 +535,31 @@ void application::try_set_component_as_project(const file_access& /*files*/,
     }
 }
 
-void application::try_open_project_window(const file_access& /*files*/,
-                                          const component_access& /*ids*/,
-                                          const file_path_id file_id) noexcept
+project_id application::find_project_window(
+  const file_path_id file_id) const noexcept
 {
-    const auto pj_ed_id = [this, file_id]() noexcept -> project_id {
+    if (is_defined(file_id))
         for (const auto& pj_ed : pjs)
             if (pj_ed.pj.project_file == file_id)
                 return pjs.get_id(pj_ed);
 
-        return undefined<project_id>();
-    }();
+    return undefined<project_id>();
+}
+
+void application::open_text_file(const file_path_id file_id) noexcept
+{
+    if (file_viewers.can_alloc(1))
+        file_viewers.alloc().update(*this, file_id);
+    else
+        log(log_level::error,
+            std::string_view("library: too many text files are opened"));
+}
+
+void application::try_open_project_window(const file_access& /*files*/,
+                                          const component_access& /*ids*/,
+                                          const file_path_id file_id) noexcept
+{
+    const auto pj_ed_id = find_project_window(file_id);
 
     // We found a project already open for this file, we set the focus on this
     // opened project_editor.
@@ -616,7 +630,6 @@ void application::open_project_window(std::unique_ptr<project> pj) noexcept
                       auto& ed = pjs.alloc(mod, label, std::move(*pj_released));
                       const auto pj_id = pjs.get_id(ed);
                       set_player_task_list(ed);
-                      library_wnd.add_open_file(f_id, pj_id);
                       output_ed.add_project(pj_id);
                       return true;
                   }
@@ -719,8 +732,6 @@ bool application::init() noexcept
             format(msg, "fail to read components ({})", ret.error());
         });
     }
-
-    component_sel.update();
 
     return true;
 }

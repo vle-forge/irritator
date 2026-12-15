@@ -168,6 +168,67 @@ int main()
         });
     };
 
+    "the library sorts the entries of each directory"_test = [] {
+        irt::modeling    mod;
+        irt::dir_path_id first{}, second{};
+
+        mod.write([&](auto& fs, auto& ids) {
+            const auto reg = fs.alloc_registred("user", 0);
+
+            const auto add_dir = [&](const char* name) {
+                auto& dir  = fs.dir_paths.alloc();
+                dir.path   = name;
+                dir.parent = reg;
+                return fs.dir_paths.get_id(dir);
+            };
+
+            const auto add_file = [&](const auto dir, const char* name,
+                                      const irt::file_type type) {
+                auto& f  = fs.file_paths.alloc();
+                f.path   = name;
+                f.parent = dir;
+                f.type   = type;
+                return fs.file_paths.get_id(f);
+            };
+
+            first  = add_dir("first");
+            second = add_dir("second");
+
+            const auto add_component = [&](const char* name, const auto file) {
+                const auto id                     = ids.alloc_component();
+                ids.components[id].name           = name;
+                ids.component_file_paths[id].file = file;
+            };
+
+            constexpr auto irt_file = irt::file_type::component_file;
+            add_component("zeta", add_file(first, "a.irt", irt_file));
+            add_component("other", add_file(second, "o.irt", irt_file));
+            add_component("", add_file(first, "broken.irt", irt_file));
+            add_component("new", irt::undefined<irt::file_path_id>());
+            add_file(first, "a.pirt", irt::file_type::project_file);
+        });
+
+        irt::library_list list;
+        list.update(mod);
+
+        const auto in_first = list.in_directory(first);
+        expect(fatal(eq(in_first.size(), 3u)));
+        expect(in_first[0].label() == "broken.irt");
+        expect(in_first[1].label() == "zeta");
+        expect(in_first[1].info.registry.sv() == "user");
+        expect(in_first[2].kind == irt::file_type::project_file);
+        expect(irt::is_undefined(in_first[2].info.id));
+        expect(irt::matches(in_first[2].info, "first pirt"));
+
+        expect(eq(list.in_directory(second).size(), 1u));
+
+        const auto unsaved = list.in_directory(
+          irt::undefined<irt::dir_path_id>());
+        expect(fatal(eq(unsaved.size(), 1u)));
+        expect(unsaved[0].label() == "new");
+        expect(not unsaved[0].info.is_saved());
+    };
+
     "the cells are grouped by component"_test = [] {
         irt::modeling     mod;
         irt::project      pj;

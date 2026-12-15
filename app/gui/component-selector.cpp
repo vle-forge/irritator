@@ -16,12 +16,6 @@
 
 namespace irt {
 
-void component_selector::update() noexcept
-{
-    const auto& app = container_of(this, &application::component_sel);
-    m_list.update(app.mod);
-}
-
 static small_string<160> entry_place(const component_entry& e) noexcept
 {
     small_string<160> ret;
@@ -59,11 +53,7 @@ std::optional<component_id> component_selector::show_list(
     }
 
     ImGui::SetNextItemWidth(ImGui::GetFontSize() * 20.f);
-    small_string<64> typed = m_filter;
-    if (ImGui::InputTextWithHint(
-          "##filter", "Search a name, a directory, a file", typed.begin(),
-          static_cast<size_t>(typed.capacity())))
-        m_filter.assign(std::string_view(typed.c_str()));
+    FilterInput("Search a name, a directory, a file", m_filter);
 
     if (not in_menu and opts.allow_none) {
         color_square(
