@@ -12,6 +12,7 @@
 #include <irritator/modeling-helpers.hpp>
 #include <irritator/modeling.hpp>
 #include <irritator/simulation-player.hpp>
+#include <irritator/thread.hpp>
 
 #include "utils.hpp"
 
@@ -5625,6 +5626,92 @@ int main()
                 expect(ret.error() ==
                        irt::error_code(irt::project_errc::component_recursive));
         }
+    };
+
+    "modeling: the reading names the files that contain themselves"_test = [] {
+        const auto callback = std::exchange(irt::on_error_callback, nullptr);
+        const auto restore  = irt::scope_exit(
+          [&]() noexcept { irt::on_error_callback = callback; });
+
+        const auto temp_path = irt::temp_directory{ "recursive-files"sv };
+        const auto dir       = std::filesystem::path(temp_path.sv()) / "lib";
+        std::filesystem::create_directories(dir);
+
+        const auto write = [&](const char* name, const std::string& text) {
+            std::ofstream(dir / name) << text;
+        };
+
+        const auto simple_with = [](const char* name, const char* child) {
+            return std::string(R"({"name": ")") + name +
+                   R"(", "type": "simple", "children": [{"id": 0,
+                     "type": "component", "component-type": "simple",
+                     "directory": "lib", "file": ")" +
+                   child + R"("}], "connections": []})";
+        };
+
+        write("a.irt", simple_with("a", "b.irt"));
+        write("b.irt", simple_with("b", "a.irt"));
+        write("self.irt", simple_with("self", "self.irt"));
+        write("user.irt", simple_with("user", "a.irt"));
+        write("ok.irt", R"({"name": "ok", "type": "simple",
+              "children": [], "connections": []})");
+        write("net.irt", R"({"name": "net", "type": "graph",
+              "graph-type": "dot-file", "dir": "lib", "file": "net.dot"})");
+        write("net.dot", R"(graph net {
+              0 [component="lib:ok.irt"];
+              1 [component="lib:net.irt"];
+              0 -- 1;
+          })");
+
+        irt::journal_scope journal;
+        irt::modeling      mod;
+        mod.write([&](auto& fs, auto&) {
+            const auto reg                   = fs.alloc_registred("temp", 0);
+            fs.registred_paths.get(reg).path = temp_path.sv();
+        });
+        expect(fatal(mod.fill_components().has_value()));
+
+        mod.read([&](const auto&, const auto& ids) {
+            const auto find = [&](std::string_view name) {
+                for (const auto id : ids)
+                    if (ids.components[id].name.sv() == name)
+                        return id;
+                return irt::undefined<irt::component_id>();
+            };
+
+            const auto status = [&](const irt::component_id id) {
+                return ids.exists(id) ? ids.components[id].file_status
+                                      : irt::component_file_status::pending;
+            };
+
+            const auto ok  = find("ok");
+            const auto net = find("net");
+            expect(irt::is_loaded(status(ok)));
+            expect(irt::is_loaded(status(net)));
+            expect(ids.find_recursive_child(net) == net);
+            expect(irt::is_undefined(ids.find_recursive_child(ok)));
+
+            // The files in a loop are not read: their names are unknown.
+            auto unreadable = 0;
+            for (const auto id : ids)
+                if (ids.components[id].file_status ==
+                    irt::component_file_status::unreadable)
+                    ++unreadable;
+            expect(eq(unreadable, 4));
+        });
+
+        auto loops = 0, unreadable_dependency = 0;
+        irt::current_journal->for_each([&](const irt::log_record& r) {
+            const auto msg = r.msg.sv();
+            if (msg.find("contains itself") != std::string_view::npos)
+                ++loops;
+            if (msg.find("depends on an unreadable") != std::string_view::npos)
+                ++unreadable_dependency;
+        });
+
+        // a, b, self and net contain themselves, user only uses a.
+        expect(eq(loops, 4));
+        expect(eq(unreadable_dependency, 1));
     };
 
     "json: the scale of the ta of a generator survives a round trip"_test = [] {

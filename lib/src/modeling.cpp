@@ -322,7 +322,8 @@ int file_access::browse_registreds() noexcept
 static auto load_component(const file_access& files,
                            component_access&  ids,
                            const path&        filename,
-                           const component_id compo_id) noexcept -> status
+                           const component_id compo_id,
+                           component_id*      waited_for) noexcept -> status
 {
     if (not ids.exists(compo_id))
         return make_error(modeling_errc::component_not_found);
@@ -333,7 +334,8 @@ static auto load_component(const file_access& files,
         auto f = file::open(filename, file_mode{ file_open_options::read });
 
         if (f.has_value()) {
-            if (not load_component(files, ids, compo_id, *f, filename.sv())) {
+            if (not load_component(files, ids, compo_id, *f, filename.sv(),
+                                   waited_for)) {
                 return error_code(modeling_errc::component_load_error);
             }
 
@@ -462,6 +464,66 @@ void modeling::fill_graphs() noexcept
     }
 }
 
+static void set_wait(vector<std::pair<component_id, component_id>>& waits,
+                     const component_id                             id,
+                     const component_id waited) noexcept
+{
+    for (auto& w : waits) {
+        if (w.first == id) {
+            w.second = waited;
+            return;
+        }
+    }
+
+    waits.emplace_back(id, waited);
+}
+
+static component_id waited_by(
+  const vector<std::pair<component_id, component_id>>& waits,
+  const component_id                                   id) noexcept
+{
+    for (const auto& w : waits)
+        if (w.first == id)
+            return w.second;
+
+    return undefined<component_id>();
+}
+
+static bool is_waiting_for_itself(
+  const vector<std::pair<component_id, component_id>>& waits,
+  const component_id                                   id) noexcept
+{
+    auto cur = waited_by(waits, id);
+    for (auto steps = waits.ssize(); steps > 0 and is_defined(cur); --steps) {
+        if (cur == id)
+            return true;
+        cur = waited_by(waits, cur);
+    }
+
+    return false;
+}
+
+static small_string<254> wait_chain(
+  const file_access&                                   fs,
+  const component_access&                              ids,
+  const vector<std::pair<component_id, component_id>>& waits,
+  const component_id                                   id) noexcept
+{
+    small_string<254> ret;
+
+    for (auto cur = waited_by(waits, id); cur != id;
+         cur      = waited_by(waits, cur)) {
+        if (not ret.empty())
+            ret.append(", ");
+
+        if (const auto* f = fs.file_paths.try_to_get(
+              ids.component_file_paths[cur].file))
+            ret.append(f->path.sv());
+    }
+
+    return ret;
+}
+
 // A component is read once all the components it depends on are read: loop
 // until a pass reads nothing new. One write by component.
 void modeling::fill_pending_components() noexcept
@@ -476,6 +538,10 @@ void modeling::fill_pending_components() noexcept
             return ret;
         });
     };
+
+    // The component each pending component waits for: a chain that comes
+    // back to its start is a loop of files.
+    vector<std::pair<component_id, component_id>> waits;
 
     for (auto have_read = true; have_read;) {
         have_read = false;
@@ -493,7 +559,14 @@ void modeling::fill_pending_components() noexcept
                     return false;
                 }
 
-                return load_component(fs, ids, *f, id).has_value();
+                auto waited = undefined<component_id>();
+                if (load_component(fs, ids, *f, id, &waited).has_value())
+                    return true;
+
+                if (is_defined(waited))
+                    set_wait(waits, id, waited);
+
+                return false;
             });
 
             if (read)
@@ -510,10 +583,43 @@ void modeling::fill_pending_components() noexcept
             compo.file_status = component_file_status::unreadable;
 
             const auto f = make_file(fs, ids.component_file_paths[id]);
-            log(log_level::error, [&](auto& m) noexcept {
-                format(m, "modeling: {} depends on an unreadable component",
-                       f.has_value() ? f->sv() : compo.name.sv());
-            });
+            if (is_waiting_for_itself(waits, id)) {
+                const auto chain = wait_chain(fs, ids, waits, id);
+                log(log_level::error, [&](auto& m) noexcept {
+                    if (chain.empty())
+                        format(m, "modeling: {} contains itself",
+                               f.has_value() ? f->sv() : compo.name.sv());
+                    else
+                        format(m, "modeling: {} contains itself, through {}",
+                               f.has_value() ? f->sv() : compo.name.sv(),
+                               chain.sv());
+                });
+            } else {
+                log(log_level::error, [&](auto& m) noexcept {
+                    format(m, "modeling: {} depends on an unreadable component",
+                           f.has_value() ? f->sv() : compo.name.sv());
+                });
+            }
+        }
+
+        // A dot file names its nodes' components without waiting for them:
+        // its loops are only seen once every component is read.
+        for (const auto id : ids) {
+            if (not is_loaded(ids.components[id].file_status))
+                continue;
+
+            if (const auto child = ids.find_recursive_child(id);
+                is_defined(child)) {
+                log(log_level::error, [&](auto& m) noexcept {
+                    if (child == id)
+                        format(m, "modeling: {} contains itself",
+                               ids.components[id].name.sv());
+                    else
+                        format(m, "modeling: {} contains itself, through {}",
+                               ids.components[id].name.sv(),
+                               ids.components[child].name.sv());
+                });
+            }
         }
     });
 }
@@ -1176,6 +1282,48 @@ static bool can_add_component(const component_access& ids,
     }
 
     return true;
+}
+
+component_id component_access::find_recursive_child(
+  const component_id id) const noexcept
+{
+    if (not exists(id))
+        return undefined<component_id>();
+
+    const auto contains_parent = [&](const component_id child) noexcept {
+        return exists(child) and not can_add(id, child);
+    };
+
+    const auto& c = components[id];
+    switch (c.type) {
+    case component_type::generic:
+        if (const auto* g = generic_components.try_to_get(c.id.generic_id))
+            for (const auto& ch : g->children)
+                if (ch.type == child_type::component and
+                    contains_parent(ch.id.compo_id))
+                    return ch.id.compo_id;
+        break;
+
+    case component_type::grid:
+        if (const auto* g = grid_components.try_to_get(c.id.grid_id))
+            for (const auto& use : g->uses())
+                if (contains_parent(use.id))
+                    return use.id;
+        break;
+
+    case component_type::graph:
+        if (const auto* gc = graph_components.try_to_get(c.id.graph_id))
+            if (const auto* g = graph_of(*gc))
+                for (const auto& use : g->component_uses)
+                    if (contains_parent(use.id))
+                        return use.id;
+        break;
+
+    default:
+        break;
+    }
+
+    return undefined<component_id>();
 }
 
 bool component_access::can_add(const component_id parent_id,

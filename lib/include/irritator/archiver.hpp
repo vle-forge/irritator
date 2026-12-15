@@ -29,12 +29,15 @@ enum class json_pretty_print : u8 {
  * yet.
  *
  * @param path Only used in the log messages.
+ * @param waited_for Receives the component a @c pending component waits for:
+ * the caller finds the files that contain themselves.
  */
 status load_component(const file_access& files,
                       component_access&  ids,
                       component_id       compo_id,
                       file&              io,
-                      std::string_view   path = {}) noexcept;
+                      std::string_view   path       = {},
+                      component_id*      waited_for = nullptr) noexcept;
 
 status load_component(const file_access&    files,
                       component_access&     ids,

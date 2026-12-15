@@ -1899,6 +1899,10 @@ struct component_access {
     bool can_add(const component_id parent,
                  const component_id other) const noexcept;
 
+    /// @return The first child of @a id that is @a id or contains it, an
+    /// undefined id if @a id does not contain itself.
+    component_id find_recursive_child(const component_id id) const noexcept;
+
     bool can_alloc_component(int count) noexcept;
     bool can_alloc_grid_component(int count) noexcept;
     bool can_alloc_generic_component(int count) noexcept;

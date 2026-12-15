@@ -104,7 +104,8 @@ struct json_reader {
     small_vector<small_string<255>, 16> stack;
 
     /// The read failed because a component it depends on is not read yet.
-    bool missing_dependency = false;
+    bool         missing_dependency = false;
+    component_id waited_for         = undefined<component_id>();
 
     // The messages are kept until the end of the read: a read that waits for
     // a dependency is retried later and must not fill the log.
@@ -1737,9 +1738,11 @@ struct json_reader {
             return error("unknown component in {} / {} / {}", reg, dir, file);
 
         const auto& c = ids.components[compo_id];
-        if (not is_loaded(c.file_status))
+        if (not is_loaded(c.file_status)) {
+            waited_for = compo_id;
             return wait_for("waiting for the component {}{}{}/{}", reg,
                             reg.empty() ? "" : ":", dir, file);
+        }
 
         c_id = compo_id;
 
@@ -7929,7 +7932,8 @@ static status load_component(const file_access&     files,
                              component_access&      ids,
                              const component_id     compo_id,
                              std::span<const char>  json,
-                             const std::string_view path) noexcept
+                             const std::string_view path,
+                             component_id*          waited_for) noexcept
 {
     debug::ensure(ids.exists(compo_id));
 
@@ -7940,7 +7944,12 @@ static status load_component(const file_access&     files,
         return ret.error();
     }
 
-    return json_reader(path).parse_component(doc, files, ids, compo_id);
+    json_reader reader(path);
+    auto        ret = reader.parse_component(doc, files, ids, compo_id);
+    if (waited_for)
+        *waited_for = reader.waited_for;
+
+    return ret;
 }
 
 static status load_project(project&                pj,
@@ -7960,7 +7969,8 @@ status load_component(const file_access&     files,
                       component_access&      ids,
                       const component_id     compo_id,
                       file&                  io,
-                      const std::string_view path) noexcept
+                      const std::string_view path,
+                      component_id*          waited_for) noexcept
 {
     auto buffer = read_file(io);
     if (buffer.has_error())
@@ -7968,7 +7978,7 @@ status load_component(const file_access&     files,
 
     return load_component(files, ids, compo_id,
                           std::span<const char>(buffer->data(), buffer->size()),
-                          path);
+                          path, waited_for);
 }
 
 status load_component(const file_access&    files,
@@ -7976,7 +7986,8 @@ status load_component(const file_access&    files,
                       const component_id    compo_id,
                       std::span<const char> json) noexcept
 {
-    return load_component(files, ids, compo_id, json, std::string_view{});
+    return load_component(files, ids, compo_id, json, std::string_view{},
+                          nullptr);
 }
 
 status load_project(project&                pj,
