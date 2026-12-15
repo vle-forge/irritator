@@ -911,6 +911,31 @@ void file_access::remove_file(const file_path_id id) noexcept
     }
 }
 
+void file_access::remove_component_files(const file_path_id id) noexcept
+{
+    const auto* f = file_paths.try_to_get(id);
+    if (not f or f->type != file_type::component_file)
+        return;
+
+    path name(f->path.sv());
+    name.replace_extension(file_type::txt_file);
+
+    // A description saved since the last reading of the directories has no
+    // identifier.
+    if (const auto desc_id = find_file_in_directory(f->parent, name.sv(),
+                                                    file_type::txt_file);
+        is_defined(desc_id)) {
+        remove_file(desc_id);
+    } else if (auto desc = make_file(*this, id); desc.has_value()) {
+        desc->replace_extension(file_type::txt_file);
+
+        std::error_code ec;
+        std::filesystem::remove(desc->to_std_path(), ec);
+    }
+
+    remove_file(id);
+}
+
 expected<path> file_access::get_fs_path(const file_path_id id) const noexcept
 {
     try {

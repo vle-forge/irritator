@@ -5767,6 +5767,43 @@ int main()
         });
     };
 
+    "modeling: a component is removed with its description"_test = [] {
+        const auto temp_path = irt::temp_directory{ "remove-files"sv };
+        const auto dir       = std::filesystem::path(temp_path.sv()) / "lib";
+        std::filesystem::create_directories(dir);
+
+        for (const auto* name :
+             { "a.irt", "a.desc", "b.irt", "c.irt", "c.desc", "d.desc" })
+            std::ofstream(dir / name) << "text";
+
+        irt::modeling mod;
+        mod.write([&](auto& fs, auto&) {
+            const auto reg                   = fs.alloc_registred("temp", 0);
+            fs.registred_paths.get(reg).path = temp_path.sv();
+            fs.browse_registreds();
+
+            // Saved after the reading of the directory.
+            std::ofstream(dir / "b.desc") << "text";
+
+            const auto find = [&](const std::string_view name) {
+                return fs.find_file("temp", "lib", name, reg);
+            };
+
+            fs.remove_component_files(find("a.irt"));
+            fs.remove_component_files(find("b.irt"));
+            fs.remove_component_files(find("d.desc"));
+
+            for (const auto* name : { "a.irt", "a.desc", "b.irt", "b.desc" })
+                expect(not std::filesystem::exists(dir / name)) << name;
+            for (const auto* name : { "c.irt", "c.desc", "d.desc" })
+                expect(std::filesystem::exists(dir / name)) << name;
+
+            expect(irt::is_undefined(find("a.irt")));
+            expect(irt::is_undefined(find("a.desc")));
+            expect(irt::is_defined(find("c.desc")));
+        });
+    };
+
     "modeling: a registred path that can not be read is flagged"_test = [] {
         const auto temp_path = irt::temp_directory{ "registred-flags"sv };
         const auto missing = (std::filesystem::path(temp_path.sv()) / "missing")

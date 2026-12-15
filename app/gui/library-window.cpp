@@ -388,6 +388,9 @@ void library_window::show_delete_modal() noexcept
                               file->sv());
         else
             ImGui::TextUnformatted("This component was never saved.");
+
+        if (is_defined(compo_id) and is_defined(file_id))
+            ImGui::TextUnformatted("Its description file (.desc) too.");
     });
     ImGui::TextUnformatted("This can not be undone.");
 
@@ -400,7 +403,10 @@ void library_window::show_delete_modal() noexcept
 
         app.post_modeling_write(
           [compo_id, file_id](auto& fs, auto& ids) noexcept {
-              fs.remove_file(file_id);
+              if (is_defined(compo_id))
+                  fs.remove_component_files(file_id);
+              else
+                  fs.remove_file(file_id);
               ids.free(compo_id);
           });
         ImGui::CloseCurrentPopup();

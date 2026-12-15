@@ -2007,6 +2007,10 @@ struct file_access {
     /// Removes @c file_id from the file system.
     void remove_file(const file_path_id file) noexcept;
 
+    /// Removes the file of a component and its description, the `.desc` file
+    /// with the same name, from the file system.
+    void remove_component_files(const file_path_id file) noexcept;
+
     expected<path> get_fs_path(const file_path_id id) const noexcept;
 
     struct full_file_access_result {
