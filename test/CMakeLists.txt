@@ -71,6 +71,13 @@ irritator_add_test(test-component-list component-list.cpp
 target_include_directories(test-component-list PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/../app/gui)
 
+# The connections of the ports of a component in the graphical interface.
+irritator_add_test(test-component-io component-io.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/../app/gui/component-io.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/../app/gui/component-list.cpp)
+target_include_directories(test-component-io PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/../app/gui)
+
 # The placement of the cells of a grid in the graphical interface.
 irritator_add_test(test-grid-layout grid-layout.cpp)
 target_include_directories(test-grid-layout PRIVATE

@@ -14,19 +14,19 @@ namespace irt {
 static void show_new_component_items(component_editor& ed) noexcept
 {
     if (ImGui::MenuItem("Generic component"))
-        ed.add_generic_component_data();
+        ed.add_component(component_type::generic);
 
     if (ImGui::MenuItem("Grid component"))
-        ed.add_grid_component_data();
+        ed.add_component(component_type::grid);
 
     if (ImGui::MenuItem("Graph component"))
-        ed.add_graph_component_data();
+        ed.add_component(component_type::graph);
 
     if (ImGui::MenuItem("HSM component"))
-        ed.add_hsm_component_data();
+        ed.add_component(component_type::hsm);
 
     if (ImGui::MenuItem("Simulation component"))
-        ed.add_simulation_component_data();
+        ed.add_component(component_type::simulation);
 }
 
 static void copy_component(application& app, const component_id id) noexcept

@@ -14,1946 +14,211 @@
 
 namespace irt {
 
-/// The graph of @a g, or an empty graph if it has none.
-static const graph& graph_or_empty(const component_access& ids,
-                                   const graph_component&  g) noexcept
-{
-    static const graph empty;
-    const auto*        ptr = ids.graph_of(g);
-    return ptr ? *ptr : empty;
-}
-
 enum class component_editor_result_type : u8 {
     do_store_component,
-    do_store_file_path,
-    do_store_external_source,
+    do_store_description,
     do_save_file,
     do_close_menu
 };
 
 using component_editor_result = bitflags<component_editor_result_type>;
 
-/* ImGui needs a null-terminated label: the names stored as string_view are
- * copied, and truncated if too long. */
-using label_str = small_string<128>;
-
+/// The part after ### is the identifier of the window: it keeps its place
+/// when the component is renamed.
 static small_string<64> make_title(const std::string_view name,
                                    const component_id     compo_id) noexcept
 {
-    return format_n<64>("{}##{}=compo", name, get_index(compo_id));
+    return format_n<64>("{}###component-{}", name, get_index(compo_id));
 }
 
-static bool can_add(const vector<component_id>& vec,
-                    const component_id          id) noexcept
+static bool edit_constant_source(
+  external_source_definition::constant_source& cst) noexcept
 {
-    return std::ranges::none_of(vec,
-                                [id](const auto other) { return id == other; });
+    auto u    = 0;
+    auto size = static_cast<int>(cst.data.size());
+
+    if (ImGui::InputInt("length", &size)) {
+        size = std::clamp(size, 1, external_source_chunk_size);
+
+        if (std::cmp_not_equal(size, cst.data.size())) {
+            cst.data.resize(size, 0.0);
+            ++u;
+        }
+    }
+
+    if (not cst.data.empty()) {
+        const auto columns_sz = 3 < cst.data.size() ? 3 : cst.data.size();
+        const auto rows_sz    = (cst.data.size() / columns_sz) +
+                             ((cst.data.size() % columns_sz) > 0 ? 1 : 0);
+
+        const auto columns = static_cast<int>(columns_sz);
+        const auto rows    = static_cast<int>(rows_sz);
+
+        if (ImGui::BeginChild(
+              "##zone", ImVec2(ImGui::GetContentRegionAvail().x,
+                               ImGui::GetFrameHeightWithSpacing() * rows))) {
+            if (ImGui::BeginTable("Values", columns)) {
+                for (int j = 0; j < columns; ++j)
+                    ImGui::TableSetupColumn(
+                      "", ImGuiTableColumnFlags_WidthFixed,
+                      (ImGui::GetContentRegionAvail().x -
+                       (2 * ImGui::GetStyle().ItemSpacing.x)) /
+                        3.f);
+
+                int i = 0;
+                int j = 0;
+
+                ImGui::TableNextRow();
+                for (sz elem = 0; elem < cst.data.size(); ++elem) {
+                    ImGui::TableSetColumnIndex(j);
+                    ImGui::PushID(i * columns + j);
+                    ImGui::PushItemWidth(-1);
+                    if (ImGui::InputDouble("", &cst.data[i * columns + j]))
+                        ++u;
+                    ImGui::PopItemWidth();
+                    ImGui::PopID();
+
+                    ++j;
+                    if (j == columns) {
+                        j = 0;
+                        ImGui::TableNextRow();
+                        ++i;
+                    }
+                }
+
+                ImGui::EndTable();
+            }
+        }
+        ImGui::EndChild();
+    }
+
+    return u > 0;
 }
 
-static bool push_back_if_not_find(vector<component_id>& vec,
-                                  const component_id    id) noexcept
+/// Selects a file in the directory of the component.
+static bool edit_source_file(application&                     app,
+                             const component_editor::tab&     tab,
+                             file_path_id&                    file,
+                             std::initializer_list<file_type> types) noexcept
 {
-    if (can_add(vec, id)) {
-        if (not vec.can_alloc(1) and not vec.template grow<2, 1>()) {
-            log(log_level::error, [&vec](auto& msg) noexcept {
-                format(msg,
-                       "modeling: not enough memory to allocate "
-                       "more connection pack ({})",
-                       vec.capacity());
-            });
-
+    return app.mod.read([&](const auto& fs, const auto&) noexcept -> bool {
+        const auto* f = fs.file_paths.try_to_get(tab.file.file);
+        if (not f or not fs.dir_paths.try_to_get(f->parent)) {
+            ImGui::TextDisabled("Save the component to select a file");
             return false;
         }
 
-        vec.emplace_back(id);
-    }
+        const auto selected = show_data_file_input(fs, f->parent, file, types);
+        if (selected == file)
+            return false;
 
-    return true;
-};
-
-static void update_child_components(const component_access& ids,
-                                    component_editor::tab&  tab) noexcept
-{
-    auto& vec = tab.uniq_component_children;
-    vec.clear();
-
-    if (not ids.exists(tab.id))
-        return;
-
-    const auto& compo = ids.components[tab.id];
-
-    switch (compo.type) {
-    case component_type::generic:
-        for (const auto& c :
-             ids.generic_components.get(compo.id.generic_id).children)
-            if (c.type == child_type::component)
-                if (not push_back_if_not_find(vec, c.id.compo_id))
-                    break;
-        break;
-
-    case component_type::grid:
-        for (const auto& use : ids.grid_components.get(compo.id.grid_id).uses())
-            if (not push_back_if_not_find(vec, use.id))
-                break;
-        break;
-
-    case component_type::graph: {
-        const auto& g = graph_or_empty(
-          ids, ids.graph_components.get(compo.id.graph_id));
-        for (const auto& use : g.component_uses)
-            if (not push_back_if_not_find(vec, use.id))
-                break;
-    } break;
-
-    default:
-        break;
-    }
-
-    std::ranges::sort(vec);
+        file = selected;
+        return true;
+    });
 }
 
-static auto combobox_port_id(const auto* label,
-                             const auto& compo_x_or_y,
-                             auto        p_id) noexcept -> port_id
+static bool edit_source(application&                         app,
+                        component_editor::tab&               tab,
+                        const external_source_definition::id id) noexcept
 {
-    const char* preview = compo_x_or_y.exists(p_id)
-                            ? compo_x_or_y.template get<port_str>(p_id).c_str()
-                            : "-";
-
-    if (ImGui::BeginCombo(label, preview)) {
-        if (ImGui::Selectable("-", is_undefined(p_id))) {
-            p_id = undefined<port_id>();
-        }
-
-        for (const auto id : compo_x_or_y) {
-            ImGui::PushID(ordinal(id));
-            if (ImGui::Selectable(
-                  compo_x_or_y.template get<port_str>(id).c_str(),
-                  id == p_id)) {
-                p_id = id;
-            }
-            ImGui::PopID();
-        }
-        ImGui::EndCombo();
-    }
-
-    return p_id;
-}
-
-static auto combobox_component_id(const component_access&     ids,
-                                  const char*                 label,
-                                  const vector<component_id>& component_list,
-                                  component_id                c_id,
-                                  port_id                     p_id) noexcept
-  -> std::pair<component_id, port_id>
-{
-    const char* preview = ids.exists(c_id) ? ids.components[c_id].name.c_str()
-                                           : "-";
-
-    if (ImGui::BeginCombo(label, preview)) {
-        if (ImGui::Selectable("-", is_undefined(c_id))) {
-            c_id = undefined<component_id>();
-            p_id = undefined<port_id>();
-        }
-
-        for (const auto id : component_list) {
-            if (ids.exists(id)) {
-                ImGui::PushID(ordinal(id));
-                if (ImGui::Selectable(ids.components[id].name.c_str(),
-                                      id == c_id)) {
-                    c_id = id;
-                    p_id = undefined<port_id>();
-                }
-                ImGui::PopID();
-            }
-        }
-
-        ImGui::EndCombo();
-    }
-
-    return std::make_pair(c_id, p_id);
-}
-
-static auto combobox_component_port_id_empty(const auto* label) noexcept
-  -> port_id
-{
-    ImGui::BeginDisabled();
-    if (ImGui::BeginCombo(label, "-"))
-        ImGui::EndCombo();
-    ImGui::EndDisabled();
-
-    return undefined<port_id>();
-}
-
-static auto combobox_component_port_id(const auto* label,
-                                       const auto& compo_x_or_y,
-                                       auto        p_id) noexcept -> port_id
-{
-    const char* preview = compo_x_or_y.exists(p_id)
-                            ? compo_x_or_y.template get<port_str>(p_id).c_str()
-                            : "-";
-
-    if (ImGui::BeginCombo(label, preview)) {
-        if (ImGui::Selectable("-", is_undefined(p_id))) {
-            p_id = undefined<port_id>();
-        }
-
-        for (const auto id : compo_x_or_y) {
-            ImGui::PushID(ordinal(id));
-            if (ImGui::Selectable(
-                  compo_x_or_y.template get<port_str>(id).c_str(),
-                  id == p_id)) {
-                p_id = id;
-            }
-            ImGui::PopID();
-        }
-
-        ImGui::EndCombo();
-    }
-
-    return p_id;
-}
-
-template<typename PortGetter>
-static bool show_connection_pack(const component_access&  ids,
-                                 component_editor::tab&   tab,
-                                 vector<connection_pack>& pack,
-                                 PortGetter&& port_getter_fn) noexcept
-{
-    auto& port_x_or_y = port_getter_fn(tab.compo);
-    auto  it          = pack.begin();
-    auto  push_id     = 0;
-    auto  u           = 0;
-
-    while (it != pack.end()) {
-        const bool by_name = is_undefined(it->child_component);
-
-        if (not port_x_or_y.exists(it->parent_port) or
-            (by_name and it->child_port_name.empty()) or
-            (not by_name and
-             (not ids.exists(it->child_component) or
-              not port_getter_fn(ids.components[it->child_component])
-                    .exists(it->child_port)))) {
-            it = pack.erase(it);
-            ++u;
-        } else {
-            auto to_del = false;
-
-            ImGui::PushID(push_id++);
-            if (ImGui::Button("-"))
-                to_del = true;
-            ImGui::SameLine();
-            if (by_name) {
-                ImGui::TextFormat(
-                  "{} to the port {} of every child",
-                  port_x_or_y.template get<port_str>(it->parent_port).sv(),
-                  it->child_port_name.sv());
-            } else {
-                const auto& child = ids.components[it->child_component];
-                ImGui::TextFormat(
-                  "{} to component {} port {}",
-                  port_x_or_y.template get<port_str>(it->parent_port).sv(),
-                  child.name.sv(),
-                  port_getter_fn(child)
-                    .template get<port_str>(it->child_port)
-                    .sv());
-            }
-
-            if (to_del) {
-                it = pack.erase(it);
-                ++u;
-            } else
-                ++it;
-            ImGui::PopID();
-        }
-    }
-
-    return u > 0;
-}
-
-static auto get_source_element(component&                     compo,
-                               external_source_definition::id id) noexcept
-  -> external_source_definition::source_element&
-{
-    fatal::ensure(compo.srcs.data.exists(id));
-
-    return compo.srcs.data
-      .get<external_source_definition::source_element>()[id];
-}
-
-static auto get_name(component&                     compo,
-                     external_source_definition::id id) noexcept -> name_str&
-{
-    return compo.srcs.data.get<name_str>()[id];
-}
-
-static auto get_cst_source(component&                     compo,
-                           external_source_definition::id id) noexcept
-  -> external_source_definition::constant_source&
-{
-    auto& elems = compo.srcs.data
-                    .get<external_source_definition::source_element>(id);
-    fatal::ensure(elems.type == source_type::constant);
-
-    return elems.cst;
-}
-
-static auto get_bin_source(component&                     compo,
-                           external_source_definition::id id) noexcept
-  -> external_source_definition::binary_source&
-{
-    auto& elems = compo.srcs.data
-                    .get<external_source_definition::source_element>(id);
-    fatal::ensure(elems.type == source_type::binary_file);
-
-    return elems.bin;
-}
-
-static auto get_txt_source(component&                     compo,
-                           external_source_definition::id id) noexcept
-  -> external_source_definition::text_source&
-{
-    auto& elems = compo.srcs.data
-                    .get<external_source_definition::source_element>(id);
-    fatal::ensure(elems.type == source_type::text_file);
-
-    return elems.txt;
-}
-
-static auto get_rnd_source(component&                     compo,
-                           external_source_definition::id id) noexcept
-  -> external_source_definition::random_source&
-{
-    auto& elems = compo.srcs.data
-                    .get<external_source_definition::source_element>(id);
-    fatal::ensure(elems.type == source_type::random);
-
-    return elems.rnd;
-}
-
-static bool display_constant_source(
-  component_editor::tab&               tab,
-  const external_source_definition::id id) noexcept
-{
-    auto& name = get_name(tab.compo, id);
-    auto& cst  = get_cst_source(tab.compo, id);
-
-    auto u = 0;
-
-    if (ImGui::TreeNodeEx(
-          format_n<32>("{}##{}", name.sv(), ordinal(id)).c_str(),
-          ImGuiTreeNodeFlags_SpanLabelWidth)) {
-        ImGui::SameLine();
-
-        if (ImGui::SmallButton("x")) {
-            tab.compo.srcs.data.free(id);
-            ++u;
-        } else {
-            name_str new_name = name;
-            if (ImGui::InputFilteredString("name", new_name)) {
-                if (new_name != name) {
-                    name = new_name;
-                    ++u;
-                }
-            }
-
-            auto new_size = [&]() {
-                auto size = static_cast<int>(cst.data.size());
-                if (ImGui::InputInt("length", &size)) {
-                    sz new_size = size <= 1         ? 1u
-                                  : size > INT8_MAX ? INT8_MAX
-                                                    : size;
-
-                    if (new_size != cst.data.size()) {
-                        cst.data.resize(new_size, 0.0);
-                        ++u;
-                    }
-                }
-                return cst.data.size();
-            }();
-
-            if (new_size) {
-                const auto columns_sz = 3 < cst.data.size() ? 3
-                                                            : cst.data.size();
-                const auto rows_sz = (cst.data.size() / columns_sz) +
-                                     ((cst.data.size() % columns_sz) > 0 ? 1
-                                                                         : 0);
-
-                const auto columns = static_cast<int>(columns_sz);
-                const auto rows    = static_cast<int>(rows_sz);
-
-                if (ImGui::BeginChild(
-                      "##zone",
-                      ImVec2(ImGui::GetContentRegionAvail().x,
-                             ImGui::GetFrameHeightWithSpacing() * rows))) {
-                    if (ImGui::BeginTable("Values", columns)) {
-                        for (int j = 0; j < columns; ++j)
-                            ImGui::TableSetupColumn(
-                              "", ImGuiTableColumnFlags_WidthFixed,
-                              (ImGui::GetContentRegionAvail().x -
-                               (2 * ImGui::GetStyle().ItemSpacing.x)) /
-                                3.f);
-
-                        int i = 0;
-                        int j = 0;
-
-                        ImGui::TableNextRow();
-                        for (sz elem = 0; elem < new_size; ++elem) {
-                            ImGui::TableSetColumnIndex(j);
-                            ImGui::PushID(i * columns + j);
-                            ImGui::PushItemWidth(-1);
-                            if (ImGui::InputDouble("",
-                                                   &cst.data[i * columns + j]))
-                                ++u;
-                            ImGui::PopItemWidth();
-                            ImGui::PopID();
-
-                            ++j;
-                            if (j == columns) {
-                                j = 0;
-                                ImGui::TableNextRow();
-                                ++i;
-                            }
-                        }
-
-                        ImGui::EndTable();
-                    }
-                }
-                ImGui::EndChild();
-            }
-        }
-
-        ImGui::TreePop();
-    }
-
-    return u > 0;
-}
-
-static bool display_binary_source(
-  application&                         app,
-  component_editor::tab&               tab,
-  const external_source_definition::id id) noexcept
-{
-    auto& name = get_name(tab.compo, id);
-    auto& bin  = get_bin_source(tab.compo, id);
-
-    auto u = 0;
-
-    if (ImGui::TreeNodeEx(
-          format_n<32>("{}##{}", name.sv(), ordinal(id)).c_str(),
-          ImGuiTreeNodeFlags_SpanLabelWidth)) {
-        ImGui::SameLine();
-
-        if (ImGui::SmallButton("x")) {
-            tab.compo.srcs.data.free(id);
-            ++u;
-        } else {
-            name_str new_name = name;
-            if (ImGui::InputFilteredString("name", new_name)) {
-                if (new_name != name) {
-                    name = new_name;
-                    ++u;
-                }
-            }
-
-            u += app.mod.read([&](const auto& fs, const auto&) noexcept -> int {
-                if (const auto* f = fs.file_paths.try_to_get(tab.file.file)) {
-                    if (fs.dir_paths.try_to_get(f->parent)) {
-                        const auto old = bin.file;
-                        bin.file       = show_data_file_input(
-                          fs, f->parent, bin.file,
-                          { file_type::binary_file, file_type::real_file });
-
-                        return old != bin.file;
-                    }
-                }
-
-                bin.file = undefined<file_path_id>();
-                return bin.file != undefined<file_path_id>();
-            });
-        }
-
-        ImGui::TreePop();
-    }
-
-    return u > 0;
-}
-
-static bool display_text_source(
-  application&                         app,
-  component_editor::tab&               tab,
-  const external_source_definition::id id) noexcept
-{
-    auto& name = get_name(tab.compo, id);
-    auto& txt  = get_txt_source(tab.compo, id);
-
-    auto u = 0;
-
-    if (ImGui::TreeNodeEx(
-          format_n<32>("{}##{}", name.sv(), ordinal(id)).c_str(),
-          ImGuiTreeNodeFlags_SpanLabelWidth)) {
-        ImGui::SameLine();
-
-        if (ImGui::SmallButton("x")) {
-            tab.compo.srcs.data.free(id);
-            ++u;
-        } else {
-            name_str new_name = name;
-            if (ImGui::InputFilteredString("name", new_name)) {
-                if (name != new_name) {
-                    name = new_name;
-                    ++u;
-                }
-            }
-
-            u += app.mod.read([&](const auto& fs, const auto&) noexcept -> int {
-                if (const auto* f = fs.file_paths.try_to_get(tab.file.file)) {
-                    if (fs.dir_paths.try_to_get(f->parent)) {
-                        const auto old = txt.file;
-                        txt.file       = show_data_file_input(fs, f->parent,
-                                                              txt.file);
-
-                        return old != txt.file;
-                    }
-                }
-
-                txt.file = undefined<file_path_id>();
-                return txt.file != undefined<file_path_id>();
-            });
-        }
-
-        ImGui::TreePop();
-    }
-
-    return u > 0;
-}
-
-static bool display_random_source(
-  component_editor::tab&               tab,
-  const external_source_definition::id id) noexcept
-{
-    auto& name = get_name(tab.compo, id);
-    auto& rnd  = get_rnd_source(tab.compo, id);
-
-    auto u = 0;
-
-    if (ImGui::TreeNodeEx(
-          format_n<32>("{}##{}", name.sv(), ordinal(id)).c_str(),
-          ImGuiTreeNodeFlags_SpanLabelWidth)) {
-        ImGui::SameLine();
-
-        if (ImGui::SmallButton("x")) {
-            tab.compo.srcs.data.free(id);
-            ++u;
-        } else {
-            name_str new_name = name;
-            if (ImGui::InputFilteredString("name", new_name)) {
-                if (name != new_name) {
-                    name = new_name;
-                    ++u;
-                }
-            }
-            u += show_random_distribution_input(rnd);
-        }
-
-        ImGui::TreePop();
-    }
-
-    return u > 0;
-}
-
-static component_editor_result display_external_source(
-  application&           app,
-  component_editor::tab& tab) noexcept
-{
-    const auto do_nothing = component_editor_result{};
-    const auto do_srcs    = component_editor_result{
-        component_editor_result_type::do_store_external_source
-    };
-
-    auto u = 0;
-
-    if (ImGui::TreeNodeEx("Sources", ImGuiTreeNodeFlags_DefaultOpen)) {
-        if (tab.compo.srcs.data.empty())
-            ImGui::TextUnformatted("No source defined");
-
-        for (const auto id : tab.compo.srcs.data) {
-            switch (get_source_element(tab.compo, id).type) {
-            case source_type::constant:
-                u += display_constant_source(tab, id);
-                break;
-
-            case source_type::binary_file:
-                u += display_binary_source(app, tab, id);
-                break;
-
-            case source_type::text_file:
-                u += display_text_source(app, tab, id);
-                break;
-
-            case source_type::random:
-                u += display_random_source(tab, id);
-                break;
-            }
-        }
-
-        ImGui::TreePop();
-    }
-
-    return u > 0 ? do_srcs : do_nothing;
-}
-
-static port_id show_input_port(component& gcompo, port_id g_port_id) noexcept
-{
-    const auto* c_str = gcompo.x.exists(g_port_id)
-                          ? gcompo.x.get<port_str>(g_port_id).c_str()
-                          : "-";
-
-    if (ImGui::BeginCombo("Input ports", c_str)) {
-        if (ImGui::Selectable("-", is_undefined(g_port_id))) {
-            g_port_id = undefined<port_id>();
-        }
-
-        const auto& names = gcompo.x.get<port_str>();
-        for (const auto id : gcompo.x) {
-            const auto idx = get_index(id);
-            ImGui::PushID(idx);
-            if (ImGui::Selectable(names[idx].c_str(), g_port_id == id))
-                g_port_id = id;
-            ImGui::PopID();
-        }
-
-        ImGui::EndCombo();
-    }
-
-    return g_port_id;
-}
-
-static port_id show_output_port(component& gcompo, port_id g_port_id) noexcept
-{
-    const auto* c_str = gcompo.y.exists(g_port_id)
-                          ? gcompo.y.get<port_str>(g_port_id).c_str()
-                          : "-";
-
-    if (ImGui::BeginCombo("Output ports", c_str)) {
-        if (ImGui::Selectable("-", is_undefined(g_port_id))) {
-            g_port_id = undefined<port_id>();
-        }
-
-        const auto& names = gcompo.y.get<port_str>();
-        for (const auto id : gcompo.y) {
-            const auto idx = get_index(id);
-            ImGui::PushID(idx);
-            if (ImGui::Selectable(names[idx].c_str(), g_port_id == id))
-                g_port_id = id;
-            ImGui::PopID();
-        }
-
-        ImGui::EndCombo();
-    }
-
-    return g_port_id;
-}
-
-static child_id show_node_selection(ImGuiTextFilter&   filter,
-                                    generic_component& g,
-                                    child_id           selected) noexcept
-{
-    const auto* label = g.children.try_to_get(selected)
-                          ? g.children_names[get_index(selected)].c_str()
-                          : "-";
-
-    if (ImGui::BeginCombo("Child", label)) {
-        if (ImGui::IsWindowAppearing()) {
-            ImGui::SetKeyboardFocusHere();
-            filter.Clear();
-            selected = undefined<child_id>();
-        }
-
-        ImGui::SetNextItemShortcut(ImGuiMod_Ctrl | ImGuiKey_F);
-        filter.Draw("##Filter", -FLT_MIN);
-
-        if (ImGui::Selectable("-", is_undefined(selected))) {
-            selected = undefined<child_id>();
-        }
-
-        for (const auto& elem : g.children) {
-            const auto id  = g.children.get_id(elem);
-            const auto idx = get_index(id);
-            ImGui::PushID(idx);
-
-            if (not g.children_names[idx].empty()) {
-                const auto* name = g.children_names[idx].c_str();
-
-                if (filter.PassFilter(name)) {
-                    ImGui::PushID(idx);
-                    if (ImGui::Selectable(name, selected == id)) {
-                        selected = id;
-                    }
-                    ImGui::PopID();
-                }
-            }
-
-            ImGui::PopID();
-        }
-
-        ImGui::EndCombo();
-    }
-
-    return selected;
-}
-
-static graph_node_id show_node_selection(ImGuiTextFilter& filter,
-                                         const graph&     g,
-                                         graph_node_id    selected) noexcept
-{
-    const auto label = label_str{ g.nodes.exists(selected)
-                                    ? g.node_names[get_index(selected)]
-                                    : std::string_view{ "-" } };
-
-    if (ImGui::BeginCombo("Node", label.c_str())) {
-        if (ImGui::IsWindowAppearing()) {
-            ImGui::SetKeyboardFocusHere();
-            filter.Clear();
-            selected = undefined<graph_node_id>();
-        }
-
-        ImGui::SetNextItemShortcut(ImGuiMod_Ctrl | ImGuiKey_F);
-        filter.Draw("##Filter", -FLT_MIN);
-
-        if (ImGui::Selectable("-", is_undefined(selected))) {
-            selected = undefined<graph_node_id>();
-        }
-
-        for (const auto id : g.nodes) {
-            const auto idx = get_index(id);
-            ImGui::PushID(idx);
-
-            if (not g.node_names[idx].empty()) {
-                const auto temp = label_str{ g.node_names[idx] };
-
-                if (filter.PassFilter(temp.c_str())) {
-                    ImGui::PushID(idx);
-                    if (ImGui::Selectable(temp.c_str(), selected == id)) {
-                        selected = id;
-                    }
-                    ImGui::PopID();
-                }
-            }
-
-            ImGui::PopID();
-        }
-        ImGui::EndCombo();
-    }
-
-    return selected;
-}
-
-static bool show_input_connections_new(const component_access& ids,
-                                       component_editor::tab&  tab,
-                                       grid_component&         grid) noexcept
-{
-    auto& con = tab.input_grid_con;
-    auto  u   = 0;
-
-    con.x = show_input_port(tab.compo, con.x);
-
-    if (is_defined(con.x)) {
-        int v[2] = { con.row, con.col };
-
-        if (ImGui::SliderInt("Row", &v[0], 0, grid.row())) {
-            if (v[0] < 0)
-                v[0] = 0;
-            else if (v[0] >= grid.row())
-                v[0] = grid.row() - 1;
-        }
-
-        if (ImGui::SliderInt("Column", &v[1], 0, grid.column())) {
-            if (v[1] < 0)
-                v[1] = 0;
-            else if (v[1] >= grid.column())
-                v[1] = grid.column() - 1;
-        }
-
-        if (v[0] != con.row or v[1] != con.col) {
-            con.row = v[0];
-            con.col = v[1];
-            con.id  = undefined<port_id>();
-        }
-
-        if (grid.is_coord_valid(v[0], v[1])) {
-            const auto pos   = grid.pos(con.row, con.col);
-            const auto ch_id = grid.children()[pos];
-
-            if (ids.exists(ch_id)) {
-                auto&      ch    = ids.components[ch_id];
-                const auto label = port_str{ ch.x.exists(con.id)
-                                               ? ch.x.get<port_str>(con.id).sv()
-                                               : std::string_view("-") };
-
-                if (ImGui::BeginCombo("Port", label.c_str())) {
-                    if (ImGui::Selectable("-", is_undefined(con.id))) {
-                        con.id = undefined<port_id>();
-                    }
-
-                    for (const auto id : ch.x) {
-                        ImGui::PushID(get_index(id));
-                        if (ImGui::Selectable(ch.x.get<port_str>(id).c_str(),
-                                              con.id == id)) {
-                            con.id = id;
-                        }
-                        ImGui::PopID();
-                    }
-
-                    ImGui::EndCombo();
-                }
-            }
-
-            if (is_defined(con.x) and is_defined(con.id)) {
-                if (auto ret = grid.connect_input(con.x, con.row, con.col,
-                                                  con.id);
-                    not ret) {
-                    log(
-                      log_level::error,
-                      [](auto& m, auto ec) {
-                          if (ec == error_code(
-                                      modeling_errc::
-                                        grid_input_connection_container_full))
-                              m = "modeling: fail to add input connection - "
-                                  "Not enough memory to allocate more input "
-                                  "connection.";
-                          else
-                              m = "modeling: fail to add input connection.";
-                      },
-                      ret.error());
-                } else {
-                    ++u;
-                }
-            }
-        }
-    }
-
-    return u > 0;
-}
-
-static bool show_output_connections_new(const component_access& ids,
-                                        component_editor::tab&  tab,
-                                        grid_component&         grid) noexcept
-{
-    auto& con = tab.output_grid_con;
-    auto  u   = 0;
-
-    con.y = show_output_port(tab.compo, con.y);
-
-    if (is_defined(con.y)) {
-        int v[2] = { con.row, con.col };
-
-        if (ImGui::SliderInt("Row", &v[0], 0, grid.row())) {
-            if (v[0] < 0)
-                v[0] = 0;
-            else if (v[0] >= grid.row())
-                v[0] = grid.row() - 1;
-        }
-
-        if (ImGui::SliderInt("Column", &v[1], 0, grid.column())) {
-            if (v[1] < 0)
-                v[1] = 0;
-            else if (v[1] >= grid.column())
-                v[1] = grid.column() - 1;
-        }
-
-        if (v[0] != con.row or v[1] != con.col) {
-            con.row = v[0];
-            con.col = v[1];
-            con.id  = undefined<port_id>();
-        }
-
-        if (grid.is_coord_valid(v[0], v[1])) {
-            const auto pos   = grid.pos(con.row, con.col);
-            const auto ch_id = grid.children()[pos];
-
-            if (ids.exists(ch_id)) {
-                auto&      ch    = ids.components[ch_id];
-                const auto label = port_str{ ch.y.exists(con.id)
-                                               ? ch.y.get<port_str>(con.id).sv()
-                                               : std::string_view("-") };
-
-                if (ImGui::BeginCombo("Port", label.c_str())) {
-                    if (ImGui::Selectable("-", is_undefined(con.id))) {
-                        con.id = undefined<port_id>();
-                    }
-
-                    for (const auto id : ch.y) {
-                        ImGui::PushID(get_index(id));
-                        if (ImGui::Selectable(ch.y.get<port_str>(id).c_str(),
-                                              con.id == id)) {
-                            con.id = id;
-                        }
-                        ImGui::PopID();
-                    }
-
-                    ImGui::EndCombo();
-                }
-            }
-
-            if (is_defined(con.y) and is_defined(con.id)) {
-                if (auto ret = grid.connect_output(con.y, con.row, con.col,
-                                                   con.id);
-                    not ret) {
-                    log(
-                      log_level::error,
-                      [](auto& m, auto ec) {
-                          if (ec == error_code(
-                                      modeling_errc::
-                                        grid_output_connection_container_full))
-                              m = "modeling: fail to add output connection - "
-                                  "Not enough memory to allocate more output "
-                                  "connection.";
-                          else
-                              m = "modeling: fail to add output connection.";
-                      },
-                      ret.error());
-                } else {
-                    ++u;
-                }
-            }
-        }
-    }
-
-    return u > 0;
-}
-
-struct connection_pack_info {
-    port_id            g_port_id;
-    child_id           selected;
-    port_id            p_selected;
-    int                pp_selected;
-    generic_component& g;
-};
-
-static bool connect_input(const port_id      g_port_id,
-                          const child_id     selected,
-                          const port_id      p_selected,
-                          const int          pp_selected,
-                          generic_component& g) noexcept;
-
-static bool connect_output(const port_id      g_port_id,
-                           const child_id     selected,
-                           const port_id      p_selected,
-                           int                pp_selected,
-                           generic_component& g) noexcept;
-
-static bool show_input_connections_new(const component_access& ids,
-                                       component_editor::tab&  tab,
-                                       generic_component&      g) noexcept
-{
-    auto& con    = tab.input_gen_con;
-    auto  temp   = label_str{};
-    auto  filter = ImGuiTextFilter{};
-    auto  u      = 0;
-
-    con.x = show_input_port(tab.compo, con.x);
-
-    if (is_defined(con.x)) {
-        const auto new_selected = show_node_selection(filter, g, con.dst);
-        if (new_selected != con.dst) {
-            con.dst = new_selected;
-            con.port.clear();
-        }
-
-        if (auto* ch = g.children.try_to_get(con.dst)) {
-            if (ch->type == child_type::component) {
-                if (ids.exists(ch->id.compo_id)) {
-                    auto& sel_compo = ids.components[ch->id.compo_id];
-
-                    temp = sel_compo.x.exists(con.port.compo)
-                             ? sel_compo.x.get<port_str>(con.port.compo).sv()
-                             : "-";
-
-                    if (ImGui::BeginCombo("Port", temp.c_str())) {
-                        if (ImGui::Selectable("-",
-                                              is_undefined(con.port.compo))) {
-                            con.port.clear();
-                        }
-
-                        for (const auto id : sel_compo.x) {
-                            ImGui::PushID(get_index(id));
-                            if (ImGui::Selectable(
-                                  sel_compo.x.get<port_str>(id).c_str(),
-                                  con.port.compo == id)) {
-                                con.port.compo = id;
-                            }
-                            ImGui::PopID();
-                        }
-
-                        ImGui::EndCombo();
-                    }
-                }
-            } else {
-                const auto dyn_type = ch->id.mdl_type;
-                const auto dyn_port = get_input_port_names(dyn_type);
-                const auto dyn_size = static_cast<int>(dyn_port.size());
-
-                if (dyn_size > 0) {
-                    temp = 0 <= con.port.model and con.port.model < dyn_size
-                             ? dyn_port[con.port.model]
-                             : "-";
-
-                    if (ImGui::BeginCombo("Port", temp.c_str())) {
-                        if (ImGui::Selectable("-", con.port.model == -1)) {
-                            con.port.clear();
-                        }
-
-                        for (auto i = 0, e = (int)dyn_port.size(); i < e; ++i) {
-                            ImGui::PushID(i);
-                            name_str name(dyn_port[i]);
-                            if (ImGui::Selectable(name.c_str(),
-                                                  con.port.model == i)) {
-                                con.port.model = i;
-                            }
-                            ImGui::PopID();
-                        }
-
-                        ImGui::EndCombo();
-                    }
-                }
-            }
-        }
-
-        if (is_defined(con.x) and is_defined(con.dst) and
-            (is_defined(con.port.compo) or con.port.model >= 0)) {
-            if (connect_input(con.x, con.dst, con.port.compo, con.port.model,
-                              g)) {
-                con.clear();
-                ++u;
-            }
-        }
-    } else {
-        con.clear();
-    }
-
-    return u > 0;
-}
-
-static bool connect_input(const port_id      g_port_id,
-                          const child_id     selected,
-                          const port_id      p_selected,
-                          const int          pp_selected,
-                          generic_component& g) noexcept
-{
-    const auto& child = g.children.get(selected);
-    const auto  ret   = (child.type == child_type::component)
-                          ? g.connect_input(
-                              g_port_id, g.children.get(selected),
-                              connection::port{ .compo = p_selected })
-                          : g.connect_input(
-                              g_port_id, child,
-                              connection::port{ .model = pp_selected });
-
-    if (not ret) {
-        log(
-          log_level::error,
-          [](auto& m, auto ec) {
-              if (ec ==
-                  error_code(
-                    modeling_errc::generic_input_connection_already_exists))
-                  m = "modeling: fail to add input connection - Input "
-                      "connection already exists.";
-              else if (ec ==
-                       error_code(modeling_errc::
-                                    generic_input_connection_container_full))
-                  m = "modeling: fail to add input connection - Not "
-                      "enough memory to allocate more input connection.";
-              else
-                  m = "modeling: fail to add input connection.";
-          },
-          ret.error());
-
-        return false;
-    }
-
-    return true;
-}
-
-static bool show_output_connections_new(const component_access& ids,
-                                        component_editor::tab&  tab,
-                                        generic_component&      g) noexcept
-{
-    auto& con    = tab.output_gen_con;
-    auto  filter = ImGuiTextFilter{};
-    auto  temp   = label_str{};
-    auto  u      = 0;
-
-    con.y = show_output_port(tab.compo, con.y);
-
-    if (is_defined(con.y)) {
-        const auto new_selected = show_node_selection(filter, g, con.src);
-        if (new_selected != con.src) {
-            con.src = new_selected;
-            con.port.clear();
-        }
-
-        if (auto* ch = g.children.try_to_get(con.src)) {
-            if (ch->type == child_type::component) {
-                if (ids.exists(ch->id.compo_id)) {
-                    auto& sel_compo = ids.components[ch->id.compo_id];
-
-                    temp = sel_compo.y.exists(con.port.compo)
-                             ? sel_compo.y.get<port_str>(con.port.compo).sv()
-                             : "-";
-
-                    if (ImGui::BeginCombo("Port", temp.c_str())) {
-                        if (ImGui::Selectable("-",
-                                              is_undefined(con.port.compo))) {
-                            con.port.clear();
-                        }
-
-                        for (const auto id : sel_compo.x) {
-                            ImGui::PushID(get_index(id));
-                            if (ImGui::Selectable(
-                                  sel_compo.y.get<port_str>(id).c_str(),
-                                  con.port.compo == id)) {
-                                con.port.compo = id;
-                            }
-                            ImGui::PopID();
-                        }
-
-                        ImGui::EndCombo();
-                    }
-                }
-            } else {
-                const auto dyn_type = ch->id.mdl_type;
-                const auto dyn_port = get_output_port_names(dyn_type);
-                const auto dyn_size = static_cast<int>(dyn_port.size());
-
-                if (dyn_size > 0) {
-                    temp = 0 <= con.port.model and con.port.model < dyn_size
-                             ? dyn_port[con.port.model]
-                             : "-";
-
-                    if (ImGui::BeginCombo("Port", temp.c_str())) {
-                        if (ImGui::Selectable("-", con.port.model == -1)) {
-                            con.port.clear();
-                        }
-
-                        for (auto i = 0, e = (int)dyn_port.size(); i < e; ++i) {
-                            ImGui::PushID(i);
-                            name_str name(dyn_port[i]);
-                            if (ImGui::Selectable(name.c_str(),
-                                                  con.port.model == i)) {
-                                con.port.model = i;
-                            }
-                            ImGui::PopID();
-                        }
-
-                        ImGui::EndCombo();
-                    }
-                }
-            }
-        }
-
-        if (is_defined(con.y) and is_defined(con.src) and
-            (is_defined(con.port.compo) or con.port.model >= 0)) {
-            if (connect_output(con.y, con.src, con.port.compo, con.port.model,
-                               g)) {
-                con.clear();
-                ++u;
-            }
-        }
-    } else {
-        con.clear();
-    }
-
-    return u > 0;
-}
-
-static bool connect_output(const port_id      g_port_id,
-                           const child_id     selected,
-                           const port_id      p_selected,
-                           int                pp_selected,
-                           generic_component& g) noexcept
-{
-    auto&          child = g.children.get(selected);
-    expected<void> ret;
-
-    if (child.type == child_type::component)
-        ret = g.connect_output(g_port_id, g.children.get(selected),
-                               connection::port{ .compo = p_selected });
-    else
-        ret = g.connect_output(g_port_id, child,
-                               connection::port{ .model = pp_selected });
-
-    if (not ret) {
-        log(
-          log_level::error,
-          [](auto& m, auto ec) {
-              if (ec ==
-                  error_code(
-                    modeling_errc::generic_output_connection_already_exists))
-                  m = "modeling: fail to add output connection - Output "
-                      "connection already exists.";
-              else if (ec ==
-                       error_code(modeling_errc::
-                                    generic_output_connection_container_full))
-                  m = "modeling: fail to add output connection - Not "
-                      "enough memory to allocate more output connection.";
-              else
-                  m = "modeling: fail to add output connection.";
-          },
-          ret.error());
-
-        return false;
-    }
-
-    return true;
-}
-
-static bool show_input_connections_new(const component_access& ids,
-                                       component_editor::tab&  tab,
-                                       graph_component&        graph) noexcept
-{
-    auto& con    = tab.input_graph_con;
-    auto  filter = ImGuiTextFilter{};
-    auto  temp   = label_str{};
-    auto  u      = 0;
-
-    con.x = show_input_port(tab.compo, con.x);
-
-    if (is_defined(con.x)) {
-        const auto new_selected = show_node_selection(
-          filter, graph_or_empty(ids, graph), con.v);
-        if (new_selected != con.v) {
-            con.v  = new_selected;
-            con.id = undefined<port_id>();
-            ++u;
-        }
-    }
-
-    if (is_defined(con.v)) {
-        const auto sel_compo_id = graph_or_empty(ids, graph)
-                                    .node_components[get_index(con.v)];
-        if (ids.exists(sel_compo_id)) {
-            auto& sel_compo = ids.components[sel_compo_id];
-            temp            = sel_compo.x.exists(con.id)
-                                ? sel_compo.x.get<port_str>(con.id).sv()
-                                : "-";
-
-            if (ImGui::BeginCombo("Port", temp.c_str())) {
-                if (ImGui::Selectable("-", is_undefined(con.id))) {
-                    con.id = undefined<port_id>();
-                    ++u;
-                }
-
-                for (const auto id : sel_compo.x) {
-                    ImGui::PushID(get_index(id));
-                    if (ImGui::Selectable(sel_compo.x.get<port_str>(id).c_str(),
-                                          con.id == id)) {
-                        con.id = id;
-                        ++u;
-                    }
-                    ImGui::PopID();
-                }
-
-                ImGui::EndCombo();
-            }
-        }
-
-        if (is_defined(con.x) and is_defined(con.v) and is_defined(con.id)) {
-            if (auto ret = graph.connect_input(con.x, con.v, con.id); not ret) {
-                log(
-                  log_level::error,
-                  [](auto& m, auto ec) {
-                      if (ec ==
-                          error_code(modeling_errc::
-                                       graph_input_connection_already_exists))
-                          m = "modeling: fail to add input connection - Input "
-                              "connection already exists.";
-                      else if (ec == error_code(
-                                       modeling_errc::
-                                         graph_input_connection_container_full))
-                          m = "modeling: fail to add input connection - Not "
-                              "enough memory to allocate more input "
-                              "connection.";
-                      else
-                          m = "modeling: fail to add input connection.";
-                  },
-                  ret.error());
-            } else {
-                ++u;
-            }
-        }
-    }
-
-    return u > 0;
-}
-
-static bool show_output_connections_new(const component_access& ids,
-                                        component_editor::tab&  tab,
-                                        graph_component&        graph) noexcept
-{
-    auto& con    = tab.output_graph_con;
-    auto  filter = ImGuiTextFilter{};
-    auto  temp   = label_str{};
-    auto  u      = 0;
-
-    con.y = show_output_port(tab.compo, con.y);
-
-    if (is_defined(con.y)) {
-        const auto new_selected = show_node_selection(
-          filter, graph_or_empty(ids, graph), con.v);
-        if (new_selected != con.v) {
-            con.v  = new_selected;
-            con.id = undefined<port_id>();
-        }
-    }
-
-    if (is_defined(con.id)) {
-        const auto sel_compo_id = graph_or_empty(ids, graph)
-                                    .node_components[get_index(con.v)];
-
-        if (ids.exists(sel_compo_id)) {
-            auto& sel_compo = ids.components[sel_compo_id];
-            temp            = sel_compo.y.exists(con.id)
-                                ? sel_compo.y.get<port_str>(con.id).sv()
-                                : "-";
-
-            if (ImGui::BeginCombo("Port", temp.c_str())) {
-                if (ImGui::Selectable("-", is_undefined(con.id))) {
-                    con.id = undefined<port_id>();
-                    ++u;
-                }
-
-                for (const auto id : sel_compo.x) {
-                    ImGui::PushID(get_index(id));
-                    if (ImGui::Selectable(sel_compo.y.get<port_str>(id).c_str(),
-                                          con.id == id)) {
-                        con.id = id;
-                        ++u;
-                    }
-                    ImGui::PopID();
-                }
-
-                ImGui::EndCombo();
-            }
-        }
-
-        if (is_defined(con.y) and is_defined(con.v) and is_defined(con.id)) {
-            if (auto ret = graph.connect_output(con.y, con.v, con.id);
-                not ret) {
-                log(
-                  log_level::error,
-                  [](auto& m, auto ec) {
-                      if (ec ==
-                          error_code(modeling_errc::
-                                       graph_output_connection_already_exists))
-                          m = "modeling: fail to add output connection - "
-                              "Output "
-                              "connection already exists.";
-                      else if (ec ==
-                               error_code(
-                                 modeling_errc::
-                                   graph_output_connection_container_full))
-                          m = "modeling: fail to add output connection - Not "
-                              "enough memory to allocate more output "
-                              "connection.";
-                      else
-                          m = "modeling: fail to add output connection.";
-                  },
-                  ret.error());
-            } else {
-                ++u;
-            }
-        }
-    }
-
-    return u > 0;
-}
-
-static bool show_input_connections(const component_access& ids,
-                                   component_editor::tab&  tab,
-                                   generic_component&      g) noexcept
-{
-    auto to_del = input_connection_id{ 0 };
-    auto u      = 0;
-
-    for (auto& con : g.input_connections) {
-        const auto con_id = g.input_connections.get_id(con);
-
-        ImGui::PushID(ordinal(con_id));
-        if (auto* child = g.children.try_to_get(con.dst);
-            child and tab.compo.x.exists(con.x)) {
-
-            if (ImGui::Button("X"))
-                to_del = con_id;
-
-            ImGui::SameLine();
-
-            if (child->type == child_type::component) {
-                if (ids.exists(child->id.compo_id)) {
-                    const auto& sub_compo = ids.components[child->id.compo_id];
-
-                    if (sub_compo.x.exists(con.port.compo)) {
-                        ImGui::TextFormat(
-                          "{} connected to {}:{}",
-                          tab.compo.x.get<port_str>(con.x).sv(),
-                          g.children_names[get_index(con.dst)].sv(),
-                          sub_compo.x.get<port_str>(con.port.compo).sv());
-                    } else
-                        to_del = con_id;
-                } else
-                    to_del = con_id;
-            } else {
-                const auto d_type = child->id.mdl_type;
-                const auto xnames = get_input_port_names(d_type);
-
-                ImGui::TextFormat("{} connected to {}:{}",
-                                  tab.compo.x.get<port_str>(con.x).sv(),
-                                  g.children_names[get_index(con.dst)].sv(),
-                                  xnames[con.port.model]);
-            }
-        } else {
-            to_del = con_id;
-        }
-
-        ImGui::PopID();
-    }
-
-    if (is_defined(to_del)) {
-        g.input_connections.free(to_del);
+    auto& name = tab.compo.srcs.data.get<name_str>(id);
+    auto& elem = tab.compo.srcs.data
+                   .get<external_source_definition::source_element>(id);
+
+    auto u        = 0;
+    auto new_name = name;
+    if (ImGui::InputFilteredString("name", new_name) and new_name != name) {
+        name = new_name;
         ++u;
     }
 
-    u += show_input_connections_new(ids, tab, g);
+    switch (elem.type) {
+    case source_type::constant:
+        u += edit_constant_source(elem.cst);
+        break;
+
+    case source_type::binary_file:
+        u += edit_source_file(app, tab, elem.bin.file,
+                              { file_type::binary_file, file_type::real_file });
+        break;
+
+    case source_type::text_file:
+        u += edit_source_file(app, tab, elem.txt.file,
+                              { file_type::data_file });
+        break;
+
+    case source_type::random:
+        u += show_random_distribution_input(elem.rnd);
+        break;
+    }
 
     return u > 0;
 }
 
-static bool show_output_connections(const component_access& ids,
-                                    component_editor::tab&  tab,
-                                    generic_component&      g) noexcept
+static bool show_new_source_menu(external_source_definition& srcs) noexcept
 {
-    auto to_del = output_connection_id{ 0 };
-    auto u      = 0;
+    auto created = false;
 
-    for (auto& con : g.output_connections) {
-        const auto con_id = g.output_connections.get_id(con);
-        ImGui::PushID(ordinal(con_id));
+    if (ImGui::Button("Add a source"))
+        ImGui::OpenPopup("##new-source");
 
-        if (auto* child = g.children.try_to_get(con.src);
-            child and tab.compo.y.exists(con.y)) {
+    if (ImGui::BeginPopup("##new-source")) {
+        const auto available = srcs.data.can_alloc(1);
 
-            if (ImGui::Button("X"))
-                to_del = con_id;
-            ImGui::SameLine();
+        if (ImGui::MenuItem("Constant", nullptr, false, available)) {
+            srcs.alloc_constant_source();
+            created = true;
+        }
 
-            if (child->type == child_type::component) {
-                if (ids.exists(child->id.compo_id)) {
-                    const auto& sub_compo = ids.components[child->id.compo_id];
+        if (ImGui::MenuItem("Binary file", nullptr, false, available)) {
+            srcs.alloc_binary_source();
+            created = true;
+        }
 
-                    if (sub_compo.x.exists(con.port.compo)) {
-                        ImGui::TextFormat(
-                          "{} connected to component {}:{}",
-                          tab.compo.x.get<port_str>(con.y).sv(),
-                          g.children_names[get_index(con.src)].sv(),
-                          sub_compo.y.get<port_str>(con.port.compo).sv());
-                    } else
-                        to_del = con_id;
-                } else
-                    to_del = con_id;
-            } else {
-                const auto d_type = child->id.mdl_type;
-                const auto ynames = get_output_port_names(d_type);
+        if (ImGui::MenuItem("Text file", nullptr, false, available)) {
+            srcs.alloc_text_source();
+            created = true;
+        }
 
-                ImGui::TextFormat("{} connected to {}:{}",
-                                  tab.compo.y.get<port_str>(con.y).sv(),
-                                  g.children_names[get_index(con.src)].sv(),
-                                  ynames[con.port.model]);
-            }
-        } else
-            to_del = con_id;
+        if (ImGui::MenuItem("Random", nullptr, false, available)) {
+            srcs.alloc_random_source();
+            created = true;
+        }
 
-        ImGui::PopID();
+        ImGui::EndPopup();
     }
 
-    if (is_defined(to_del)) {
-        g.output_connections.free(to_del);
-        ++u;
-    }
-
-    u += show_output_connections_new(ids, tab, g);
-
-    return u > 0;
+    return created;
 }
 
-static bool show_input_connections(const component_access& ids,
-                                   component_editor::tab&  tab,
-                                   grid_component&         g) noexcept
+static bool show_sources(application& app, component_editor::tab& tab) noexcept
 {
-    auto to_del = input_connection_id{ 0 };
-    auto u      = 0;
+    auto& srcs    = tab.compo.srcs;
+    auto  to_del  = undefined<external_source_definition::id>();
+    auto  changed = false;
 
-    for (auto& con : g.input_connections) {
-        const auto con_id = g.input_connections.get_id(con);
-        ImGui::PushID(ordinal(con_id));
+    for (const auto id : srcs.data) {
+        ImGui::PushID(get_index(id));
 
-        if (ImGui::Button("X"))
-            to_del = con_id;
-        ImGui::SameLine();
-
-        if (g.is_coord_valid(con.row, con.col)) {
-            const auto pos          = g.pos(con.row, con.col);
-            auto       sub_compo_id = g.children()[pos];
-
-            if (ids.exists(sub_compo_id)) {
-                auto& sub_compo = ids.components[sub_compo_id];
-                if (sub_compo.x.exists(con.id)) {
-                    ImGui::SetNextItemAllowOverlap();
-
-                    ImGui::TextFormat("{} connected to node {}x{} port {}\n",
-                                      tab.compo.x.get<port_str>(con.x).sv(),
-                                      con.row, con.col,
-                                      sub_compo.x.get<port_str>(con.id).sv());
-                } else
-                    to_del = con_id;
-            } else
-                to_del = con_id;
-        } else
-            to_del = con_id;
-
-        ImGui::PopID();
-    }
-
-    if (is_defined(to_del)) {
-        g.input_connections.free(to_del);
-        ++u;
-    }
-
-    u += show_input_connections_new(ids, tab, g);
-
-    return u > 0;
-}
-
-static bool show_output_connections(const component_access& ids,
-                                    component_editor::tab&  tab,
-                                    grid_component&         g) noexcept
-{
-    auto to_del = output_connection_id{ 0 };
-    auto u      = 0;
-
-    for (auto& con : g.output_connections) {
-        const auto con_id = g.output_connections.get_id(con);
-        ImGui::PushID(ordinal(con_id));
-
-        ImGui::SameLine();
-        if (ImGui::Button("X"))
-            to_del = con_id;
-
-        if (g.is_coord_valid(con.row, con.col)) {
-            const auto pos          = g.pos(con.row, con.col);
-            auto       sub_compo_id = g.children()[pos];
-
-            if (ids.exists(sub_compo_id)) {
-                auto& sub_compo = ids.components[sub_compo_id];
-
-                if (sub_compo.y.exists(con.id)) {
-                    ImGui::SetNextItemAllowOverlap();
-
-                    ImGui::TextFormat("{} connected to node {}x{} port {}\n",
-                                      tab.compo.y.get<port_str>(con.y).sv(),
-                                      con.row, con.col,
-                                      sub_compo.y.get<port_str>(con.id).sv());
-                } else
-                    to_del = con_id;
-            } else
-                to_del = con_id;
-        } else
-            to_del = con_id;
-
-        ImGui::PopID();
-    }
-
-    if (is_defined(to_del)) {
-        g.output_connections.free(to_del);
-        ++u;
-    }
-
-    u += show_output_connections_new(ids, tab, g);
-
-    return u > 0;
-}
-
-static bool show_input_connections(const component_access& ids,
-                                   component_editor::tab&  tab,
-                                   graph_component&        g) noexcept
-{
-    auto to_del = input_connection_id{ 0 };
-    auto u      = 0;
-
-    for (auto& con : g.input_connections) {
-        const auto con_id = g.input_connections.get_id(con);
-        ImGui::PushID(ordinal(con_id));
-
-        if (ImGui::Button("X"))
-            to_del = con_id;
-        ImGui::SameLine();
-
-        if (graph_or_empty(ids, g).nodes.exists(con.v)) {
-            auto sub_compo_id = graph_or_empty(ids, g)
-                                  .node_components[get_index(con.v)];
-            if (ids.exists(sub_compo_id)) {
-                auto& sub_compo = ids.components[sub_compo_id];
-
-                if (sub_compo.x.exists(con.id) and tab.compo.x.exists(con.x)) {
-                    ImGui::SetNextItemAllowOverlap();
-
-                    ImGui::TextFormat(
-                      "{} connected to node {} port "
-                      "{}\n",
-                      tab.compo.x.get<port_str>(con.x).sv(),
-                      graph_or_empty(ids, g).node_names[get_index(con.v)],
-                      sub_compo.x.get<port_str>(con.id).sv());
-                } else
-                    to_del = con_id;
-            } else
-                to_del = con_id;
-        } else
-            to_del = con_id;
-
-        ImGui::PopID();
-    }
-
-    if (is_defined(to_del)) {
-        g.input_connections.free(to_del);
-        ++u;
-    }
-
-    u += show_input_connections_new(ids, tab, g);
-
-    return u > 0;
-}
-
-static bool show_output_connections(const component_access& ids,
-                                    component_editor::tab&  tab,
-                                    graph_component&        g) noexcept
-{
-    auto to_del = output_connection_id{ 0 };
-    auto u      = 0;
-
-    for (auto& con : g.output_connections) {
-        const auto con_id = g.output_connections.get_id(con);
-        ImGui::PushID(ordinal(con_id));
-
-        if (ImGui::Button("X"))
-            to_del = con_id;
-        ImGui::SameLine();
-
-        if (graph_or_empty(ids, g).nodes.exists(con.v)) {
-            auto sub_compo_id = graph_or_empty(ids, g)
-                                  .node_components[get_index(con.v)];
-            if (ids.exists(sub_compo_id)) {
-                auto& sub_compo = ids.components[sub_compo_id];
-                if (sub_compo.y.exists(con.id) and tab.compo.y.exists(con.y)) {
-                    ImGui::SetNextItemAllowOverlap();
-
-                    ImGui::TextFormat(
-                      "{} connected to node {} port "
-                      "{}\n",
-                      tab.compo.y.get<port_str>(con.y).sv(),
-                      graph_or_empty(ids, g).node_names[get_index(con.v)],
-                      sub_compo.y.get<port_str>(con.id).sv());
-                } else
-                    to_del = con_id;
-            } else
-                to_del = con_id;
-        } else
-            to_del = con_id;
-
-        ImGui::PopID();
-    }
-
-    if (is_defined(to_del)) {
-        g.output_connections.free(to_del);
-        ++u;
-    }
-
-    u += show_output_connections_new(ids, tab, g);
-
-    return u > 0;
-}
-
-static bool show_input_connections(const component_access& ids,
-                                   component_editor::tab&  tab) noexcept
-{
-    switch (tab.compo.type) {
-    case component_type::none:
-        break;
-
-    case component_type::generic:
-        if (auto* g = ids.generic_components.try_to_get(
-              tab.compo.id.generic_id))
-            return show_input_connections(ids, tab, *g);
-        break;
-
-    case component_type::grid:
-        if (auto* g = ids.grid_components.try_to_get(tab.compo.id.grid_id))
-            return show_input_connections(ids, tab, *g);
-        break;
-
-    case component_type::graph:
-        if (auto* g = ids.graph_components.try_to_get(tab.compo.id.graph_id))
-            return show_input_connections(ids, tab, *g);
-        break;
-
-    case component_type::hsm:
-        break;
-
-    case component_type::simulation:
-        break;
-    }
-
-    return false;
-}
-
-static bool show_output_connections(const component_access& ids,
-                                    component_editor::tab&  tab) noexcept
-{
-    switch (tab.compo.type) {
-    case component_type::none:
-        break;
-
-    case component_type::generic:
-        if (auto* g = ids.generic_components.try_to_get(
-              tab.compo.id.generic_id))
-            return show_output_connections(ids, tab, *g);
-        break;
-
-    case component_type::grid:
-        if (auto* g = ids.grid_components.try_to_get(tab.compo.id.grid_id))
-            return show_output_connections(ids, tab, *g);
-        break;
-
-    case component_type::graph:
-        if (auto* g = ids.graph_components.try_to_get(tab.compo.id.graph_id))
-            return show_output_connections(ids, tab, *g);
-        break;
-
-    case component_type::hsm:
-        break;
-
-    case component_type::simulation:
-        break;
-    }
-
-    return false;
-}
-
-static bool show_input_ports(component& compo) noexcept
-{
-    auto to_del = std::optional<port_id>{};
-    auto u      = 0;
-
-    auto&      names = compo.x.get<port_str>();
-    auto&      types = compo.x.get<port_option>();
-    const auto width = ImGui::CalcTextSize("88888888").x +
-                       ImGui::GetStyle().FramePadding.x * 2.0f;
-
-    for (const auto id : compo.x) {
-        const auto idx = get_index(id);
-        ImGui::PushID(idx);
-
-        if (ImGui::Button("X"))
+        if (ImGui::Button("x"))
             to_del = id;
 
         ImGui::SameLine();
-        ImGui::PushItemWidth(width);
-        ImGui::InputFilteredString("##in-name", names[idx]);
-        ImGui::PopItemWidth();
-
-        ImGui::SameLine();
-        ImGui::PushItemWidth(width);
-        const auto* preview = port_option_names[ordinal(types[idx])];
-        if (ImGui::BeginCombo("##in-type", preview)) {
-            for (auto i = 0, e = length(port_option_names); i != e; ++i) {
-                if (ImGui::Selectable(port_option_names[i],
-                                      i == ordinal(types[idx]))) {
-                    types[idx] = enum_cast<port_option>(i);
-                    ++u;
-                }
-            }
-            ImGui::EndCombo();
+        if (ImGui::TreeNode("source", "%s",
+                            srcs.data.get<name_str>(id).c_str())) {
+            changed = edit_source(app, tab, id) or changed;
+            ImGui::TreePop();
         }
-        ImGui::PopItemWidth();
+
         ImGui::PopID();
     }
 
-    if (to_del.has_value()) {
-        compo.x.free(*to_del);
-        ++u;
+    if (is_defined(to_del)) {
+        srcs.data.free(to_del);
+        changed = true;
     }
 
-    return u > 0;
-}
-
-static bool show_output_ports(component& compo) noexcept
-{
-    auto to_del = std::optional<port_id>{};
-    auto u      = 0;
-
-    auto&      names = compo.y.get<port_str>();
-    auto&      types = compo.y.get<port_option>();
-    const auto width = ImGui::CalcTextSize("88888888").x +
-                       ImGui::GetStyle().FramePadding.x * 2.0f;
-
-    for (const auto id : compo.y) {
-        const auto idx = get_index(id);
-        ImGui::PushID(idx);
-
-        if (ImGui::Button("X"))
-            to_del = id;
-
-        ImGui::SameLine();
-        ImGui::PushItemWidth(width);
-        ImGui::InputFilteredString("##out-name", names[idx]);
-        ImGui::SameLine();
-        ImGui::PushItemWidth(width);
-        const auto* preview = port_option_names[ordinal(types[idx])];
-        if (ImGui::BeginCombo("##in-type", preview)) {
-            for (auto i = 0, e = length(port_option_names); i != e; ++i) {
-                if (ImGui::Selectable(port_option_names[i],
-                                      i == ordinal(types[idx]))) {
-                    types[idx] = enum_cast<port_option>(i);
-                    ++u;
-                }
-            }
-            ImGui::EndCombo();
-        }
-        ImGui::PopItemWidth();
-        ImGui::PopID();
-    }
-
-    if (to_del.has_value()) {
-        compo.y.free(*to_del);
-        ++u;
-    }
-
-    return u > 0;
-}
-
-/// Adds a pack to the port named @c con.child_port_name of every child.
-static bool show_pack_by_port_name(connection_pack&         con,
-                                   vector<connection_pack>& packs) noexcept
-{
-    ImGui::InputSmallString("or the port of every child", con.child_port_name);
-    ImGui::SameLine();
-    if (not ImGui::Button("add") or con.child_port_name.empty())
-        return false;
-
-    const auto pack = connection_pack{
-        .parent_port     = con.parent_port,
-        .child_port_name = con.child_port_name,
-        .child_component = undefined<component_id>()
-    };
-    if (std::ranges::none_of(packs, [&](const auto& c) { return c == pack; }))
-        packs.push_back(pack);
-
-    con.clear();
-    return true;
-}
-
-static bool show_input_connection_packs(const component_access& ids,
-                                        component_editor::tab&  tab) noexcept
-{
-    auto u = 0;
-
-    u += show_connection_pack(
-      ids, tab, tab.compo.input_connection_pack,
-      [](auto& compo) noexcept -> auto& { return compo.x; });
-
-    auto& con       = tab.input_pack_con;
-    con.parent_port = combobox_port_id("input port", tab.compo.x,
-                                       con.parent_port);
-
-    if (is_defined(con.parent_port)) {
-        const auto child = combobox_component_id(
-          ids, "child component", tab.uniq_component_children,
-          con.child_component, con.child_port);
-
-        con.child_component = child.first;
-        con.child_port      = ids.exists(con.child_component)
-                                ? combobox_component_port_id(
-                               "child port",
-                               ids.components[con.child_component].x,
-                               child.second)
-                                : combobox_component_port_id_empty("child port");
-
-        if (is_defined(con.child_component) and is_defined(con.child_port) and
-            is_defined(con.parent_port) and
-            std::ranges::none_of(
-              tab.compo.input_connection_pack, [&](const auto& c) {
-                  return c.parent_port == con.parent_port and
-                         c.child_component == con.child_component and
-                         c.child_port == con.child_port;
-              })) {
-            con.child_port_name.clear();
-            tab.compo.input_connection_pack.push_back(con);
-            con.clear();
-            ++u;
-        }
-
-        u += show_pack_by_port_name(con, tab.compo.input_connection_pack);
-    } else {
-        con.clear();
-    }
-
-    return u > 0;
-}
-
-static bool show_output_connection_packs(const component_access& ids,
-                                         component_editor::tab&  tab) noexcept
-{
-    auto u = 0;
-
-    u += show_connection_pack(
-      ids, tab, tab.compo.output_connection_pack,
-      [](auto& compo) noexcept -> auto& { return compo.y; });
-
-    auto& con       = tab.output_pack_con;
-    con.parent_port = combobox_port_id("output port", tab.compo.y,
-                                       con.parent_port);
-
-    if (is_defined(con.parent_port)) {
-        const auto child = combobox_component_id(
-          ids, "child component", tab.uniq_component_children,
-          con.child_component, con.child_port);
-
-        con.child_component = child.first;
-        con.child_port      = ids.exists(con.child_component)
-                                ? combobox_component_port_id(
-                               "child port",
-                               ids.components[con.child_component].y,
-                               child.second)
-                                : combobox_component_port_id_empty("child port");
-
-        if (is_defined(con.child_component) and is_defined(con.child_port) and
-            is_defined(con.parent_port) and
-            std::ranges::none_of(
-              tab.compo.output_connection_pack, [&](const auto& c) {
-                  return c.parent_port == con.parent_port and
-                         c.child_component == con.child_component and
-                         c.child_port == con.child_port;
-              })) {
-            con.child_port_name.clear();
-            tab.compo.output_connection_pack.push_back(con);
-            con.clear();
-            ++u;
-        }
-
-        u += show_pack_by_port_name(con, tab.compo.output_connection_pack);
-    } else {
-        con.clear();
-    }
-
-    return u > 0;
+    return show_new_source_menu(srcs) or changed;
 }
 
 template<typename ComponentEditor>
@@ -2011,186 +276,6 @@ static component_editor_result display_component_editor_subtable(
                     ImGui::EndMenu();
                 }
 
-                if (ImGui::BeginMenu("Description")) {
-                    const auto height = 20 * ImGui::GetTextLineHeight();
-                    const auto width  = height;
-
-                    ImGui::InputSmallStringMultiline(
-                      "##description", tab.desc, ImVec2(width, height),
-                      ImGuiInputTextFlags_AllowTabInput);
-
-                    const auto size = ImGui::ComputeButtonSize(2);
-                    if (ImGui::Button("Save", size)) {
-                        action |= component_editor_result_type::
-                          do_store_component;
-                        action |= component_editor_result_type::do_save_file;
-                        ImGui::CloseCurrentPopup();
-                    }
-
-                    ImGui::SameLine();
-
-                    if (ImGui::Button("Cancel", size))
-                        ImGui::CloseCurrentPopup();
-
-                    ImGui::EndMenu();
-                }
-
-                ImGui::EndMenu();
-            }
-
-            if (ImGui::BeginMenu("Sources")) {
-                if (ImGui::BeginMenu("New")) {
-                    const auto size = ImVec2(
-                      ImGui::CalcTextSize("new binary file").x +
-                        ImGui::GetStyle().FramePadding.x * 2.0f,
-                      0);
-
-                    if (not tab.compo.srcs.data.can_alloc(1))
-                        ImGui::TextUnformatted("Not Enough memor");
-
-                    if (ImGui::Button("new constant", size)) {
-                        tab.compo.srcs.alloc_constant_source();
-                        action |= component_editor_result_type::
-                          do_store_component;
-                    }
-
-                    if (ImGui::Button("new binary file", size)) {
-                        tab.compo.srcs.alloc_binary_source();
-                        action |= component_editor_result_type::
-                          do_store_component;
-                    }
-
-                    if (ImGui::Button("new text file", size)) {
-                        tab.compo.srcs.alloc_text_source();
-                        action |= component_editor_result_type::
-                          do_store_component;
-                    }
-
-                    if (ImGui::Button("new random", size)) {
-                        tab.compo.srcs.alloc_random_source();
-                        action |= component_editor_result_type::
-                          do_store_component;
-                    }
-
-                    ImGui::EndMenu();
-                }
-
-                if (not tab.compo.srcs.data.empty()) {
-                    ImGui::Separator();
-                    action |= display_external_source(app, tab);
-                }
-                ImGui::EndMenu();
-            }
-
-            if (ImGui::BeginMenu("i/o")) {
-                if (tab.compo.type == component_type::hsm) {
-                    ImGui::TextWrapped(
-                      "HSM component have four input and four "
-                      "output ports. You can select input ports from "
-                      "the state conditions and the output ports from "
-                      "the "
-                      "state actions.");
-                } else {
-                    const auto size = ImVec2{
-                        ImGui::CalcTextSize("XXXXXXXXXXXX").x +
-                          ImGui::GetStyle().FramePadding.x * 2.0f,
-                        0
-                    };
-
-                    if (tab.compo.x.can_alloc(1) and
-                        ImGui::Button("Input port", size)) {
-                        if (tab.compo.x.can_alloc(1) or
-                            tab.compo.x.template grow<3, 2>(1)) {
-                            const auto id = tab.compo.x.alloc_id();
-
-                            tab.compo.x.template get<port_str>(id) = "in";
-                            tab.compo.x.template get<port_option>(
-                              id) = port_option::classic;
-                            tab.compo.x.template get<position>(id).reset();
-
-                            action |= component_editor_result_type::
-                              do_store_component;
-                        }
-                    }
-
-                    if (tab.compo.y.can_alloc(1) and
-                        ImGui::Button("Output port", size)) {
-                        if (tab.compo.y.can_alloc(1) or
-                            tab.compo.y.template grow<3, 2>(1)) {
-                            const auto id = tab.compo.y.alloc_id();
-
-                            tab.compo.y.template get<port_str>(id) = "out";
-                            tab.compo.y.template get<port_option>(
-                              id) = port_option::classic;
-                            tab.compo.y.template get<position>(id).reset();
-
-                            action |= component_editor_result_type::
-                              do_store_component;
-                        }
-                    }
-
-                    if (ImGui::Button("refresh i/o", size)) {
-                        app.mod.read(
-                          [&](const auto&, const auto& ids) noexcept {
-                              update_child_components(ids, tab);
-                          });
-                    }
-
-                    if (not tab.compo.x.empty() or not tab.compo.y.empty()) {
-                        if (ImGui::TreeNode("Ports")) {
-                            if (not tab.compo.x.empty() and
-                                ImGui::TreeNode("Input port")) {
-                                if (show_input_ports(tab.compo))
-                                    action |= component_editor_result_type::
-                                      do_store_component;
-                                ImGui::TreePop();
-                            }
-
-                            if (not tab.compo.y.empty() and
-                                ImGui::TreeNode("Output port")) {
-                                if (show_output_ports(tab.compo))
-                                    action |= component_editor_result_type::
-                                      do_store_component;
-                                ImGui::TreePop();
-                            }
-                            ImGui::TreePop();
-                        }
-
-                        app.mod.read([&](const auto&,
-                                         const auto& ids) noexcept {
-                            if (ImGui::TreeNode("Connections")) {
-                                if (show_input_connections(ids, tab))
-                                    action |= component_editor_result_type::
-                                      do_store_component;
-                                ImGui::TreePop();
-                            }
-
-                            if (not tab.compo.y.empty() and
-                                ImGui::TreeNode("Output connection")) {
-                                if (show_output_connections(ids, tab))
-                                    action |= component_editor_result_type::
-                                      do_store_component;
-                                ImGui::TreePop();
-                            }
-
-                            if (not tab.compo.x.empty() and
-                                ImGui::TreeNode("Input Connection pack")) {
-                                if (show_input_connection_packs(ids, tab))
-                                    action |= component_editor_result_type::
-                                      do_store_component;
-                                ImGui::TreePop();
-                            }
-
-                            if (not tab.compo.y.empty() and
-                                ImGui::TreeNode("Output Connection pack")) {
-                                if (show_output_connection_packs(ids, tab))
-                                    action |= component_editor_result_type::
-                                      do_store_component;
-                                ImGui::TreePop();
-                            }
-                        });
-                    }
-                }
                 ImGui::EndMenu();
             }
             ImGui::EndMenuBar();
@@ -2198,11 +283,24 @@ static component_editor_result display_component_editor_subtable(
 
         name_str copy_name = tab.compo.name;
         if (ImGui::InputFilteredString("Name", copy_name)) {
-            app.component_ed.request_to_open(tab.id);
-            tab.compo.name   = copy_name;
-            tab.is_dock_init = false;
+            tab.compo.name = copy_name;
             action |= component_editor_result_type::do_store_component;
         }
+
+        if (ImGui::CollapsingHeader("Description") and
+            ImGui::InputSmallStringMultiline(
+              "##description", tab.desc,
+              ImVec2(-FLT_MIN, 10.f * ImGui::GetTextLineHeight()),
+              ImGuiInputTextFlags_AllowTabInput))
+            action |= component_editor_result_type::do_store_description;
+
+        if (tab.io.show(app, tab.id, tab.compo))
+            action |= component_editor_result_type::do_store_component;
+
+        if (ImGui::CollapsingHeader("Sources") and show_sources(app, tab))
+            action |= component_editor_result_type::do_store_component;
+
+        ImGui::SeparatorText("Content");
 
         if (app.mod.read([&](const auto&, const auto& ids) noexcept -> bool {
                 return element.show_selected_nodes(ed, ids, tab.compo);
@@ -2247,11 +345,11 @@ static void save_component_file(application&       app,
           return true;
       });
 
-    if (saved)
+    if (not saved)
         app.post_modeling_write([compo_id](auto&, auto& ids) noexcept {
             if (ids.exists(compo_id))
                 ids.components[compo_id]
-                  .file_status = component_file_status::saved;
+                  .file_status = component_file_status::modified;
         });
 }
 
@@ -2285,9 +383,6 @@ static auto display_component_editor(component_editor&      ed,
 
     if (do_close)
         return component_editor::show_result_t::request_to_close;
-
-    if (app.component_ed.need_to_open(tab.id))
-        app.component_ed.clear_request_to_open();
 
     if (not tab.is_dock_init) {
         ImGui::SetNextWindowDockID(app.get_main_dock_id());
@@ -2323,7 +418,9 @@ static auto display_component_editor(component_editor&      ed,
             }
         }
 
-        if (action.any()) {
+        if (action[component_editor_result_type::do_save_file] or
+            action[component_editor_result_type::do_store_component] or
+            action[component_editor_result_type::do_store_description]) {
             const auto tab_id = ed.tabs.get_id(tab);
 
             app
@@ -2353,6 +450,11 @@ static auto display_component_editor(component_editor&      ed,
                             return;
                         }
 
+                        // Saved before the end of the task: a change made
+                        // meanwhile is then seen as not saved. A failure
+                        // marks the component as modified again.
+                        compo.file_status = component_file_status::saved;
+
                         // The file is written by a task: the frame does not
                         // wait for the disk.
                         app.add_gui_task([&app, compo_id = tab->id]() noexcept {
@@ -2363,30 +465,15 @@ static auto display_component_editor(component_editor&      ed,
                     }
 
                     if (action
-                          [component_editor_result_type::do_store_component]) {
+                          [component_editor_result_type::do_store_component])
                         ids.components[tab->id] = tab->compo;
-                        update_child_components(ids, *tab);
-                    }
 
                     if (action
-                          [component_editor_result_type::do_store_file_path]) {
-                        ids.component_file_paths[tab->id]   = tab->file;
+                          [component_editor_result_type::do_store_description])
                         ids.component_descriptions[tab->id] = tab->desc;
-                    }
 
-                    if (action[component_editor_result_type::
-                                 do_store_external_source]) {
-                        ids.components[tab->id] = tab->compo;
-                    }
-
-                    if (action
-                          [component_editor_result_type::do_store_component] or
-                        action
-                          [component_editor_result_type::do_store_file_path] or
-                        action[component_editor_result_type::
-                                 do_store_external_source])
-                        ids.components[tab->id]
-                          .file_status = component_file_status::modified;
+                    ids.components[tab->id]
+                      .file_status = component_file_status::modified;
                 });
         }
     }
@@ -2401,62 +488,49 @@ auto component_editor::display_tab_content(tab& t) noexcept -> show_result_t
 {
     auto& app = container_of(this, &application::component_ed);
 
-    show_result_t ret = show_result_t::success;
+    switch (t.type) {
+    case component_type::generic:
+        return display_component_editor(*this, app.generics, t.data.generic, t);
+    case component_type::grid:
+        return display_component_editor(*this, app.grids, t.data.grid, t);
+    case component_type::graph:
+        return display_component_editor(*this, app.graphs, t.data.graph, t);
+    case component_type::hsm:
+        return display_component_editor(*this, app.hsms, t.data.hsm, t);
+    case component_type::simulation:
+        return display_component_editor(*this, app.sims, t.data.sim, t);
+    case component_type::none:
+        break;
+    }
+
+    return show_result_t::success;
+}
+
+void component_editor::free_tab(tab& t) noexcept
+{
+    auto& app = container_of(this, &application::component_ed);
 
     switch (t.type) {
     case component_type::generic:
-        if (ret = display_component_editor(*this, app.generics, t.data.generic,
-                                           t);
-            ret == component_editor::show_result_t::request_to_close) {
-            app.generics.free(t.data.generic);
-        }
+        app.generics.free(t.data.generic);
         break;
-
     case component_type::grid:
-        if (ret = display_component_editor(*this, app.grids, t.data.grid, t);
-            ret == component_editor::show_result_t::request_to_close) {
-            app.grids.free(t.data.grid);
-        }
+        app.grids.free(t.data.grid);
         break;
-
     case component_type::graph:
-        if (ret = display_component_editor(*this, app.graphs, t.data.graph, t);
-            ret == component_editor::show_result_t::request_to_close) {
-            app.graphs.free(t.data.graph);
-        }
+        app.graphs.free(t.data.graph);
         break;
-
     case component_type::hsm:
-        if (ret = display_component_editor(*this, app.hsms, t.data.hsm, t);
-            ret == component_editor::show_result_t::request_to_close) {
-            app.hsms.free(t.data.hsm);
-        }
+        app.hsms.free(t.data.hsm);
         break;
-
     case component_type::simulation:
-        if (ret = display_component_editor(*this, app.sims, t.data.sim, t);
-            ret == component_editor::show_result_t::request_to_close) {
-            app.sims.free(t.data.sim);
-        }
+        app.sims.free(t.data.sim);
         break;
-
-    default:
+    case component_type::none:
         break;
     }
 
-    return ret;
-}
-
-void component_editor::display_tabs() noexcept
-{
-    auto it = tabs.begin();
-
-    while (it != tabs.end()) {
-        if (display_tab_content(*it) == show_result_t::request_to_close)
-            tabs.free(*it);
-
-        ++it;
-    }
+    tabs.free(t);
 }
 
 component_editor::component_editor() noexcept
@@ -2465,8 +539,15 @@ component_editor::component_editor() noexcept
 
 void component_editor::display() noexcept
 {
-    if (not tabs.empty())
-        display_tabs();
+    // A closed tab cannot be freed while the tabs are iterated.
+    small_vector<tab_id, max_tab> to_close;
+
+    for (auto& t : tabs)
+        if (display_tab_content(t) == show_result_t::request_to_close)
+            to_close.push_back(tabs.get_id(t));
+
+    for (const auto id : to_close)
+        free_tab(tabs.get(id));
 }
 
 static auto find_in_tabs(
@@ -2482,130 +563,66 @@ static auto find_in_tabs(
 
 void component_editor::close(const component_id id) noexcept
 {
-    const auto tab_id = find_in_tabs(tabs, id);
-
-    if (auto* t = tabs.try_to_get(tab_id)) {
-        auto& app = container_of(this, &application::component_ed);
-
-        switch (t->type) {
-        case component_type::generic:
-            app.generics.free(t->data.generic);
-            break;
-
-        case component_type::grid:
-            app.grids.free(t->data.grid);
-            break;
-
-        case component_type::graph:
-            app.graphs.free(t->data.graph);
-            break;
-
-        case component_type::hsm:
-            app.hsms.free(t->data.hsm);
-            break;
-
-        default:
-            break;
-        }
-
-        tabs.free(*t);
-    }
+    if (auto* t = tabs.try_to_get(find_in_tabs(tabs, id)))
+        free_tab(*t);
 }
-
-auto log_not_enough_memory = [](auto& msg) noexcept {
-    msg = "component editor: fail to allocate more component editor";
-};
 
 void component_editor::request_to_open(const component_id id) noexcept
 {
     auto& app = container_of(this, &application::component_ed);
 
-    app.mod.read([&](const auto&, const auto& ids) noexcept {
-        const auto& compo  = ids.components[id];
-        const auto  tab_id = find_in_tabs(tabs, id);
+    app.mod.read([&](const auto& fs, const auto& ids) noexcept {
+        if (not ids.exists(id))
+            return;
 
-        if (tabs.try_to_get(tab_id)) {
+        const auto& compo = ids.components[id];
+
+        if (is_component_open(id)) {
             ImGui::SetWindowFocus(make_title(compo.name.sv(), id).c_str());
-        } else {
-            const auto file_access = app.mod.read(
-              [id = ids.component_file_paths[id].file](
-                const auto& fs,
-                const auto&) noexcept -> file_access::full_file_access_result {
-                  return fs.get_full_access(id);
-              });
+            return;
+        }
 
-            switch (compo.type) {
-            case component_type::generic:
-                if (tabs.can_alloc(1) and app.generics.can_alloc(1)) {
-                    auto& t           = tabs.alloc(id, component_type::generic,
-                                                   file_access);
-                    t.data.generic    = app.generics.get_id(app.generics.alloc(
-                      id, compo, compo.id.generic_id,
-                      ids.generic_components.get(compo.id.generic_id)));
-                    m_request_to_open = id;
-                } else
-                    log(log_level::error, log_not_enough_memory);
-                break;
-
-            case component_type::grid:
-                if (tabs.can_alloc(1) and app.grids.can_alloc(1)) {
-                    auto& t = tabs.alloc(id, component_type::grid, file_access);
-                    t.data.grid = app.grids.get_id(
-                      app.grids.alloc(id, compo.id.grid_id));
-                    m_request_to_open = id;
-                } else
-                    log(log_level::error, log_not_enough_memory);
-                break;
-
-            case component_type::graph:
-                if (tabs.can_alloc(1) and app.graphs.can_alloc(1)) {
-                    auto& t      = tabs.alloc(id, component_type::graph,
-                                              file_access);
-                    t.data.graph = app.graphs.get_id(
-                      app.graphs.alloc(id, compo.id.graph_id));
-                    m_request_to_open = id;
-                } else
-                    log(log_level::error, log_not_enough_memory);
-                break;
-
-            case component_type::hsm:
-                if (tabs.can_alloc(1) and app.hsms.can_alloc(1)) {
-                    auto& t = tabs.alloc(id, component_type::hsm, file_access);
-                    t.data.hsm = app.hsms.get_id(
-                      app.hsms.alloc(id, compo.id.hsm_id,
-                                     ids.hsm_components.get(compo.id.hsm_id)));
-                    m_request_to_open = id;
-                } else
-                    log(log_level::error, log_not_enough_memory);
-                break;
-
-            case component_type::simulation:
-                if (tabs.can_alloc(1) and app.sims.can_alloc(1)) {
-                    auto& t    = tabs.alloc(id, component_type::simulation,
-                                            file_access);
-                    t.data.sim = app.sims.get_id(
-                      app.sims.alloc(id, compo.id.sim_id,
-                                     ids.sim_components.get(compo.id.sim_id)));
-                    m_request_to_open = id;
-                } else
-                    log(log_level::error, log_not_enough_memory);
-                break;
-
-            case component_type::none:
-                break;
+        // Adds the tab if @a editors has a place for its data.
+        const auto open = [&](auto& editors, auto tab_data,
+                              const auto&... args) noexcept {
+            if (not tabs.can_alloc(1) or not editors.can_alloc(1)) {
+                log(log_level::error,
+                    std::string_view("component editor: fail to allocate more "
+                                     "component editor"));
+                return;
             }
+
+            auto& t = tabs.alloc(
+              id, compo.type,
+              fs.get_full_access(ids.component_file_paths[id].file));
+            t.data.*tab_data = editors.get_id(editors.alloc(id, args...));
+        };
+
+        using data = decltype(tab::data);
+
+        switch (compo.type) {
+        case component_type::generic:
+            open(app.generics, &data::generic, compo, compo.id.generic_id,
+                 ids.generic_components.get(compo.id.generic_id));
+            break;
+        case component_type::grid:
+            open(app.grids, &data::grid, compo.id.grid_id);
+            break;
+        case component_type::graph:
+            open(app.graphs, &data::graph, compo.id.graph_id);
+            break;
+        case component_type::hsm:
+            open(app.hsms, &data::hsm, compo.id.hsm_id,
+                 ids.hsm_components.get(compo.id.hsm_id));
+            break;
+        case component_type::simulation:
+            open(app.sims, &data::sim, compo.id.sim_id,
+                 ids.sim_components.get(compo.id.sim_id));
+            break;
+        case component_type::none:
+            break;
         }
     });
-}
-
-bool component_editor::need_to_open(const component_id id) const noexcept
-{
-    return m_request_to_open == id;
-};
-
-void component_editor::clear_request_to_open() noexcept
-{
-    m_request_to_open = undefined<component_id>();
 }
 
 bool component_editor::is_component_open(const component_id id) const noexcept
@@ -2613,63 +630,34 @@ bool component_editor::is_component_open(const component_id id) const noexcept
     return is_defined(find_in_tabs(tabs, id));
 }
 
-void component_editor::add_generic_component_data() noexcept
+static component_id alloc_component(component_access&    ids,
+                                    const component_type type) noexcept
 {
-    auto& app = container_of(this, &application::component_ed);
+    switch (type) {
+    case component_type::generic:
+        return ids.alloc_generic_component();
+    case component_type::grid:
+        return ids.alloc_grid_component();
+    case component_type::graph:
+        return ids.alloc_graph_component();
+    case component_type::hsm:
+        return ids.alloc_hsm_component();
+    case component_type::simulation:
+        return ids.alloc_sim_component();
+    case component_type::none:
+        break;
+    }
 
-    app.post_modeling_write([&](auto&, auto& ids) noexcept {
-        if (const auto compo_id = ids.alloc_generic_component();
-            is_defined(compo_id)) {
-            request_to_open(compo_id);
-        }
-    });
+    return undefined<component_id>();
 }
 
-void component_editor::add_grid_component_data() noexcept
+void component_editor::add_component(const component_type type) noexcept
 {
     auto& app = container_of(this, &application::component_ed);
 
-    app.post_modeling_write([&](auto&, auto& ids) noexcept {
-        if (const auto compo_id = ids.alloc_grid_component();
-            is_defined(compo_id)) {
-            request_to_open(compo_id);
-        }
-    });
-}
-
-void component_editor::add_graph_component_data() noexcept
-{
-    auto& app = container_of(this, &application::component_ed);
-
-    app.post_modeling_write([&](auto&, auto& ids) noexcept {
-        if (const auto compo_id = ids.alloc_graph_component();
-            is_defined(compo_id)) {
-            request_to_open(compo_id);
-        }
-    });
-}
-
-void component_editor::add_hsm_component_data() noexcept
-{
-    auto& app = container_of(this, &application::component_ed);
-
-    app.post_modeling_write([&](auto&, auto& ids) noexcept {
-        if (const auto compo_id = ids.alloc_hsm_component();
-            is_defined(compo_id)) {
-            request_to_open(compo_id);
-        }
-    });
-}
-
-void component_editor::add_simulation_component_data() noexcept
-{
-    auto& app = container_of(this, &application::component_ed);
-
-    app.post_modeling_write([&](auto&, auto& ids) noexcept {
-        if (const auto compo_id = ids.alloc_sim_component();
-            is_defined(compo_id)) {
-            request_to_open(compo_id);
-        }
+    app.post_modeling_write([this, type](auto&, auto& ids) noexcept {
+        if (const auto id = alloc_component(ids, type); is_defined(id))
+            request_to_open(id);
     });
 }
 

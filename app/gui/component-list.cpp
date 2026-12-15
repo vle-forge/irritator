@@ -11,8 +11,8 @@
 
 namespace irt {
 
-static bool contains_nocase(const std::string_view text,
-                            const std::string_view word) noexcept
+bool contains_nocase(const std::string_view text,
+                     const std::string_view word) noexcept
 {
     return std::ranges::search(
              text, word,

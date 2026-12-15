@@ -2,7 +2,8 @@ cmake_minimum_required(VERSION 3.15 FATAL_ERROR)
 project(irritator-gui VERSION 0.1.0.0 LANGUAGES CXX)
 
 set(gui_sources application.cpp application.hpp component-editor.cpp
-    component-list.cpp component-list.hpp component-model-selector.cpp
+    component-io.cpp component-io.hpp component-io-editor.cpp
+    component-io-editor.hpp component-list.cpp component-list.hpp component-model-selector.cpp
     component-selector.cpp dialog.cpp dialog.hpp
     editor.cpp editor.hpp flat-simulation-editor.cpp icon-fonts.cpp
     node-editor.cpp node-editor.hpp node-editor-geometry.hpp projection-3d.hpp

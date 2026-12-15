@@ -25,6 +25,9 @@ struct component_entry {
     bool is_saved() const noexcept { return not file.empty(); }
 };
 
+/// @return True if @a word is empty or in @a text, case ignored.
+bool contains_nocase(std::string_view text, std::string_view word) noexcept;
+
 /// @return True if every word of @a filter is in the name, the registry, the
 /// directory or the file of @a e, case ignored.
 bool matches(const component_entry& e, std::string_view filter) noexcept;

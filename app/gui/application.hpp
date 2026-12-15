@@ -16,6 +16,7 @@
 #include <filesystem>
 #include <initializer_list>
 
+#include "component-io-editor.hpp"
 #include "component-list.hpp"
 #include "dialog.hpp"
 #include "graph/random-graph.hpp"
@@ -1352,17 +1353,12 @@ public:
     void display() noexcept;
 
     void request_to_open(const component_id id) noexcept;
-    bool need_to_open(const component_id id) const noexcept;
-    void clear_request_to_open() noexcept;
 
     /// Force to close the opened component @c id.
     void close(const component_id id) noexcept;
 
-    void add_generic_component_data() noexcept;
-    void add_grid_component_data() noexcept;
-    void add_graph_component_data() noexcept;
-    void add_hsm_component_data() noexcept;
-    void add_simulation_component_data() noexcept;
+    /// Creates a component of this type and opens it.
+    void add_component(const component_type type) noexcept;
 
     bool is_component_open(const component_id id) const noexcept;
 
@@ -1385,23 +1381,9 @@ public:
 
         file_selector file_select;
 
-        // We used following attributes to define new input or output
-        // connections for all type of components.
-
-        generic_component::input_connection  input_gen_con;
-        generic_component::output_connection output_gen_con;
-        grid_component::input_connection     input_grid_con;
-        grid_component::output_connection    output_grid_con;
-        graph_component::input_connection    input_graph_con;
-        graph_component::output_connection   output_graph_con;
-        connection_pack                      input_pack_con;
-        connection_pack                      output_pack_con;
+        component_io_editor io;
 
         u64 version = std::numeric_limits<u64>::max();
-
-        /// Stores the list of type of component_id children (used by
-        /// connection_pack).
-        vector<component_id> uniq_component_children;
 
         union {
             grid_editor_data_id       grid;
@@ -1414,16 +1396,13 @@ public:
         bool is_dock_init = false;
     };
 
-    enum { tabitem_open_save, tabitem_open_in_out };
-
     /// List of component and tabulation opened in the @a ImGui::BeginTabBar.
     data_array<tab, tab_id> tabs;
 
-    std::bitset<2> tabitem_open;
-    component_id   m_request_to_open = undefined<component_id>();
-
-    void          display_tabs() noexcept;
     show_result_t display_tab_content(tab& t) noexcept;
+
+    /// Frees the tab and the data of its editor.
+    void free_tab(tab& t) noexcept;
 };
 
 /// The components, the projects and the other files of the registred paths,
