@@ -127,8 +127,9 @@ status grid_observer::init(project& pj, const component_access& ids) noexcept
         std::ranges::fill(observers, undefined<observer_id>());
         std::ranges::fill(values, zero);
 
-        rows = grid->row();
-        cols = grid->column();
+        rows    = grid->row();
+        cols    = grid->column();
+        hexagon = grid->neighbors == grid_component::neighborhood::six;
 
         build_grid_observer(*this, pj, *tn, *grid);
     }

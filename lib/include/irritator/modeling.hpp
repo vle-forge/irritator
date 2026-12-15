@@ -1549,6 +1549,7 @@ public:
     i32   color_map = 0;
     i32   rows      = 0;
     i32   cols      = 0;
+    bool  hexagon   = false; ///< The grid has the six neighborhood.
 
     /// The colors follow the values observed rather than [scale_min,
     /// scale_max]: the values of a QSS model leave any fixed range, while the

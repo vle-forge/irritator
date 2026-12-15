@@ -2038,6 +2038,18 @@ int main()
         expect(eq(grid.observers.ssize(), 4));
         for (const auto obs_id : grid.observers)
             expect(pj.sim.observers.exists(obs_id));
+        expect(not grid.hexagon);
+
+        // The observation draws hexagons for a hexagonal grid.
+        mod.write([&](auto&, auto& ids) {
+            ids.grid_components.get(ids.components[grid_id].id.grid_id)
+              .neighbors = irt::grid_component::neighborhood::six;
+        });
+
+        expect(mod.read([&](const auto&, const auto& ids) {
+            return grid.init(pj, ids).has_value();
+        }));
+        expect(grid.hexagon);
     };
 
     "project-unique-id-path"_test = [] {
