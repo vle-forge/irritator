@@ -118,6 +118,79 @@ static void make_test_graph(irt::graph&             g,
     }
 }
 
+/// The grid connections as sorted "row,col:out->row,col:in" strings. Every
+/// cell is a component with all the ports of all the port names.
+struct grid_links {
+    irt::status              status;
+    std::vector<std::string> links;
+
+    bool has(const std::string_view link) const
+    {
+        return std::ranges::find(links, link) != links.end();
+    }
+};
+
+static grid_links make_grid_links(const int                       rows,
+                                  const int                       cols,
+                                  const irt::grid_component::wrap wrapping,
+                                  const irt::grid_component::port_names   out,
+                                  const irt::grid_component::port_names   in,
+                                  const irt::grid_component::neighborhood n)
+{
+    static constexpr std::string_view names[] = { "in", "out", "N",  "S",  "W",
+                                                  "E",  "NW",  "NE", "SW", "SE",
+                                                  "45", "65",  "54", "56", "44",
+                                                  "46", "64",  "66" };
+
+    irt::modeling mod;
+    grid_links    ret;
+
+    const auto grid_id = mod.write([&](auto&, auto& ids) {
+        const auto cell_id = ids.alloc_generic_component();
+        for (const auto name : names) {
+            ids.components[cell_id].get_or_add_x(name);
+            ids.components[cell_id].get_or_add_y(name);
+        }
+
+        const auto id = ids.alloc_grid_component();
+        auto&      g  = ids.grid_components.get(ids.components[id].id.grid_id);
+        g.resize(rows, cols, cell_id);
+        g.wrapping  = wrapping;
+        g.out_ports = out;
+        g.in_ports  = in;
+        g.neighbors = n;
+        return id;
+    });
+
+    mod.read([&](const auto&, const auto& ids) {
+        irt::data_array<irt::grid_component::child, irt::child_id> cache;
+        irt::data_array<irt::connection, irt::connection_id>       cons;
+        irt::vector<irt::name_str>                                 cache_names;
+
+        const auto& g = ids.grid_components.get(
+          ids.components[grid_id].id.grid_id);
+        ret.status = g.build_cache(ids, cache, cons, cache_names);
+
+        for (const auto& con : cons) {
+            const auto& src      = cache.get(con.src);
+            const auto& dst      = cache.get(con.dst);
+            const auto  out_name = ids.components[src.compo_id]
+                                    .y.template get<irt::port_str>(
+                                      con.index_src.compo);
+            const auto in_name = ids.components[dst.compo_id]
+                                   .x.template get<irt::port_str>(
+                                     con.index_dst.compo);
+
+            ret.links.emplace_back(fmt::format("{},{}:{}->{},{}:{}", src.row,
+                                               src.col, out_name.sv(), dst.row,
+                                               dst.col, in_name.sv()));
+        }
+    });
+
+    std::ranges::sort(ret.links);
+    return ret;
+}
+
 static auto get_connection_number(const irt::simulation& sim) noexcept
 {
     const auto block_node_number = std::accumulate(
@@ -1682,6 +1755,157 @@ int main()
         irt::on_error_callback = callback;
     };
 
+    "grid: four cardinal neighbors"_test = [] {
+        using grid   = irt::grid_component;
+        const auto r = make_grid_links(
+          3, 3, grid::wrap::none, grid::port_names::cardinal,
+          grid::port_names::cardinal, grid::neighborhood::four);
+
+        expect(fatal(r.status.has_value()));
+        expect(eq(r.links.size(), 24u));
+        expect(r.has("1,1:N->0,1:S"));
+        expect(r.has("1,1:S->2,1:N"));
+        expect(r.has("1,1:W->1,0:E"));
+        expect(r.has("1,1:E->1,2:W"));
+        expect(r.has("0,0:E->0,1:W"));
+        expect(not r.has("0,0:N->2,0:S"));
+    };
+
+    "grid: eight offset neighbors"_test = [] {
+        using grid   = irt::grid_component;
+        const auto r = make_grid_links(
+          3, 3, grid::wrap::none, grid::port_names::offset,
+          grid::port_names::offset, grid::neighborhood::eight);
+
+        expect(fatal(r.status.has_value()));
+        expect(eq(r.links.size(), 40u));
+        for (const auto link :
+             { "1,1:45->0,1:65", "1,1:65->2,1:45", "1,1:54->1,0:56",
+               "1,1:56->1,2:54", "1,1:44->0,0:66", "1,1:46->0,2:64",
+               "1,1:64->2,0:46", "1,1:66->2,2:44" })
+            expect(r.has(link)) << link;
+    };
+
+    "grid: the output and input port names may differ"_test = [] {
+        using grid   = irt::grid_component;
+        const auto r = make_grid_links(
+          3, 3, grid::wrap::none, grid::port_names::offset,
+          grid::port_names::cardinal, grid::neighborhood::eight);
+
+        expect(fatal(r.status.has_value()));
+        expect(r.has("1,1:45->0,1:S"));
+        expect(r.has("1,1:56->1,2:W"));
+        expect(r.has("1,1:64->2,0:NE"));
+
+        const auto single = make_grid_links(
+          3, 3, grid::wrap::none, grid::port_names::single,
+          grid::port_names::cardinal, grid::neighborhood::four);
+        expect(single.has("1,1:out->0,1:S"));
+        expect(single.has("1,1:out->1,2:W"));
+    };
+
+    "grid: a torus connects every cell to distinct neighbors"_test = [] {
+        using grid       = irt::grid_component;
+        const auto torus = make_grid_links(
+          3, 3, grid::wrap::torus, grid::port_names::single,
+          grid::port_names::single, grid::neighborhood::eight);
+        expect(fatal(torus.status.has_value()));
+        expect(eq(torus.links.size(), 72u));
+        expect(torus.has("0,0:out->2,2:in"));
+
+        const auto vertical = make_grid_links(
+          3, 3, grid::wrap::vertical, grid::port_names::cardinal,
+          grid::port_names::cardinal, grid::neighborhood::four);
+        expect(vertical.has("0,0:N->2,0:S"));
+        expect(not vertical.has("0,0:W->0,2:E"));
+
+        const auto horizontal = make_grid_links(
+          3, 3, grid::wrap::horizontal, grid::port_names::cardinal,
+          grid::port_names::cardinal, grid::neighborhood::four);
+        expect(horizontal.has("0,0:W->0,2:E"));
+        expect(not horizontal.has("0,0:N->2,0:S"));
+    };
+
+    "grid: a small wrapped grid connects no cell twice"_test = [] {
+        using grid     = irt::grid_component;
+        const auto one = make_grid_links(
+          1, 1, grid::wrap::torus, grid::port_names::single,
+          grid::port_names::single, grid::neighborhood::eight);
+        expect(fatal(one.status.has_value()));
+        expect(one.links.empty());
+
+        // The north and south neighbors are the same cell: a single port
+        // would receive each message twice.
+        const auto single = make_grid_links(
+          2, 2, grid::wrap::torus, grid::port_names::single,
+          grid::port_names::single, grid::neighborhood::four);
+        expect(eq(single.links.size(), 8u));
+        expect(std::ranges::adjacent_find(single.links) == single.links.end());
+
+        const auto cardinal = make_grid_links(
+          2, 2, grid::wrap::torus, grid::port_names::cardinal,
+          grid::port_names::cardinal, grid::neighborhood::four);
+        expect(eq(cardinal.links.size(), 16u));
+        expect(cardinal.has("0,0:N->1,0:S"));
+        expect(cardinal.has("0,0:S->1,0:N"));
+    };
+
+    "grid: hexagonal neighbors"_test = [] {
+        using grid   = irt::grid_component;
+        const auto r = make_grid_links(
+          4, 4, grid::wrap::none, grid::port_names::cardinal,
+          grid::port_names::cardinal, grid::neighborhood::six);
+        expect(fatal(r.status.has_value()));
+
+        // The odd rows are shifted half a cell to the east.
+        for (const auto link :
+             { "1,1:W->1,0:E", "1,1:E->1,2:W", "1,1:NW->0,1:SE",
+               "1,1:NE->0,2:SW", "1,1:SW->2,1:NE", "1,1:SE->2,2:NW",
+               "2,1:NW->1,0:SE", "2,1:NE->1,1:SW", "2,1:SW->3,0:NE",
+               "2,1:SE->3,1:NW" })
+            expect(r.has(link)) << link;
+        expect(not r.has("1,1:N->0,1:S"));
+
+        const auto torus = make_grid_links(
+          4, 4, grid::wrap::torus, grid::port_names::single,
+          grid::port_names::single, grid::neighborhood::six);
+        expect(fatal(torus.status.has_value()));
+        expect(eq(torus.links.size(), 4u * 4u * 6u));
+    };
+
+    "grid: a hexagonal grid refuses offsets and odd wrapped rows"_test = [] {
+        using grid             = irt::grid_component;
+        auto callback          = irt::on_error_callback;
+        irt::on_error_callback = nullptr;
+
+        const auto offsets = make_grid_links(
+          4, 4, grid::wrap::none, grid::port_names::offset,
+          grid::port_names::cardinal, grid::neighborhood::six);
+        expect(offsets.status.has_error());
+
+        const auto odd = make_grid_links(
+          3, 4, grid::wrap::vertical, grid::port_names::single,
+          grid::port_names::single, grid::neighborhood::six);
+        expect(odd.status.has_error());
+
+        const auto odd_unwrapped = make_grid_links(
+          3, 4, grid::wrap::horizontal, grid::port_names::single,
+          grid::port_names::single, grid::neighborhood::six);
+        expect(odd_unwrapped.status.has_value());
+
+        irt::on_error_callback = callback;
+    };
+
+    "grid: the coordinates are checked against the grid size"_test = [] {
+        irt::grid_component g;
+        g.resize(2, 3, irt::undefined<irt::component_id>());
+
+        expect(g.is_coord_valid(1, 2));
+        expect(not g.is_coord_valid(2, 0));
+        expect(not g.is_coord_valid(0, 3));
+        expect(not g.is_coord_valid(-1, 0));
+    };
+
     "grid-3x3-empty-con"_test = [] {
         irt::modeling     mod;
         irt::project      pj;
@@ -2196,7 +2420,7 @@ int main()
             auto&      g       = ids.grid_components.get(grid.id.grid_id);
             g.resize(3, 3, cell_id);
             g.children()[g.pos(0, 0)] = irt::undefined<irt::component_id>();
-            g.opts                    = irt::grid_component::options::none;
+            g.wrapping                = irt::grid_component::wrap::none;
             auto grid_in              = grid.get_or_add_x("in");
             expect(!!g.connect_input(grid_in, 2, 2, cell_in));
             target_name = g.make_unique_name_id(2, 2);
@@ -2755,9 +2979,9 @@ int main()
             auto& cg    = ids.components[cg_id];
             auto& g     = ids.grid_components.get(cg.id.grid_id);
             g.resize(5, 5, c3_id);
-            g.opts                = irt::grid_component::options::none;
-            g.in_connection_type  = irt::grid_component::type::in_out;
-            g.out_connection_type = irt::grid_component::type::in_out;
+            g.wrapping            = irt::grid_component::wrap::none;
+            g.in_ports            = irt::grid_component::port_names::single;
+            g.out_ports           = irt::grid_component::port_names::single;
             g.neighbors           = irt::grid_component::neighborhood::four;
 
             cell_number = g.cells_number();
@@ -2858,8 +3082,8 @@ int main()
                 auto& cg    = ids.components[cg_id];
                 auto& g     = ids.grid_components.get(cg.id.grid_id);
                 g.resize(5, 5, c3_id);
-                g.in_connection_type  = irt::grid_component::type::in_out;
-                g.out_connection_type = irt::grid_component::type::in_out;
+                g.in_ports  = irt::grid_component::port_names::single;
+                g.out_ports = irt::grid_component::port_names::single;
 
                 cell_number = g.cells_number();
 
@@ -3003,8 +3227,8 @@ int main()
             auto& cg    = ids.components[cg_id];
             auto& g     = ids.grid_components.get(cg.id.grid_id);
             g.resize(5, 5, compo_id);
-            g.in_connection_type  = irt::grid_component::type::in_out;
-            g.out_connection_type = irt::grid_component::type::in_out;
+            g.in_ports            = irt::grid_component::port_names::single;
+            g.out_ports           = irt::grid_component::port_names::single;
             g.neighbors           = irt::grid_component::neighborhood::four;
             cell_number           = g.cells_number();
 
@@ -3189,8 +3413,8 @@ int main()
             auto& cg    = ids.components[cg_id];
             auto& g     = ids.grid_components.get(cg.id.grid_id);
             g.resize(5, 5, compo_id);
-            g.in_connection_type  = irt::grid_component::type::in_out;
-            g.out_connection_type = irt::grid_component::type::in_out;
+            g.in_ports            = irt::grid_component::port_names::single;
+            g.out_ports           = irt::grid_component::port_names::single;
             g.neighbors           = irt::grid_component::neighborhood::eight;
             cell_number           = g.cells_number();
 
@@ -3275,8 +3499,8 @@ int main()
                 auto& cg = ids.components[cg_id];
                 auto& g  = ids.grid_components.get(cg.id.grid_id);
                 g.resize(5, 5, compo_id);
-                g.in_connection_type  = irt::grid_component::type::in_out;
-                g.out_connection_type = irt::grid_component::type::in_out;
+                g.in_ports            = irt::grid_component::port_names::single;
+                g.out_ports           = irt::grid_component::port_names::single;
                 g.neighbors           = irt::grid_component::neighborhood::four;
                 cg_output_port_id     = cg.get_or_add_y("out");
 
@@ -4781,8 +5005,10 @@ int main()
             const auto id = ids.alloc_grid_component();
             auto& grid = ids.grid_components.get(ids.components[id].id.grid_id);
             grid.resize(2, 3, irt::undefined<irt::component_id>());
-            grid.opts      = irt::grid_component::options::torus;
+            grid.wrapping  = irt::grid_component::wrap::torus;
             grid.neighbors = irt::grid_component::neighborhood::eight;
+            grid.in_ports  = irt::grid_component::port_names::offset;
+            grid.out_ports = irt::grid_component::port_names::single;
             return id;
         });
 
@@ -4796,11 +5022,52 @@ int main()
               ids.components[*read].id.grid_id);
             expect(eq(grid.row(), 2));
             expect(eq(grid.column(), 3));
-            expect(grid.opts == irt::grid_component::options::torus);
+            expect(grid.wrapping == irt::grid_component::wrap::torus);
             expect(grid.neighbors == irt::grid_component::neighborhood::eight);
+            expect(grid.in_ports == irt::grid_component::port_names::offset);
+            expect(grid.out_ports == irt::grid_component::port_names::single);
         });
 
         expect(same_buffers(first, json_save_component(mod, *read)));
+    };
+
+    "json: a grid of the old format is read"_test = [] {
+        irt::modeling mod;
+
+        const auto id = mod.write([&](auto&, auto& ids) {
+            const auto id = ids.alloc_grid_component();
+            auto& grid = ids.grid_components.get(ids.components[id].id.grid_id);
+            grid.resize(2, 2, irt::undefined<irt::component_id>());
+            grid.wrapping  = irt::grid_component::wrap::horizontal;
+            grid.in_ports  = irt::grid_component::port_names::offset;
+            grid.out_ports = irt::grid_component::port_names::cardinal;
+            return id;
+        });
+
+        const auto saved = json_save_component(mod, id);
+        auto       old   = std::string(saved.data(), saved.size());
+
+        const auto replace = [&](std::string_view from, std::string_view to) {
+            const auto pos = old.find(from);
+            expect(fatal(pos != std::string::npos)) << from;
+            old.replace(pos, from.size(), to);
+        };
+        replace(R"("in-ports": "offset")", R"("in-connection-type": 2)");
+        replace(R"("out-ports": "cardinal")", R"("out-connection-type": 1)");
+        replace(R"("wrap": "horizontal")", R"("options": "column_cylinder")");
+
+        const auto read = json_load_component(mod, old);
+        expect(fatal(read.has_value()));
+
+        mod.read([&](const auto&, const auto& ids) {
+            const auto& grid = ids.grid_components.get(
+              ids.components[*read].id.grid_id);
+            expect(grid.wrapping == irt::grid_component::wrap::horizontal);
+            expect(grid.in_ports == irt::grid_component::port_names::offset);
+            expect(grid.out_ports == irt::grid_component::port_names::cardinal);
+        });
+
+        expect(same_buffers(saved, json_save_component(mod, *read)));
     };
 
     "json: the wrappers without component are valid json"_test = [] {

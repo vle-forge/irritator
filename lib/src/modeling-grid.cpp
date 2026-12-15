@@ -9,81 +9,162 @@
 #include <irritator/modeling-helpers.hpp>
 #include <irritator/modeling.hpp>
 
+#include <algorithm>
+#include <array>
+#include <optional>
+#include <span>
 #include <utility>
 
 namespace irt {
 
-enum class p_id : u8 {
-    in,
-    out,
-    N,
-    S,
-    W,
-    E,
-    NE,
-    SE,
-    NW,
-    SW,
-    n4,
-    n5,
-    n6,
-    n44,
-    n45,
-    n46,
-    n54,
-    n55,
-    n56,
-    n64,
-    n65,
-    n66
+namespace {
+
+using port_names   = grid_component::port_names;
+using neighborhood = grid_component::neighborhood;
+
+enum class direction : u8 { N, S, W, E, NW, NE, SW, SE };
+
+struct offset {
+    i32 dr;
+    i32 dc;
 };
 
-constexpr static inline std::string_view p_names[] = {
-    "in", "out", "N",  "S",  "W",  "E",  "NE", "SE", "NW", "SW", "4",
-    "5",  "6",   "44", "45", "46", "54", "55", "56", "64", "65", "66"
+constexpr std::array<offset, 8> square_offsets = { {
+  { -1, 0 },
+  { 1, 0 },
+  { 0, -1 },
+  { 0, 1 },
+  { -1, -1 },
+  { -1, 1 },
+  { 1, -1 },
+  { 1, 1 },
+} };
+
+constexpr std::array<direction, 8> opposites = { direction::S,  direction::N,
+                                                 direction::E,  direction::W,
+                                                 direction::SE, direction::SW,
+                                                 direction::NE, direction::NW };
+
+constexpr std::array<std::string_view, 8> cardinal_names = { "N",  "S",  "W",
+                                                             "E",  "NW", "NE",
+                                                             "SW", "SE" };
+
+constexpr std::array<std::string_view, 8> offset_names = { "45", "65", "54",
+                                                           "56", "44", "46",
+                                                           "64", "66" };
+
+constexpr std::array<direction, 4> four_directions = {
+    direction::N, direction::S, direction::W, direction::E
 };
 
-constexpr static int compute_grid_connections_size(
-  const grid_component& grid) noexcept
+constexpr std::array<direction, 8> eight_directions = {
+    direction::N,  direction::S,  direction::W,  direction::E,
+    direction::NW, direction::NE, direction::SW, direction::SE
+};
+
+constexpr std::array<direction, 6> six_directions = {
+    direction::W,  direction::E,  direction::NW,
+    direction::NE, direction::SW, direction::SE
+};
+
+constexpr auto directions(const neighborhood n) noexcept
+  -> std::span<const direction>
 {
-    const int children = grid.cells_number();
-
-    int row_mult = 0;
-    int col_mult = 0;
-
-    switch (grid.opts) {
-    case grid_component::options::none:
-        break;
-    case grid_component::options::column_cylinder:
-        col_mult = 1;
-        break;
-    case grid_component::options::row_cylinder:
-        row_mult = 1;
-        break;
-    case grid_component::options::torus:
-        col_mult = 1;
-        row_mult = 1;
-        break;
+    switch (n) {
+    case neighborhood::four:
+        return four_directions;
+    case neighborhood::eight:
+        return eight_directions;
+    case neighborhood::six:
+        return six_directions;
     }
 
-    int children_mult = 1;
-
-    switch (grid.neighbors) {
-    case grid_component::neighborhood::eight:
-        children_mult = 8;
-        break;
-    case irt::grid_component::neighborhood::four:
-        children_mult = 4;
-        break;
-    }
-
-    // Replace 8x with the number of input/output connections for each children
-    // components.
-
-    return 8 * children * children_mult + grid.column() * col_mult +
-           grid.row() * row_mult;
+    unreachable();
 }
 
+constexpr auto out_port_name(const port_names names, const direction d) noexcept
+  -> std::string_view
+{
+    switch (names) {
+    case port_names::single:
+        return "out";
+    case port_names::cardinal:
+        return cardinal_names[ordinal(d)];
+    case port_names::offset:
+        return offset_names[ordinal(d)];
+    }
+
+    unreachable();
+}
+
+constexpr auto in_port_name(const port_names names, const direction d) noexcept
+  -> std::string_view
+{
+    switch (names) {
+    case port_names::single:
+        return "in";
+    case port_names::cardinal:
+        return cardinal_names[ordinal(opposites[ordinal(d)])];
+    case port_names::offset:
+        return offset_names[ordinal(opposites[ordinal(d)])];
+    }
+
+    unreachable();
+}
+
+// The odd rows of a hexagonal grid are shifted half a cell to the east: their
+// diagonal neighbors are one column further east than those of an even row.
+constexpr auto neighbor_offset(const neighborhood n,
+                               const direction    d,
+                               const i32          row) noexcept -> offset
+{
+    auto o = square_offsets[ordinal(d)];
+
+    if (n == neighborhood::six and o.dr != 0) {
+        const bool odd  = (row & 1) != 0;
+        const bool west = d == direction::NW or d == direction::SW;
+        o.dc            = west ? (odd ? 0 : -1) : (odd ? 1 : 0);
+    }
+
+    return o;
+}
+
+struct cell {
+    i32 row;
+    i32 col;
+};
+
+/// @return The neighbor or nothing when it is outside the grid or the cell
+/// itself, as in a wrapped grid of one row or column.
+auto neighbor_of(const grid_component& grid,
+                 const cell            from,
+                 const direction       d) noexcept -> std::optional<cell>
+{
+    using wrap = grid_component::wrap;
+
+    const auto o = neighbor_offset(grid.neighbors, d, from.row);
+    auto       r = from.row + o.dr;
+    auto       c = from.col + o.dc;
+
+    if (r < 0 or r >= grid.row()) {
+        if (not any_equal(grid.wrapping, wrap::vertical, wrap::torus))
+            return std::nullopt;
+        r = (r + grid.row()) % grid.row();
+    }
+
+    if (c < 0 or c >= grid.column()) {
+        if (not any_equal(grid.wrapping, wrap::horizontal, wrap::torus))
+            return std::nullopt;
+        c = (c + grid.column()) % grid.column();
+    }
+
+    if (r == from.row and c == from.col)
+        return std::nullopt;
+
+    return cell{ r, c };
+}
+
+} // namespace
 static auto build_grid_children(
   const grid_component&                        grid,
   const component_access&                      ids,
@@ -132,207 +213,145 @@ struct split_name {
     std::string_view right;
 };
 
-static void connection_add(
-  const grid_component& /*grid*/,
-  const component_access&                      ids,
-  child_id                                     src,
-  std::string_view                             port_src,
-  child_id                                     dst,
-  std::string_view                             port_dst,
-  data_array<grid_component::child, child_id>& cache,
-  data_array<connection, connection_id>&       cache_connections) noexcept
+namespace {
+
+struct port_pair {
+    port_id src;
+    port_id dst;
+};
+
+/// Most cells of a grid are the same component: the ports joining two
+/// neighbors are searched once for each couple of components and direction.
+class port_matcher
 {
-    auto* child_src = cache.try_to_get(src);
-    auto* child_dst = cache.try_to_get(dst);
+public:
+    auto find(const component_access& ids,
+              const component_id      src,
+              const component_id      dst,
+              const direction         d,
+              const std::string_view  out,
+              const std::string_view  in) noexcept
+      -> std::optional<std::span<const port_pair>>
+    {
+        for (const auto& m : m_matches)
+            if (m.src == src and m.dst == dst and m.dir == d)
+                return pairs_of(m);
 
-    debug::ensure(child_src and child_dst);
+        const auto first = m_pairs.size();
 
-    if (not child_src or not child_dst)
-        return;
+        bool enough_memory = true;
+        ids.components[src].y.template for_each<port_str>(
+          [&](const auto sid, const auto& sname) noexcept {
+              const split_name p_src(sname.sv());
+              if (p_src.left != out)
+                  return;
 
-    if (not(ids.exists(child_src->compo_id) and
-            ids.exists(child_dst->compo_id)))
-        return;
-
-    ids.components[child_src->compo_id].y.template for_each<port_str>(
-      [&](const auto sid, const auto& sname) noexcept {
-          split_name p_src(sname.sv());
-
-          if (port_src == p_src.left) {
-              ids.components[child_dst->compo_id].x.template for_each<port_str>(
-                [&](const auto did, const auto dname) noexcept {
-                    split_name p_dst(dname.sv());
-
-                    if (port_dst == p_dst.left) {
-                        if (p_src.right == p_dst.right)
-                            cache_connections.alloc(src, sid, dst, did);
-                    }
+              ids.components[dst].x.template for_each<port_str>(
+                [&](const auto did, const auto& dname) noexcept {
+                    const split_name p_dst(dname.sv());
+                    if (p_dst.left == in and p_src.right == p_dst.right and
+                        not m_pairs.emplace_back(sid, did))
+                        enough_memory = false;
                 });
-          }
-      });
-}
+          });
 
-static void build_grid_connections(
-  const grid_component&                        grid,
-  const component_access&                      ids,
-  const vector<child_id>&                      vec,
-  data_array<grid_component::child, child_id>& cache,
-  data_array<connection, connection_id>&       cache_connections,
-  vector<name_str>& /*cache_names*/,
-  const int row,
-  const int col) noexcept
-{
-    struct destination {
-        int  r; // row index [0..grid.row[
-        int  c; // column index [0..grid.column[
-        p_id p; // input port identifier.
+        if (not enough_memory)
+            return std::nullopt;
+
+        const auto* m = m_matches.emplace_back(
+          src, dst, d, static_cast<u32>(first),
+          static_cast<u32>(m_pairs.size() - first));
+
+        if (not m)
+            return std::nullopt;
+
+        return pairs_of(*m);
+    }
+
+private:
+    struct match {
+        component_id src;
+        component_id dst;
+        direction    dir;
+        u32          first;
+        u32          count;
     };
 
-    std::array<p_id, 8>        srcs;
-    std::array<destination, 8> dests;
-    std::array<bool, 8>        valids;
-
-    switch (grid.out_connection_type) {
-    case grid_component::type::in_out:
-        srcs.fill(p_id::out);
-        break;
-
-    case grid_component::type::name:
-        srcs[0] = { p_id::NE };
-        srcs[1] = { p_id::NW };
-        srcs[2] = { p_id::SE };
-        srcs[3] = { p_id::SW };
-        srcs[4] = { p_id::N };
-        srcs[5] = { p_id::S };
-        srcs[6] = { p_id::E };
-        srcs[7] = { p_id::W };
-        break;
-
-    case grid_component::type::number:
-        srcs[0] = { p_id::n44 };
-        srcs[1] = { p_id::n46 };
-        srcs[2] = { p_id::n64 };
-        srcs[3] = { p_id::n66 };
-        srcs[4] = { p_id::n45 };
-        srcs[5] = { p_id::n54 };
-        srcs[6] = { p_id::n56 };
-        srcs[7] = { p_id::n65 };
-        break;
+    auto pairs_of(const match& m) const noexcept -> std::span<const port_pair>
+    {
+        return std::span(m_pairs.data() + m.first, m.count);
     }
 
-    switch (grid.in_connection_type) {
-    case grid_component::type::in_out:
-        dests[0] = { row - 1, col - 1, p_id::in };
-        dests[1] = { row - 1, col + 1, p_id::in };
-        dests[2] = { row + 1, col - 1, p_id::in };
-        dests[3] = { row + 1, col + 1, p_id::in };
-        dests[4] = { row - 1, col, p_id::in };
-        dests[5] = { row + 1, col, p_id::in };
-        dests[6] = { row, col - 1, p_id::in };
-        dests[7] = { row, col + 1, p_id::in };
-        break;
+    vector<match>     m_matches;
+    vector<port_pair> m_pairs;
+};
 
-    case grid_component::type::name:
-        dests[0] = { row - 1, col - 1, p_id::SW };
-        dests[1] = { row - 1, col + 1, p_id::SE };
-        dests[2] = { row + 1, col - 1, p_id::NW };
-        dests[3] = { row + 1, col + 1, p_id::NE };
-        dests[4] = { row - 1, col, p_id::S };
-        dests[5] = { row + 1, col, p_id::N };
-        dests[6] = { row, col - 1, p_id::W };
-        dests[7] = { row, col + 1, p_id::E };
-        break;
-
-    case grid_component::type::number:
-        dests[0] = { row - 1, col - 1, p_id::n66 };
-        dests[1] = { row + 1, col - 1, p_id::n64 };
-        dests[2] = { row + 1, col, p_id::n46 };
-        dests[3] = { row, col + 1, p_id::n44 };
-        dests[4] = { row - 1, col + 1, p_id::n65 };
-        dests[5] = { row + 1, col + 1, p_id::n56 };
-        dests[6] = { row - 1, col, p_id::n54 };
-        dests[7] = { row, col - 1, p_id::n45 };
-        break;
-    }
-
-    if (grid.neighbors == grid_component::neighborhood::eight) {
-        std::fill_n(valids.begin(), 8u, true);
-    } else {
-        std::fill_n(valids.begin(), 4, false);
-        std::fill_n(valids.begin() + 4, 4, true);
-    }
-
-    if (any_equal(grid.opts,
-                  grid_component::options::column_cylinder,
-                  grid_component::options::torus)) {
-        for (std::size_t i = 0; i < valids.size(); ++i) {
-            if (valids[i]) {
-                if (dests[i].c < 0)
-                    dests[i].c = grid.column() - 1;
-                else if (dests[i].c >= grid.column())
-                    dests[i].c = 0;
-            }
-        }
-    } else {
-        for (std::size_t i = 0; i < valids.size(); ++i)
-            if (valids[i])
-                valids[i] = 0 <= dests[i].c and dests[i].c < grid.column();
-    }
-
-    if (any_equal(grid.opts,
-                  grid_component::options::row_cylinder,
-                  grid_component::options::torus)) {
-        for (std::size_t i = 0; i < valids.size(); ++i) {
-            if (valids[i]) {
-                if (dests[i].r < 0)
-                    dests[i].r = grid.row() - 1;
-                else if (dests[i].r >= grid.row())
-                    dests[i].r = 0;
-            }
-        }
-    } else {
-        for (std::size_t i = 0; i < valids.size(); ++i)
-            if (valids[i])
-                valids[i] = 0 <= dests[i].r and dests[i].r < grid.row();
-    }
-
-    if (const auto c_src = vec[grid.pos(row, col)]; is_defined(c_src)) {
-        for (std::size_t i = 0; i < valids.size(); ++i) {
-            if (valids[i]) {
-                debug::ensure(0 <= dests[i].r and dests[i].r < grid.row());
-                debug::ensure(0 <= dests[i].c and dests[i].c < grid.column());
-
-                if (const auto c_dst = vec[grid.pos(dests[i].r, dests[i].c)];
-                    is_defined(c_dst)) {
-
-                    connection_add(grid,
-                                   ids,
-                                   c_src,
-                                   p_names[ordinal(srcs[i])],
-                                   c_dst,
-                                   p_names[ordinal(dests[i].p)],
-                                   cache,
-                                   cache_connections);
-                }
-            }
-        }
-    }
-}
-
-static void build_grid_connections(
-  const grid_component&                        grid,
-  const component_access&                      ids,
-  const vector<child_id>&                      vec,
-  data_array<grid_component::child, child_id>& cache,
-  data_array<connection, connection_id>&       cache_connections,
-  vector<name_str>&                            cache_names) noexcept
+/// Calls `fn(src, src_port, dst, dst_port)` for every connection between
+/// neighbors. Two directions that reach the same cell with the same ports, as
+/// in a wrapped grid of two rows, give one connection.
+template<typename Function>
+bool for_each_grid_connection(
+  const grid_component&                              grid,
+  const component_access&                            ids,
+  const vector<child_id>&                            children,
+  const data_array<grid_component::child, child_id>& cache,
+  port_matcher&                                      matcher,
+  Function&&                                         fn) noexcept
 {
-    for (int row = 0; row < grid.row(); ++row)
-        for (int col = 0; col < grid.column(); ++col)
-            build_grid_connections(
-              grid, ids, vec, cache, cache_connections, cache_names, row, col);
+    struct visited {
+        child_id         dst;
+        std::string_view out;
+        std::string_view in;
+    };
+
+    const auto dirs = directions(grid.neighbors);
+
+    for (i32 row = 0; row < grid.row(); ++row) {
+        for (i32 col = 0; col < grid.column(); ++col) {
+            const auto src = children[grid.pos(row, col)];
+            if (is_undefined(src))
+                continue;
+
+            std::array<visited, 8> seen;
+            std::size_t            seen_nb = 0;
+
+            for (const auto d : dirs) {
+                const auto nb = neighbor_of(grid, cell{ row, col }, d);
+                if (not nb)
+                    continue;
+
+                const auto dst = children[grid.pos(nb->row, nb->col)];
+                if (is_undefined(dst))
+                    continue;
+
+                const auto out = out_port_name(grid.out_ports, d);
+                const auto in  = in_port_name(grid.in_ports, d);
+
+                const auto already = std::any_of(
+                  seen.begin(), seen.begin() + seen_nb, [&](const auto& v) {
+                      return v.dst == dst and v.out == out and v.in == in;
+                  });
+                if (already)
+                    continue;
+
+                seen[seen_nb++] = visited{ dst, out, in };
+
+                const auto pairs = matcher.find(ids, cache.get(src).compo_id,
+                                                cache.get(dst).compo_id, d, out,
+                                                in);
+                if (not pairs)
+                    return false;
+
+                for (const auto& p : *pairs)
+                    fn(src, p.src, dst, p.dst);
+            }
+        }
+    }
+
+    return true;
 }
 
+} // namespace
 name_str grid_component::make_unique_name_id(int row, int col) const noexcept
 {
     debug::ensure(is_coord_valid(row, col));
@@ -401,21 +420,37 @@ expected<void> grid_component::build_cache(
     cache_connections.clear();
     cache_names.clear();
 
-    const auto children    = this->cells_number();
-    const auto connections = compute_grid_connections_size(*this);
+    // The odd rows are shifted: a wrapped odd row would meet a shifted row.
+    if (neighbors == neighborhood::six and
+        (any_equal(port_names::offset, in_ports, out_ports) or
+         (any_equal(wrapping, wrap::vertical, wrap::torus) and m_row % 2)))
+        return make_error(modeling_errc::grid_hexagon_error);
+
+    const auto children = this->cells_number();
 
     cache.reserve(children);
-    cache_connections.reserve(connections);
-
     if (not cache.can_alloc(children))
         return make_error(modeling_errc::grid_children_container_full);
 
+    const auto vec = build_grid_children(*this, ids, cache, cache_names);
+
+    port_matcher matcher;
+    i64          connections = 0;
+    if (not for_each_grid_connection(
+          *this, ids, vec, cache, matcher,
+          [&](auto, auto, auto, auto) { ++connections; }))
+        return make_error(modeling_errc::grid_connection_container_full);
+
+    cache_connections.reserve(connections);
     if (not cache_connections.can_alloc(connections))
         return make_error(modeling_errc::grid_connection_container_full);
 
-    const auto vec = build_grid_children(*this, ids, cache, cache_names);
-    build_grid_connections(
-      *this, ids, vec, cache, cache_connections, cache_names);
+    for_each_grid_connection(
+      *this, ids, vec, cache, matcher,
+      [&](const child_id src, const port_id src_port, const child_id dst,
+          const port_id dst_port) noexcept {
+          cache_connections.alloc(src, src_port, dst, dst_port);
+      });
 
     return success();
 }

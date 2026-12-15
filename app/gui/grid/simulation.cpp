@@ -15,6 +15,7 @@
 #include <irritator/modeling.hpp>
 
 #include "application.hpp"
+#include "grid/grid-layout.hpp"
 #include "internal.hpp"
 
 namespace irt {
@@ -91,46 +92,31 @@ static bool display_grid_simulation(application&            app,
                            ImVec2(canvas_p1.x, canvas_p0.y + y),
                            IM_COL32(200, 200, 200, 40));
 
-    for (int row = 0; row < grid.row(); ++row) {
-        for (int col = 0; col < grid.column(); ++col) {
-            ImVec2 p_min(
-              origin.x + (col * (grid_sim.distance.x + grid_sim.size.x) *
-                          grid_sim.zoom[0]),
-              origin.y + (row * (grid_sim.distance.y + grid_sim.size.y) *
-                          grid_sim.zoom[1]));
+    const auto layout = grid_layout{
+        .origin  = { origin.x, origin.y },
+        .size    = { grid_sim.size.x * grid_sim.zoom[0],
+                     grid_sim.size.y * grid_sim.zoom[1] },
+        .gap     = { grid_sim.distance.x * grid_sim.zoom[0],
+                     grid_sim.distance.y * grid_sim.zoom[1] },
+        .rows    = grid.row(),
+        .cols    = grid.column(),
+        .hexagon = grid.neighbors == grid_component::neighborhood::six,
+    };
 
-            ImVec2 p_max(p_min.x + grid_sim.zoom[0] * grid_sim.size.x,
-                         p_min.y + grid_sim.zoom[1] * grid_sim.size.y);
-
-            if (p_min.x <= io.MousePos.x && io.MousePos.x < p_max.x &&
-                p_min.y <= io.MousePos.y && io.MousePos.y < p_max.y &&
-                ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-
-                // @TODO Adding action on user left mouse button click.
-            }
-
-            draw_list->AddRectFilled(
-              p_min,
-              p_max,
+    for (int row = 0; row < grid.row(); ++row)
+        for (int col = 0; col < grid.column(); ++col)
+            draw_grid_cell(
+              *draw_list, layout, row, col,
               get_component_u32color(app, grid.children()[grid.pos(row, col)]));
-        }
-    }
 
     draw_list->PopClipRect();
 
     if (ImGui::BeginPopupContextItem("Canvas-Context")) {
         const auto click_pos = ImGui::GetMousePosOnOpeningCurrentPopup();
-        const auto row =
-          (click_pos.x - origin.x) /
-          ((grid_sim.distance.x + grid_sim.size.x) * grid_sim.zoom[0]);
-        const auto col =
-          (click_pos.y - origin.y) /
-          ((grid_sim.distance.y + grid_sim.size.y) * grid_sim.zoom[1]);
 
-        if (0 <= row and row < grid.row() and 0 <= col and
-            col < grid.column()) {
-            const auto irow      = static_cast<int>(row);
-            const auto icol      = static_cast<int>(col);
+        if (const auto c = layout.cell_at({ click_pos.x, click_pos.y }); c) {
+            const auto irow      = c->row;
+            const auto icol      = c->col;
             const auto uid       = grid.make_unique_name_id(irow, icol);
             const auto tn_id_opt = tn.get_tree_node_id(uid.sv());
 

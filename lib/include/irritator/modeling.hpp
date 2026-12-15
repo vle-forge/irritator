@@ -420,7 +420,9 @@ private:
     vector<component_id> m_children;
 
 public:
-    enum class options : u8 { none = 0, row_cylinder, column_cylinder, torus };
+    /// The borders joined: `vertical` joins the top and bottom rows,
+    /// `horizontal` the left and right columns.
+    enum class wrap : u8 { none = 0, vertical, horizontal, torus };
 
     struct child {
         child(const component_id compo_id_,
@@ -434,19 +436,24 @@ public:
         bitflags<child_flags> flags;
     };
 
-    enum class type : u8 {
-        in_out, //!< Only one port "in" or "out".
-        name,   //!< Cardinal points according to neighbor: "N", "S", "W", "E",
-                //!< "NE", ...
-        number  //!< A tuple of integers that represent neighborhood for
-                //!< examples: (5,5,5) the middle in 3D and the (4,4,5) the
-                //!< top-left cell. (5) the middle in 1D and (6) the
-                //!< righ-cell.
+    /**
+     * The ports a cell uses to talk with a neighbor. An output port names the
+     * neighbor's direction, an input port the sender's direction. Rows grow
+     * to the south and columns to the east.
+     */
+    enum class port_names : u8 {
+        single,   //!< One port "out" or "in" for every neighbor.
+        cardinal, //!< "N", "S", "W", "E", "NW", "NE", "SW" and "SE".
+        offset    //!< Row then column offset plus 5: "45" is the north
+                  //!< neighbor, "56" the east one and "44" the north-west.
     };
 
+    /// `six` makes a hexagonal grid: odd rows are shifted half a cell to the
+    /// east, and a cell has the W, E, NW, NE, SW and SE neighbors.
     enum class neighborhood : u8 {
         four,
         eight,
+        six,
     };
 
     constexpr i32 row() const noexcept { return m_row; }
@@ -471,8 +478,6 @@ public:
         std::fill_n(m_children.data(), m_children.size(), id);
     }
 
-    static inline constexpr auto type_count = 2;
-
     name_str make_unique_name_id(int row, int col) const noexcept;
 
     /**
@@ -486,8 +491,7 @@ public:
                                   std::integral auto c) const noexcept
     {
         return std::cmp_greater_equal(r, 0) and std::cmp_greater_equal(c, 0) and
-               std::cmp_less(r, slimit::upper_bound()) and
-               std::cmp_less(c, slimit::upper_bound());
+               std::cmp_less(r, m_row) and std::cmp_less(c, m_column);
     }
 
     constexpr int pos(std::integral auto r, std::integral auto c) const noexcept
@@ -548,23 +552,18 @@ public:
     data_array<input_connection, input_connection_id>   input_connections;
     data_array<output_connection, output_connection_id> output_connections;
 
-    //! build the @c cache and @c cache_connection data_array according to
-    //! current attributes @c row, @c column, @c opts, @c connection_type and @c
-    //! neighbors.
-    //!
-    //! @param mod Necessary to read, check and build components and
-    //! connections.
-    //! @return success() or @c project::error::not_enough_memory.
+    //! Builds the children and the connections between neighbors.
+    //! @return success(), a container full error or `grid_hexagon_error`.
     expected<void> build_cache(
       const component_access&                      ids,
       data_array<grid_component::child, child_id>& cache,
       data_array<connection, connection_id>&       cache_connections,
       vector<name_str>&                            cache_names) const noexcept;
 
-    options      opts                = options::none;
-    type         in_connection_type  = type::name;
-    type         out_connection_type = type::in_out;
-    neighborhood neighbors           = neighborhood::four;
+    wrap         wrapping  = wrap::none;
+    port_names   in_ports  = port_names::cardinal;
+    port_names   out_ports = port_names::single;
+    neighborhood neighbors = neighborhood::four;
 };
 
 /**

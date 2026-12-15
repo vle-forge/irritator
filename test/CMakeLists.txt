@@ -65,6 +65,11 @@ irritator_add_test(test-random-graph random-graph.cpp
 target_include_directories(test-random-graph PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/../app/gui/graph)
 
+# The placement of the cells of a grid in the graphical interface.
+irritator_add_test(test-grid-layout grid-layout.cpp)
+target_include_directories(test-grid-layout PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/../app/gui/grid)
+
 # The functional test of Klaus Dormann, GPL-3.0, is not distributed: its image
 # assembled with the default configuration enables a long test of the 6502.
 set(IRRITATOR_6502_FUNCTIONAL_TEST "" CACHE FILEPATH

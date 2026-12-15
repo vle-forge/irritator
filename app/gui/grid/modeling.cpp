@@ -3,6 +3,7 @@
 // http://www.boost.org/LICENSE_1_0.txt)
 
 #include "application.hpp"
+#include "grid/grid-layout.hpp"
 #include "internal.hpp"
 #include "irritator/format.hpp"
 
@@ -17,284 +18,92 @@
 
 namespace irt {
 
-static const char* grid_options[] = {
+static const char* grid_wrap_names[] = {
     "none",
-    "row_cylinder",
-    "column_cylinder",
-    "torus",
+    "vertical (top and bottom rows joined)",
+    "horizontal (left and right columns joined)",
+    "torus (both)",
 };
 
-constexpr auto grid_options_count = 4;
-
-static const char* in_grid_type[] = {
-    "in (in[_*] ports)",
-    "name (N, W, S, E, NW, ... port)",
-    "number (4, 6, 44, 45, .., 66, port)",
+static const char* grid_port_names[] = {
+    "single (in[_*] and out[_*] ports)",
+    "cardinal (N, S, W, E, NW, ... ports)",
+    "offset (45, 54, 56, 65, 44, ... ports)",
 };
 
-static const char* out_grid_type[] = {
-    "out (out[_*] ports)",
-    "name (N, W, S, E, NW, ... port)",
-    "number (4, 6, 44, 45, .., 66, port)",
-};
+static const char* grid_neighborhood_names[] = { "four", "eight",
+                                                 "six (hexagon)" };
 
-constexpr static inline auto grid_type_count = 3;
-
-static const char* grid_neighborhood[] = { "four", "eight" };
-
-constexpr static inline auto grid_neighborhood_count = 2;
-
-constexpr inline auto get_default_component_id(const grid_component& g) noexcept
+/// The component of every cell if they are all the same.
+static auto get_default_component_id(const grid_component& g) noexcept
   -> component_id
 {
-    return g.cells_number() > 0 ? undefined<component_id>()
-                                : g.children().front();
+    const auto children = g.children();
+
+    if (children.empty() or std::ranges::any_of(children, [&](const auto id) {
+            return id != children.front();
+        }))
+        return undefined<component_id>();
+
+    return children.front();
 }
 
 static bool show_row_column_widgets(grid_component_editor_data& data) noexcept
 {
     int u = 0;
 
-    u += ImGui::InputInt("row",
-                         &data.row,
-                         grid_component::slimit::lower_bound(),
-                         grid_component::slimit::upper_bound());
+    u += ImGui::InputInt("rows", &data.rows);
+    u += ImGui::InputInt("columns", &data.columns);
 
-    u += ImGui::InputInt("column",
-                         &data.col,
-                         grid_component::slimit::lower_bound(),
-                         grid_component::slimit::upper_bound());
+    data.rows    = std::clamp(data.rows, grid_component::slimit::lower_bound(),
+                              grid_component::slimit::upper_bound());
+    data.columns = std::clamp(data.columns,
+                              grid_component::slimit::lower_bound(),
+                              grid_component::slimit::upper_bound());
 
     return u > 0;
+}
+
+template<typename Enum, std::size_t N>
+static bool combo_enum(const char* label,
+                       Enum&       value,
+                       const char* const (&names)[N]) noexcept
+{
+    int selected = ordinal(value);
+    if (ImGui::Combo(label, &selected, names, static_cast<int>(N)) and
+        selected != ordinal(value)) {
+        value = enum_cast<Enum>(selected);
+        return true;
+    }
+
+    return false;
 }
 
 static bool show_grid_component_options(grid_component& grid) noexcept
 {
-    int u                = 0;
-    int selected_options = ordinal(grid.opts);
+    int u = 0;
 
-    if (ImGui::Combo(
-          "Options", &selected_options, grid_options, grid_options_count)) {
-        if (selected_options != ordinal(grid.opts))
-            grid.opts = static_cast<grid_component::options>(selected_options);
+    u += combo_enum("Wrap", grid.wrapping, grid_wrap_names);
+    u += combo_enum("Neighbors", grid.neighbors, grid_neighborhood_names);
+    u += combo_enum("Output ports", grid.out_ports, grid_port_names);
+    u += combo_enum("Input ports", grid.in_ports, grid_port_names);
 
-        ++u;
-    }
+    if (grid.neighbors == grid_component::neighborhood::six) {
+        if (any_equal(grid_component::port_names::offset, grid.in_ports,
+                      grid.out_ports))
+            ImGui::TextColored(ImVec4(1.f, 0.4f, 0.4f, 1.f),
+                               "A hexagonal grid has no offset ports.");
 
-    {
-        int selected_type = ordinal(grid.out_connection_type);
-        if (ImGui::Combo("Output connection type",
-                         &selected_type,
-                         out_grid_type,
-                         grid_type_count)) {
-            if (selected_type != ordinal(grid.out_connection_type))
-                grid.out_connection_type =
-                  enum_cast<grid_component::type>(selected_type);
-
-            ++u;
-        }
-    }
-
-    {
-        int selected_type = ordinal(grid.in_connection_type);
-        if (ImGui::Combo("Input connection type",
-                         &selected_type,
-                         in_grid_type,
-                         grid_type_count)) {
-            if (selected_type != ordinal(grid.in_connection_type))
-                grid.in_connection_type =
-                  enum_cast<grid_component::type>(selected_type);
-
-            ++u;
-        }
-    }
-
-    int selected_neighbors = ordinal(grid.neighbors);
-    if (ImGui::Combo("Neighbors",
-                     &selected_neighbors,
-                     grid_neighborhood,
-                     grid_neighborhood_count)) {
-        if (selected_neighbors != ordinal(grid.neighbors))
-            grid.neighbors =
-              enum_cast<grid_component::neighborhood>(selected_neighbors);
-
-        ++u;
+        if (any_equal(grid.wrapping, grid_component::wrap::vertical,
+                      grid_component::wrap::torus) and
+            grid.row() % 2)
+            ImGui::TextColored(ImVec4(1.f, 0.4f, 0.4f, 1.f),
+                               "A vertically wrapped hexagonal grid needs an "
+                               "even number of rows.");
     }
 
     return u > 0;
 }
-
-#if 0
-static bool get_or_add_x(component& compo, std::string_view name) noexcept
-{
-    if (is_defined(compo.get_x(name)))
-        return true;
-
-    if (compo.x.can_alloc(1)) {
-        auto id                      = compo.x.alloc_id();
-        compo.x.get<port_option>(id) = port_option::classic;
-        compo.x.get<port_str>(id)    = name;
-        compo.x.get<position>(id).reset();
-        return true;
-    }
-
-    return false;
-}
-
-static bool get_or_add_y(component& compo, std::string_view name) noexcept
-{
-    if (is_defined(compo.get_y(name)))
-        return true;
-
-    if (compo.y.can_alloc(1)) {
-        auto id                      = compo.y.alloc_id();
-        compo.y.get<port_option>(id) = port_option::classic;
-        compo.y.get<port_str>(id)    = name;
-        compo.y.get<position>(id).reset();
-        return true;
-
-        return true;
-    }
-
-    return false;
-}
-
-static bool new_in_out_x(component& compo) noexcept
-{
-    return get_or_add_x(compo, "in");
-}
-
-static bool new_in_out_y(component& compo) noexcept
-{
-    return get_or_add_y(compo, "out");
-}
-
-static bool new_number_4_x(component& compo) noexcept
-{
-    return get_or_add_x(compo, "45") and get_or_add_x(compo, "54") and
-           get_or_add_x(compo, "56") and get_or_add_x(compo, "65");
-}
-
-static bool new_number_4_y(component& compo) noexcept
-{
-    return get_or_add_y(compo, "45") and get_or_add_y(compo, "54") and
-           get_or_add_y(compo, "56") and get_or_add_y(compo, "65");
-}
-
-static bool new_name_4_x(component& compo) noexcept
-{
-    return get_or_add_x(compo, "N") and get_or_add_x(compo, "S") and
-           get_or_add_x(compo, "W") and get_or_add_x(compo, "E");
-}
-
-static bool new_name_4_y(component& compo) noexcept
-{
-    return get_or_add_y(compo, "N") and get_or_add_y(compo, "S") and
-           get_or_add_y(compo, "W") and get_or_add_y(compo, "E");
-}
-
-static bool new_number_8_x(component& compo) noexcept
-{
-    return new_number_4_x(compo) and get_or_add_x(compo, "44") and
-           get_or_add_x(compo, "46") and get_or_add_x(compo, "64") and
-           get_or_add_x(compo, "66");
-}
-
-static bool new_number_8_y(component& compo) noexcept
-{
-    return new_number_4_y(compo) and get_or_add_y(compo, "44") and
-           get_or_add_y(compo, "46") and get_or_add_y(compo, "64") and
-           get_or_add_y(compo, "66");
-}
-
-static bool new_name_8_x(component& compo) noexcept
-{
-    return new_name_4_x(compo) and get_or_add_x(compo, "NW") and
-           get_or_add_x(compo, "NE") and get_or_add_x(compo, "SW") and
-           get_or_add_x(compo, "SE");
-}
-
-static bool new_name_8_y(component& compo) noexcept
-{
-    return new_name_4_y(compo) and get_or_add_y(compo, "NW") and
-           get_or_add_y(compo, "NE") and get_or_add_y(compo, "SW") and
-           get_or_add_y(compo, "SE");
-}
-
-static bool assign_name_x(grid_component& grid, component& compo) noexcept
-{
-    switch (grid.neighbors) {
-    case grid_component::neighborhood::four:
-        switch (grid.in_connection_type) {
-        case grid_component::type::in_out:
-            return new_in_out_x(compo);
-
-        case grid_component::type::name:
-            return new_name_4_x(compo);
-
-        case grid_component::type::number:
-            return new_number_4_x(compo);
-        }
-
-        unreachable();
-        break;
-
-    case grid_component::neighborhood::eight:
-        switch (grid.in_connection_type) {
-        case grid_component::type::in_out:
-            return new_in_out_x(compo);
-
-        case grid_component::type::name:
-            return new_name_8_x(compo);
-
-        case grid_component::type::number:
-            return new_number_8_x(compo);
-        }
-
-        unreachable();
-        break;
-    }
-
-    unreachable();
-}
-
-static bool assign_name_y(grid_component& grid, component& compo) noexcept
-{
-    switch (grid.neighbors) {
-    case grid_component::neighborhood::four:
-        switch (grid.out_connection_type) {
-        case grid_component::type::in_out:
-            return new_in_out_y(compo);
-
-        case grid_component::type::name:
-            return new_name_4_y(compo);
-
-        case grid_component::type::number:
-            return new_number_4_y(compo);
-        }
-
-        unreachable();
-        break;
-
-    case grid_component::neighborhood::eight:
-        switch (grid.out_connection_type) {
-        case grid_component::type::in_out:
-            return new_in_out_y(compo);
-
-        case grid_component::type::name:
-            return new_name_8_y(compo);
-
-        case grid_component::type::number:
-            return new_number_8_y(compo);
-        }
-
-        unreachable();
-        break;
-    }
-
-    unreachable();
-}
-#endif
 
 static bool show_grid_editor_options(application&                app,
                                      grid_component_editor_data& ed,
@@ -348,6 +157,42 @@ static bool show_grid_editor_options(application&                app,
     }
 
     return u > 0;
+}
+
+void draw_grid_cell(ImDrawList&        draw_list,
+                    const grid_layout& layout,
+                    const int          row,
+                    const int          col,
+                    const ImU32        color) noexcept
+{
+    if (layout.hexagon) {
+        std::array<ImVec2, 6> points;
+        const auto            hexagon = layout.hexagon_of(row, col);
+        for (std::size_t i = 0; i < points.size(); ++i)
+            points[i] = ImVec2(hexagon[i].x, hexagon[i].y);
+
+        draw_list.AddConvexPolyFilled(points.data(),
+                                      static_cast<int>(points.size()), color);
+    } else {
+        const auto p = layout.top_left(row, col);
+        draw_list.AddRectFilled(
+          ImVec2(p.x, p.y), ImVec2(p.x + layout.size.x, p.y + layout.size.y),
+          color);
+    }
+}
+
+static auto make_grid_layout(const grid_component_editor_data& ed,
+                             const grid_component&             grid,
+                             const ImVec2 origin) noexcept -> grid_layout
+{
+    return grid_layout{
+        .origin  = { origin.x, origin.y },
+        .size    = { ed.size.x * ed.zoom[0], ed.size.y * ed.zoom[1] },
+        .gap     = { ed.distance.x * ed.zoom[0], ed.distance.y * ed.zoom[1] },
+        .rows    = grid.row(),
+        .cols    = grid.column(),
+        .hexagon = grid.neighbors == grid_component::neighborhood::six,
+    };
 }
 
 static bool show_grid(const component_access&     ids,
@@ -429,52 +274,42 @@ static bool show_grid(const component_access&     ids,
                            ImVec2(canvas_p1.x, canvas_p0.y + y),
                            inner_border);
 
-    for (int row = 0; row < data.row(); ++row) {
-        for (int col = 0; col < data.column(); ++col) {
-            ImVec2 p_min(
-              origin.x + (col * (ed.distance.x + ed.size.x) * ed.zoom[0]),
-              origin.y + (row * (ed.distance.y + ed.size.y) * ed.zoom[1]));
+    const auto layout = make_grid_layout(ed, data, origin);
+    const auto mouse  = layout.cell_at({ io.MousePos.x, io.MousePos.y });
 
-            ImVec2 p_max(p_min.x + ed.zoom[0] * ed.size.x,
-                         p_min.y + ed.zoom[1] * ed.size.y);
-
-            if (p_min.x <= io.MousePos.x && io.MousePos.x < p_max.x &&
-                p_min.y <= io.MousePos.y && io.MousePos.y < p_max.y &&
-                ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
-                data.children()[data.pos(row, col)] = ed.selected_id;
-            }
-
-            draw_list->AddRectFilled(
-              p_min,
-              p_max,
-              get_component_u32color(app, data.children()[data.pos(row, col)]));
-        }
+    if (mouse and is_hovered and
+        ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
+        data.children()[data.pos(mouse->row, mouse->col)] = ed.selected_id;
+        ++u;
     }
+
+    for (int row = 0; row < data.row(); ++row)
+        for (int col = 0; col < data.column(); ++col)
+            draw_grid_cell(
+              *draw_list, layout, row, col,
+              get_component_u32color(app, data.children()[data.pos(row, col)]));
 
     draw_list->PopClipRect();
 
     if (ImGui::BeginPopupContextItem("##GridComponentEditConnection")) {
-        const auto click_pos = ImGui::GetMousePosOnOpeningCurrentPopup();
-        ed.row               = static_cast<int>(
-          std::lround((click_pos.x - origin.x) /
-                      ((ed.distance.x + ed.size.x) * ed.zoom[0])));
-        ed.col = static_cast<int>(
-          std::lround((click_pos.y - origin.y) /
-                      ((ed.distance.y + ed.size.y) * ed.zoom[1])));
+        if (ImGui::IsWindowAppearing()) {
+            const auto click = ImGui::GetMousePosOnOpeningCurrentPopup();
+            const auto c     = layout.cell_at({ click.x, click.y });
 
-        if (0 <= ed.row and ed.row < data.row() and 0 <= ed.col and
-            ed.col < data.column()) {
-            const auto pos = data.pos(ed.row, ed.col);
-            const auto id  = data.children()[pos];
-
-            ed.hovered_component = id;
+            ed.hovered_component = undefined<component_id>();
+            if (c) {
+                ed.cell_row          = c->row;
+                ed.cell_col          = c->col;
+                ed.hovered_component = data
+                                         .children()[data.pos(c->row, c->col)];
+            }
         }
 
         if (const auto* hovered = ids.exists(ed.hovered_component)
                                     ? &ids.components[ed.hovered_component]
                                     : nullptr) {
             small_string<32> ss;
-            format(ss, "Edit cell {},{}", ed.row, ed.col);
+            format(ss, "Edit cell {},{}", ed.cell_row, ed.cell_col);
 
             if (ImGui::BeginMenu(ss.c_str())) {
                 if (ImGui::BeginMenu("Connect to grid input port")) {
@@ -494,7 +329,7 @@ static bool show_grid(const component_access&     ids,
 
                                 if (ImGui::MenuItem(str.c_str())) {
                                     auto ret = data.connect_input(
-                                      s_id, ed.row, ed.col, id);
+                                      s_id, ed.cell_row, ed.cell_col, id);
                                     if (!ret) {
                                         log(log_level::error, [](auto& m) {
                                             m = "Fail to connect input ";
@@ -527,7 +362,7 @@ static bool show_grid(const component_access&     ids,
 
                                 if (ImGui::MenuItem(str.c_str())) {
                                     auto ret = data.connect_output(
-                                      id, ed.row, ed.col, s_id);
+                                      id, ed.cell_row, ed.cell_col, s_id);
                                     if (!ret) {
                                         log(log_level::error, [](auto& m) {
                                             m = "Fail to connect output ";
@@ -578,7 +413,7 @@ bool grid_component_editor_data::show(component_editor&       ed,
             if (ImGui::BeginMenu("Model")) {
                 u += show_row_column_widgets(*this);
                 if (ImGui::Button("generate")) {
-                    m_grid.resize(row, col, undefined<component_id>());
+                    m_grid.resize(rows, columns, undefined<component_id>());
                     ++u;
                     ImGui::CloseCurrentPopup();
                 }

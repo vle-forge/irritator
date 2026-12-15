@@ -198,9 +198,9 @@ neighbors automatically.
 "type": "grid",
 "rows": 10,
 "columns": 10,
-"in-connection-type": 1,
-"out-connection-type": 1,
-"options": "none",
+"in-ports": "cardinal",
+"out-ports": "cardinal",
+"wrap": "none",
 "neighbors": "four",
 "children": [ { "component-type": "simple", "path": "user", "directory": "diffusion", "file": "cell.irt" }, ... ],
 "connections": [
@@ -211,12 +211,17 @@ neighbors automatically.
 
 | Member                | Description                                                         |
 |-----------------------|---------------------------------------------------------------------|
-| `rows`, `columns`     | Size of the grid, in [1, 1024).                                     |
-| `in-connection-type`, `out-connection-type` | How the neighbors are connected: `0` a single port `in`/`out`, `1` ports named after the cardinal points (`N`, `S`, `W`, `E`, `NE`…), `2` ports named after the neighborhood coordinates. |
-| `options`             | Optional: `none`, `row_cylinder`, `column_cylinder` or `torus` to wrap the rows, the columns or both. |
-| `neighbors`           | Optional: `four` or `eight`, the neighborhood of the automatic connections. |
-| `children`            | Exactly `rows` × `columns` child component references, row by row. |
+| `rows`, `columns`     | Size of the grid, in [1, 1024].                                     |
+| `out-ports`, `in-ports` | The ports joining two neighbors. `single`: one port `out`/`in` (or `out_*`/`in_*`). `cardinal`: the direction, `N`, `S`, `W`, `E`, `NW`, `NE`, `SW`, `SE`. `offset`: the row then the column offset plus 5, `45` (north), `65` (south), `54` (west), `56` (east), `44`, `46`, `64`, `66`. An output port names the receiver's direction, an input port the sender's: the cell `E` port sends to the east cell `W` port. |
+| `wrap`                | Optional: `none`, `vertical` (top and bottom rows joined), `horizontal` (left and right columns joined) or `torus`. |
+| `neighbors`           | Optional: `four`, `eight` or `six`. `six` makes a hexagonal grid: the odd rows are shifted half a cell to the east, the neighbors are `W`, `E`, `NW`, `NE`, `SW`, `SE`; it refuses the `offset` ports and an odd number of rows wrapped vertically. |
+| `children`            | Exactly `rows` × `columns` child component references, column by column. |
 | `connections`         | Connections between the ports of this component and the cells.      |
+
+Rows grow to the south and columns to the east. The former members
+`in-connection-type`/`out-connection-type` (`0`, `1`, `2`) and `options`
+(`row_cylinder` for `vertical`, `column_cylinder` for `horizontal`) are still
+read.
 
 Grid connections:
 

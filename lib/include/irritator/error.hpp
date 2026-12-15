@@ -213,6 +213,8 @@ enum class modeling_errc : std::int16_t {
     grid_output_connection_container_full,
     grid_connection_container_full,
     grid_children_container_full,
+    grid_hexagon_error, /**< A hexagonal grid takes neither offset port
+                           names nor an odd number of wrapped rows. */
 
     generic_input_connection_container_full,
     generic_output_connection_container_full,

@@ -488,8 +488,11 @@ public:
     float            zoom[2]{ 1.f, 1.f };
     component_id     hovered_component = undefined<component_id>();
 
-    int row = 10;
-    int col = 10;
+    int rows    = 10; ///< The size of the next generated grid.
+    int columns = 10;
+
+    int cell_row = 0; ///< The cell of the context menu.
+    int cell_col = 0;
 
     component_id      selected_id = undefined<component_id>();
     grid_component_id grid_id     = undefined<grid_component_id>();

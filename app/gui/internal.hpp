@@ -46,6 +46,15 @@ constexpr ImVec4 to_ImVec4(const std::span<const float, 4> in) noexcept
 //! a merged icon fonts (see docs/FONTS.md)
 void HelpMarker(const char* desc) noexcept;
 
+struct grid_layout;
+
+/// Draws a cell of a grid component, a hexagon for a hexagonal grid.
+void draw_grid_cell(ImDrawList&        draw_list,
+                    const grid_layout& layout,
+                    int                row,
+                    int                col,
+                    ImU32              color) noexcept;
+
 inline int portable_filename_dirname_callback(
   ImGuiInputTextCallbackData* data) noexcept
 {

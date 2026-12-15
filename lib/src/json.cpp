@@ -35,12 +35,19 @@ using namespace std::literals;
 
 namespace irt {
 
+static constexpr std::string_view grid_wrap_names[] = { "none", "vertical",
+                                                        "horizontal", "torus" };
+
+/// The names of `grid_component::wrap` before its renaming, in the same order.
 static constexpr std::string_view grid_option_names[] = {
     "none", "row_cylinder", "column_cylinder", "torus"
 };
 
-static constexpr std::string_view grid_neighborhood_names[] = { "four",
-                                                                "eight" };
+static constexpr std::string_view grid_port_names[] = { "single", "cardinal",
+                                                        "offset" };
+
+static constexpr std::string_view grid_neighborhood_names[] = { "four", "eight",
+                                                                "six" };
 
 static constexpr std::string_view plot_type_option_names[] = { "none", "line",
                                                                "dash" };
@@ -410,14 +417,14 @@ struct json_reader {
         }
     }
 
-    bool copy_i64_to(grid_component::type& dst) noexcept
+    bool copy_i64_to(grid_component::port_names& dst) noexcept
     {
-        if (0 <= temp_i64 && temp_i64 < grid_component::type_count) {
-            dst = enum_cast<grid_component::type>(temp_i64);
+        if (0 <= temp_i64 && temp_i64 < std::ssize(grid_port_names)) {
+            dst = enum_cast<grid_component::port_names>(temp_i64);
             return true;
         }
 
-        return error("bad grid component type {}", temp_i64);
+        return error("bad grid port names {}", temp_i64);
     }
 
     bool copy_string_to(component_type& dst) noexcept
@@ -3314,7 +3321,7 @@ struct json_reader {
                                 is_i64_greater_equal_than(
                                   grid_component::slimit::lower_bound()) &&
                                 is_i64_less_than(
-                                  grid_component::slimit::upper_bound()) &&
+                                  grid_component::slimit::upper_bound() + 1) &&
                                 copy_i64_to(rows) &&
                                 try_resize_grid_component(grid, rows, columns);
 
@@ -3323,21 +3330,36 @@ struct json_reader {
                                 is_i64_greater_equal_than(
                                   grid_component::slimit::lower_bound()) &&
                                 is_i64_less_than(
-                                  grid_component::slimit::upper_bound()) &&
+                                  grid_component::slimit::upper_bound() + 1) &&
                                 copy_i64_to(columns) &&
                                 try_resize_grid_component(grid, rows, columns);
 
+                     if ("in-ports"sv == name)
+                         return read_temp_string(value) &&
+                                copy_name_to(grid_port_names, grid.in_ports,
+                                             "grid input ports");
+
+                     if ("out-ports"sv == name)
+                         return read_temp_string(value) &&
+                                copy_name_to(grid_port_names, grid.out_ports,
+                                             "grid output ports");
+
+                     if ("wrap"sv == name)
+                         return read_temp_string(value) &&
+                                copy_name_to(grid_wrap_names, grid.wrapping,
+                                             "grid wrap");
+
                      if ("in-connection-type"sv == name)
                          return read_temp_i64(value) &&
-                                copy_i64_to(grid.in_connection_type);
+                                copy_i64_to(grid.in_ports);
 
                      if ("out-connection-type"sv == name)
                          return read_temp_i64(value) &&
-                                copy_i64_to(grid.out_connection_type);
+                                copy_i64_to(grid.out_ports);
 
                      if ("options"sv == name)
                          return read_temp_string(value) &&
-                                copy_name_to(grid_option_names, grid.opts,
+                                copy_name_to(grid_option_names, grid.wrapping,
                                              "grid options");
 
                      if ("neighbors"sv == name)
@@ -6876,12 +6898,12 @@ struct json_writer {
         w.Int(grid.row());
         w.Key("columns");
         w.Int(grid.column());
-        w.Key("in-connection-type");
-        w.Int(ordinal(grid.in_connection_type));
-        w.Key("out-connection-type");
-        w.Int(ordinal(grid.out_connection_type));
-        w.Key("options");
-        w.String(grid_option_names[ordinal(grid.opts)].data());
+        w.Key("in-ports");
+        w.String(grid_port_names[ordinal(grid.in_ports)].data());
+        w.Key("out-ports");
+        w.String(grid_port_names[ordinal(grid.out_ports)].data());
+        w.Key("wrap");
+        w.String(grid_wrap_names[ordinal(grid.wrapping)].data());
         w.Key("neighbors");
         w.String(grid_neighborhood_names[ordinal(grid.neighbors)].data());
 

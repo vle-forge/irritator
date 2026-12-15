@@ -15,8 +15,8 @@
     "type": "grid",
     "rows": 10,
     "columns": 10,
-    "in-connection-type": 1,
-    "out-connection-type": 1,
+    "in-ports": "cardinal",
+    "out-ports": "cardinal",
     "children": [
         {
             "component-type": "simple",
