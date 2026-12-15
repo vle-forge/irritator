@@ -201,14 +201,16 @@ static bool has_port(const auto& ports, const std::string_view name) noexcept
     return found;
 }
 
-static bool show_cells_menu(application&            app,
-                            const component_access& ids,
-                            grid_component&         grid) noexcept
+static bool show_cells_menu(application&                      app,
+                            const grid_component_editor_data& ed,
+                            const component_access&           ids,
+                            grid_component&                   grid) noexcept
 {
     auto u = 0;
 
-    if (auto r = app.component_sel.combobox("Fill all cells with",
-                                            undefined<component_id>());
+    if (auto r = app.component_sel.combobox(
+          "Fill all cells with", undefined<component_id>(),
+          component_selector::options{}.inside(ed.id()));
         r) {
         std::ranges::fill(grid.children(), r.id);
         ++u;
@@ -294,7 +296,10 @@ static void show_toolbar(application&                app,
                          grid_component_editor_data& ed) noexcept
 {
     ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14.f);
-    if (auto r = app.component_sel.combobox("Paint", ed.selected_id); r)
+    if (auto r = app.component_sel.combobox(
+          "Paint", ed.selected_id,
+          component_selector::options{}.inside(ed.id()));
+        r)
         ed.selected_id = r.id;
 
     ImGui::SameLine();
@@ -632,7 +637,7 @@ bool grid_component_editor_data::show(component_editor&       ed,
             }
 
             if (ImGui::BeginMenu("Cells")) {
-                u += show_cells_menu(app, ids, m_grid);
+                u += show_cells_menu(app, *this, ids, m_grid);
                 ImGui::EndMenu();
             }
 

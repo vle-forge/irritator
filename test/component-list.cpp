@@ -1,0 +1,131 @@
+// Copyright (c) 2026 INRAE Distributed under the Boost Software License,
+// Version 1.0. (See accompanying file LICENSE_1_0.txt or copy at
+// http://www.boost.org/LICENSE_1_0.txt)
+
+#include "component-list.hpp"
+
+#include <irritator/modeling.hpp>
+
+#include <boost/ut.hpp>
+
+int main()
+{
+    using namespace boost::ut;
+
+    "the filter searches every word in the name and the place"_test = [] {
+        irt::component_entry e;
+        e.name     = "Leaf-Cell";
+        e.registry = "user";
+        e.dir      = "leaf";
+        e.file     = "cell.irt";
+
+        expect(irt::matches(e, ""));
+        expect(irt::matches(e, "  "));
+        expect(irt::matches(e, "cell"));
+        expect(irt::matches(e, "LEAF user"));
+        expect(irt::matches(e, "user cell.irt"));
+        expect(not irt::matches(e, "cell grid"));
+        expect(not irt::matches(e, "system"));
+    };
+
+    "the unsaved components are listed, sorted by name"_test = [] {
+        irt::modeling mod;
+        mod.write([](auto&, auto& ids) {
+            for (const auto name : { "zeta", "alpha", "mid" }) {
+                const auto id           = ids.alloc_generic_component();
+                ids.components[id].name = name;
+            }
+        });
+
+        irt::component_list list;
+        list.update(mod);
+
+        const auto e = list.entries();
+        expect(fatal(eq(e.size(), 3u)));
+        expect(e[0].name.sv() == "alpha");
+        expect(e[1].name.sv() == "mid");
+        expect(e[2].name.sv() == "zeta");
+        expect(not e[0].is_saved());
+        expect(e[0].type == irt::component_type::generic);
+
+        // A new component after a write: the version of the modeling changed.
+        mod.write([](auto&, auto& ids) {
+            ids.components[ids.alloc_grid_component()].name = "beta";
+        });
+        list.update(mod);
+        expect(fatal(eq(list.entries().size(), 4u)));
+        expect(list.entries()[1].name.sv() == "beta");
+        expect(list.entries()[1].type == irt::component_type::grid);
+    };
+
+    "a component that contains the parent makes a loop"_test = [] {
+        irt::modeling     mod;
+        irt::component_id inner{}, middle{}, outer{}, other{};
+
+        mod.write([&](auto&, auto& ids) {
+            inner = ids.alloc_generic_component();
+            other = ids.alloc_generic_component();
+
+            middle   = ids.alloc_generic_component();
+            auto& mg = ids.generic_components.get(
+              ids.components[middle].id.generic_id);
+            expect(fatal(mg.grow_children(1)));
+            mg.alloc(inner);
+
+            outer = ids.alloc_grid_component();
+            ids.grid_components.get(ids.components[outer].id.grid_id)
+              .resize(3, 3, middle);
+        });
+
+        irt::component_list list;
+        list.update(mod);
+
+        mod.read([&](const auto&, const auto& ids) {
+            expect(list.makes_loop(ids, inner, inner));
+            expect(list.makes_loop(ids, inner, middle));
+            expect(list.makes_loop(ids, inner, outer));
+            expect(not list.makes_loop(ids, inner, other));
+            expect(not list.makes_loop(ids, outer, inner));
+            expect(not list.makes_loop(ids, middle, inner));
+            expect(list.makes_loop(ids, middle, outer));
+            expect(not list.makes_loop(ids, irt::undefined<irt::component_id>(),
+                                       outer));
+        });
+    };
+
+    "the cells are grouped by component"_test = [] {
+        irt::modeling     mod;
+        irt::project      pj;
+        irt::component_id grid_id{}, a{}, b{};
+
+        mod.write([&](auto&, auto& ids) {
+            a                      = ids.alloc_generic_component();
+            b                      = ids.alloc_generic_component();
+            ids.components[a].name = "a";
+            ids.components[b].name = "b";
+
+            grid_id = ids.alloc_grid_component();
+            auto& g = ids.grid_components.get(
+              ids.components[grid_id].id.grid_id);
+            g.resize(2, 3, a);
+            g.children()[g.pos(1, 2)] = b;
+        });
+
+        mod.read([&](const auto& fs, const auto& ids) {
+            expect(fatal(pj.set(ids, fs, grid_id).has_value()));
+
+            irt::vector<irt::cell_entry> cells;
+            irt::build_cell_entries(pj, ids, pj.tn_head(), cells);
+
+            expect(fatal(eq(cells.size(), 2u)));
+            expect(cells[0].id == a and eq(cells[0].count, 5));
+            expect(cells[1].id == b and eq(cells[1].count, 1));
+            expect(cells[1].name.sv() == "b");
+            expect(pj.tree_nodes.try_to_get(cells[0].tn) != nullptr);
+
+            irt::build_cell_entries(pj, ids,
+                                    irt::undefined<irt::tree_node_id>(), cells);
+            expect(cells.empty());
+        });
+    };
+}

@@ -65,6 +65,12 @@ irritator_add_test(test-random-graph random-graph.cpp
 target_include_directories(test-random-graph PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/../app/gui/graph)
 
+# The lists of the component selectors of the graphical interface.
+irritator_add_test(test-component-list component-list.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/../app/gui/component-list.cpp)
+target_include_directories(test-component-list PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/../app/gui)
+
 # The placement of the cells of a grid in the graphical interface.
 irritator_add_test(test-grid-layout grid-layout.cpp)
 target_include_directories(test-grid-layout PRIVATE

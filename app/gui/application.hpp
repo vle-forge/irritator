@@ -16,6 +16,7 @@
 #include <filesystem>
 #include <initializer_list>
 
+#include "component-list.hpp"
 #include "dialog.hpp"
 #include "graph/random-graph.hpp"
 #include "grid/grid-layout.hpp"
@@ -482,6 +483,8 @@ public:
     bool show_selected_nodes(component_editor& ed,
                              const component_access&,
                              component& compo) noexcept;
+
+    component_id id() const noexcept { return m_id; }
 
     ImVec2           distance{ 5.f, 5.f };
     ImVec2           size{ 30.f, 30.f };
@@ -1558,19 +1561,57 @@ struct memory_window {
     bool is_open = false;
 };
 
+/// What the caller of a @c component_selector accepts.
+struct component_selector_options {
+    /// The accepted types, a bit by @c component_type.
+    u8 types = all_types;
+
+    /// The component being edited: the components that contain it are
+    /// grayed, they would make an infinite tree.
+    component_id parent = undefined<component_id>();
+
+    /// Shows an entry to choose no component.
+    bool allow_none = true;
+
+    static constexpr u8 all_types = 0b111110;
+
+    static constexpr component_selector_options only(
+      const component_type t) noexcept
+    {
+        return component_selector_options{ .types = static_cast<u8>(
+                                             1u << ordinal(t)) };
+    }
+
+    constexpr component_selector_options& without(
+      const component_type t) noexcept
+    {
+        types = static_cast<u8>(types & ~(1u << ordinal(t)));
+        return *this;
+    }
+
+    constexpr component_selector_options& inside(const component_id p) noexcept
+    {
+        parent = p;
+        return *this;
+    }
+
+    constexpr bool accepts(const component_type t) const noexcept
+    {
+        return (types >> ordinal(t)) & 1u;
+    }
+};
+
 /**
- * @brief Display component selection widgets.
- * The @a update() function uses a @a unique_lock to protect write access to
- * component cache. The widget functions use a @a shared_lock and a @a
- * try_lock to protect component cache access.
+ * Chooses a component in a combo or a menu: a search field, the components
+ * sorted by name with their place and type, saved or not. The list follows
+ * the modeling by itself.
  */
 class component_selector
 {
 public:
     component_selector() noexcept = default;
 
-    /// Updates the components cache with added, renamed or removed
-    /// components: main thread only.
+    /// Rebuilds the list if the modeling changed: the widgets call it.
     void update() noexcept;
 
     struct result_t {
@@ -1580,62 +1621,22 @@ public:
         operator bool() const noexcept { return is_done; }
     };
 
-    /**
-     * Dispay @c ImGui::ComboBox for all @c component.
-     *
-     * @param label The @a ImGui::ComboBox label.
-     * @param current The current @a component_id to be selected in the
-     * combobox.
-     * @return a simple structure with a valid @a component_id if the structure
-     * is valid.
-     */
+    using options = component_selector_options;
+
     result_t combobox(const char*        label,
-                      const component_id current) const noexcept;
+                      const component_id current,
+                      const options&     opts = {}) const noexcept;
 
-    /**
-     * Dispay @c ImGui::ComboBox for @c component of @c type @c component_id.
-     *
-     * @param label The @a ImGui::ComboBox label.
-     * @param type The @c component_type to be displayed in the ComboBox.
-     * @param current The current @a component_id to be selected in the
-     * combobox.
-     * @return a simple structure with a valid @a component_id if the structure
-     * is valid.
-     */
-    result_t combobox(const char*          label,
-                      const component_type type,
-                      const component_id   current) const noexcept;
-
-    /**
-     * Display a @c ImGui::MenuItem for all @c component_id in different
-     * category.
-     *
-     * @param label The @c ImGui::BeginMenu label
-     * @return a simple structure with a valid @a component_id if the structure
-     * is valid.
-     */
-    result_t menu(const char* label) const noexcept;
+    /// The same list in a menu, without the entry to choose no component.
+    result_t menu(const char* label, const options& opts = {}) const noexcept;
 
 private:
-    struct data_type {
-        data_type() noexcept = default;
+    std::optional<component_id> show_list(const component_id current,
+                                          const options&     opts,
+                                          const bool in_menu) const noexcept;
 
-        vector<std::pair<component_id, name_str>>      by_names;
-        vector<std::pair<component_id, file_path_str>> by_files;
-
-        vector<std::pair<component_id, name_str>> by_generics;
-        vector<std::pair<component_id, name_str>> by_grids;
-        vector<std::pair<component_id, name_str>> by_graphs;
-        vector<std::pair<component_id, name_str>> by_hsms;
-        vector<std::pair<component_id, name_str>> by_sims;
-
-        void clear() noexcept;
-        void update(const modeling& mod) noexcept;
-
-        u64 ids_version = std::numeric_limits<u64>::max();
-    };
-
-    data_type data;
+    mutable component_list   m_list;
+    mutable small_string<64> m_filter;
 };
 
 class component_model_selector

@@ -1076,7 +1076,10 @@ static bool show_popup_menuitem(const component_access&        ids,
 
         ImGui::Separator();
 
-        if (auto res = app.component_sel.menu("Choose component");
+        if (auto res = app.component_sel.menu("Choose component",
+                                              component_selector::options{}
+                                                .without(component_type::hsm)
+                                                .inside(parent_id));
             res.is_done) {
             debug::ensure(is_defined(res.id));
 

@@ -429,7 +429,10 @@ bool graph_component_editor_data::show_scale_free_menu(
             ++u;
         }
 
-        if (auto r = app.component_sel.combobox("component", m_scale.id); r) {
+        if (auto r = app.component_sel.combobox(
+              "component", m_scale.id,
+              component_selector::options{}.inside(m_id));
+            r) {
             m_scale.id = r.id;
             ++u;
         }
@@ -507,7 +510,10 @@ bool graph_component_editor_data::show_small_world_menu(
             m_small.k = std::clamp(m_small.k, 1, 8);
         }
 
-        if (auto r = app.component_sel.combobox("component", m_small.id); r) {
+        if (auto r = app.component_sel.combobox(
+              "component", m_small.id,
+              component_selector::options{}.inside(m_id));
+            r) {
             ++u;
             m_small.id = r.id;
         }
@@ -827,7 +833,8 @@ bool graph_component_editor_data::show_selected_nodes(
                 }
 
                 if (auto r = app.component_sel.combobox(
-                      "component", m_g.node_components[idx]);
+                      "component", m_g.node_components[idx],
+                      component_selector::options{}.inside(m_id));
                     r) {
                     m_g.node_components[idx] = r.id;
                     ++u;
@@ -872,8 +879,9 @@ bool graph_component_editor_data::show_selected_nodes(
     ImGui::Spacing();
 
     if (ImGui::TreeNodeEx("apply for all selected")) {
-        if (auto r = app.component_sel.combobox("component",
-                                                undefined<component_id>());
+        if (auto r = app.component_sel.combobox(
+              "component", undefined<component_id>(),
+              component_selector::options{}.inside(m_id));
             r) {
             for (const auto id : selected_nodes) {
                 if (m_g.nodes.exists(id)) {

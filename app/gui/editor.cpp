@@ -1223,7 +1223,8 @@ bool show_extented_hsm_parameter(const application& app, parameter& p) noexcept
       });
 
     const auto ret = app.component_sel.combobox(
-      "hsm component", component_type::hsm, compo_id);
+      "hsm component", compo_id,
+      component_selector::options::only(component_type::hsm));
     if (ret.is_done) {
         p.integers[0] = ordinal(ret.id);
         return true;
@@ -1286,7 +1287,8 @@ static bool show_parameter(simulation_wrapper_tag,
       });
 
     const auto ret = app.component_sel.combobox(
-      "simulation component", component_type::simulation, compo_id);
+      "simulation component", compo_id,
+      component_selector::options::only(component_type::simulation));
     if (ret.is_done) {
         p.integers[simulation_wrapper_tag::id] = ordinal(ret.id);
         ++changed;
