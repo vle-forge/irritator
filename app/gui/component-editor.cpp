@@ -92,17 +92,16 @@ static void update_child_components(const component_access& ids,
         break;
 
     case component_type::grid:
-        for (const auto id :
-             ids.grid_components.get(compo.id.grid_id).children())
-            if (not push_back_if_not_find(vec, id))
+        for (const auto& use : ids.grid_components.get(compo.id.grid_id).uses())
+            if (not push_back_if_not_find(vec, use.id))
                 break;
         break;
 
     case component_type::graph: {
         const auto& g = graph_or_empty(
           ids, ids.graph_components.get(compo.id.graph_id));
-        for (const auto id : g.nodes)
-            if (not push_back_if_not_find(vec, g.node_components[id]))
+        for (const auto& use : g.component_uses)
+            if (not push_back_if_not_find(vec, use.id))
                 break;
     } break;
 

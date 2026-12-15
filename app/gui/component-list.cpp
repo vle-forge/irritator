@@ -99,7 +99,7 @@ void component_list::build(const file_access&      fs,
     });
 }
 
-/// Calls @a fn for each component used directly by @a c, possibly twice.
+/// Calls @a fn once for each component used directly by @a c.
 template<typename Function>
 static void for_each_child_component(const component_access& ids,
                                      const component&        c,
@@ -115,15 +115,15 @@ static void for_each_child_component(const component_access& ids,
 
     case component_type::grid:
         if (const auto* g = ids.grid_components.try_to_get(c.id.grid_id))
-            for (const auto ch : g->children())
-                fn(ch);
+            for (const auto& use : g->uses())
+                fn(use.id);
         break;
 
     case component_type::graph:
         if (const auto* gc = ids.graph_components.try_to_get(c.id.graph_id))
             if (const auto* g = ids.graph_of(*gc))
-                for (const auto node : g->nodes)
-                    fn(g->node_components[node]);
+                for (const auto& use : g->component_uses)
+                    fn(use.id);
         break;
 
     default:
@@ -157,7 +157,6 @@ bool component_list::contains(const component_access& ids,
 
     m_loops[index] = loop::visiting;
 
-    // A grid repeats few components: each one is searched once.
     auto found = false;
     for_each_child_component(ids, ids.components[id],
                              [&](const component_id ch) noexcept {

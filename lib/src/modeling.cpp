@@ -1143,8 +1143,8 @@ static bool can_add_component(const component_access& ids,
     case component_type::grid: {
         auto id = compo.id.grid_id;
         if (auto* g = ids.grid_components.try_to_get(id); g) {
-            for (const auto ch : g->children())
-                if (not can_add_component(ids, ch, out, search))
+            for (const auto& use : g->uses())
+                if (not can_add_component(ids, use.id, out, search))
                     return false;
         }
     } break;
@@ -1153,9 +1153,8 @@ static bool can_add_component(const component_access& ids,
         auto id = compo.id.graph_id;
         if (auto* gc = ids.graph_components.try_to_get(id); gc) {
             if (const auto* g = ids.graph_of(*gc)) {
-                for (const auto node_id : g->nodes)
-                    if (not can_add_component(ids, g->node_components[node_id],
-                                              out, search))
+                for (const auto& use : g->component_uses)
+                    if (not can_add_component(ids, use.id, out, search))
                         return false;
             }
         }

@@ -950,6 +950,7 @@ static void attach_graph(component_access& ids,
                          graph&&           g) noexcept
 {
     const auto old = gc.g_id;
+    g.update_component_uses();
 
     if (auto* cached = ids.find_graph(g.file)) {
         const auto file = g.file;

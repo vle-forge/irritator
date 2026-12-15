@@ -398,8 +398,8 @@ static auto is_component_used_in_components(const component_access& ids,
         case component_type::grid:
             if (const auto* g = ids.grid_components.try_to_get(c.id.grid_id)) {
                 if (std::ranges::any_of(
-                      g->children(),
-                      [id](const auto c) noexcept -> bool { return c == id; }))
+                      g->uses(),
+                      [id](const auto& u) noexcept { return u.id == id; }))
                     return true;
             }
             break;
@@ -408,9 +408,10 @@ static auto is_component_used_in_components(const component_access& ids,
             if (const auto* gc = ids.graph_components.try_to_get(
                   c.id.graph_id)) {
                 if (const auto* g = ids.graph_of(*gc)) {
-                    for (const auto i : g->nodes)
-                        if (g->node_components[i] == id)
-                            return true;
+                    if (std::ranges::any_of(
+                          g->component_uses,
+                          [id](const auto& u) noexcept { return u.id == id; }))
+                        return true;
                 }
             }
             break;

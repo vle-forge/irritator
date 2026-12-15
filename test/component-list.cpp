@@ -93,6 +93,75 @@ int main()
         });
     };
 
+    "the grid counts the components of its cells"_test = [] {
+        const auto a = irt::enum_cast<irt::component_id>(1);
+        const auto b = irt::enum_cast<irt::component_id>(2);
+
+        const auto count = [](const irt::grid_component& g, auto id) {
+            for (const auto& u : g.uses())
+                if (u.id == id)
+                    return u.count;
+            return 0;
+        };
+
+        irt::grid_component g;
+        g.resize(3, 4, a);
+        expect(fatal(eq(g.uses().size(), 1u)));
+        expect(eq(count(g, a), 12));
+
+        g.set_child(g.pos(1, 2), b);
+        g.set_child(g.pos(2, 2), b);
+        g.set_child(g.pos(2, 2), b);
+        expect(eq(count(g, a), 10) and eq(count(g, b), 2));
+
+        g.set_child(g.pos(0, 0), irt::undefined<irt::component_id>());
+        expect(eq(count(g, a), 9) and eq(g.uses().size(), 2u));
+
+        g.reshape(2, 4, b);
+        expect(eq(count(g, a), 6) and eq(count(g, b), 1));
+
+        g.set_child(g.pos(1, 2), a);
+        expect(eq(count(g, b), 0) and eq(g.uses().size(), 1u));
+
+        g.fill(irt::undefined<irt::component_id>());
+        expect(g.uses().empty());
+    };
+
+    "a graph that uses the parent makes a loop"_test = [] {
+        irt::modeling     mod;
+        irt::component_id inner{}, graph_id{};
+
+        mod.write([&](auto&, auto& ids) {
+            inner    = ids.alloc_generic_component();
+            graph_id = ids.alloc_graph_component();
+
+            auto* g = ids.graph_of(
+              ids.graph_components.get(ids.components[graph_id].id.graph_id));
+            expect(fatal(g != nullptr));
+
+            for (int i = 0; i < 100; ++i) {
+                const auto n = g->alloc_node();
+                expect(fatal(n.has_value()));
+                g->node_components[*n] = i == 50 ? inner
+                                                 : irt::undefined<
+                                                     irt::component_id>();
+            }
+            g->update_component_uses();
+
+            expect(fatal(eq(g->component_uses.size(), 1u)));
+            expect(eq(g->component_uses[0].count, 1));
+        });
+
+        irt::component_list list;
+        list.update(mod);
+
+        mod.read([&](const auto&, const auto& ids) {
+            expect(list.makes_loop(ids, inner, graph_id));
+            expect(not ids.can_add(inner, graph_id));
+            expect(ids.can_add(graph_id, inner));
+        });
+    };
+
     "the cells are grouped by component"_test = [] {
         irt::modeling     mod;
         irt::project      pj;
@@ -108,7 +177,7 @@ int main()
             auto& g = ids.grid_components.get(
               ids.components[grid_id].id.grid_id);
             g.resize(2, 3, a);
-            g.children()[g.pos(1, 2)] = b;
+            g.set_child(g.pos(1, 2), b);
         });
 
         mod.read([&](const auto& fs, const auto& ids) {

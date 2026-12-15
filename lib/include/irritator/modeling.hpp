@@ -417,15 +417,31 @@ public:
     name_str make_unique_name_id(const child_id from_id) const noexcept;
 };
 
+/// A component used by the cells of a grid or the nodes of a graph, with the
+/// number of cells or nodes that use it.
+struct component_use {
+    component_id id    = undefined<component_id>();
+    i32          count = 0;
+};
+
+/// Adds @a delta to the count of @a id in @a uses, removes it at zero. An
+/// undefined @a id is not counted.
+void add_component_use(vector<component_use>& uses,
+                       component_id           id,
+                       i32                    delta) noexcept;
+
 class grid_component
 {
 public:
     using slimit = clamped_value<i32, 1, 1024>;
 
 private:
-    i32                  m_row    = slimit::lower_bound();
-    i32                  m_column = slimit::lower_bound();
-    vector<component_id> m_children;
+    i32                   m_row    = slimit::lower_bound();
+    i32                   m_column = slimit::lower_bound();
+    vector<component_id>  m_children;
+    vector<component_use> m_uses;
+
+    void count_uses() noexcept;
 
 public:
     /// The borders joined: `vertical` joins the top and bottom rows,
@@ -472,10 +488,17 @@ public:
         return std::span(m_children.data(), m_children.size());
     }
 
-    constexpr std::span<component_id> children() noexcept
+    /// The distinct components of the cells, kept up to date by the writes:
+    /// a search in the children does not read every cell.
+    std::span<const component_use> uses() const noexcept
     {
-        return std::span(m_children.data(), m_children.size());
+        return std::span(m_uses.data(), m_uses.size());
     }
+
+    /// @param pos The index of the cell, see @c pos().
+    void set_child(i32 pos, component_id id) noexcept;
+
+    void fill(component_id id) noexcept;
 
     void resize(slimit rows, slimit cols, component_id id) noexcept
     {
@@ -483,7 +506,7 @@ public:
         m_column = cols.value();
 
         m_children.resize(m_row * m_column);
-        std::fill_n(m_children.data(), m_children.size(), id);
+        fill(id);
     }
 
     /// Changes the size and keeps the cells inside both sizes: the new cells
@@ -616,6 +639,11 @@ public:
     vector<std::string_view>     node_labels;
     vector<std::array<float, 3>> node_positions;
     vector<component_id>         node_components;
+
+    /// The distinct components of @c node_components: the reading of a dot
+    /// file and the editor compute them, a code that changes the nodes of a
+    /// graph calls @c update_component_uses().
+    vector<component_use>        component_uses;
     vector<float>                node_areas;
     vector<std::array<edge, 2>>  edges_nodes;
     vector<float>                edges_penwidths;
@@ -641,6 +669,8 @@ public:
     /** Call @a clear or @a resize(0) for each containers.
      */
     void clear() noexcept;
+
+    void update_component_uses() noexcept;
 
     /**
      * Add a new node in graph. Grow containers if necessary.

@@ -212,7 +212,7 @@ static bool show_cells_menu(application&                      app,
           "Fill all cells with", undefined<component_id>(),
           component_selector::options{}.inside(ed.id()));
         r) {
-        std::ranges::fill(grid.children(), r.id);
+        grid.fill(r.id);
         ++u;
     }
 
@@ -539,9 +539,9 @@ static bool show_grid(const component_access&     ids,
     // A drag paints every cell it crosses. The modeling receives the cells at
     // the release: one write for the whole stroke.
     if (mouse and is_active and ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
-        auto& child = data.children()[data.pos(mouse->row, mouse->col)];
-        if (child != ed.selected_id) {
-            child      = ed.selected_id;
+        const auto pos = data.pos(mouse->row, mouse->col);
+        if (data.children()[pos] != ed.selected_id) {
+            data.set_child(pos, ed.selected_id);
             ed.painted = true;
         }
     }

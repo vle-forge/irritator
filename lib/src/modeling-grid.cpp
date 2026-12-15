@@ -468,6 +468,53 @@ static void remove_outside_connections(const grid_component& grid,
     }
 }
 
+void add_component_use(vector<component_use>& uses,
+                       const component_id     id,
+                       const i32              delta) noexcept
+{
+    if (is_undefined(id) or delta == 0)
+        return;
+
+    const auto it = std::ranges::find_if(
+      uses, [id](const auto& u) noexcept { return u.id == id; });
+
+    if (it == uses.end()) {
+        if (delta > 0)
+            uses.emplace_back(component_use{ .id = id, .count = delta });
+    } else if (it->count += delta; it->count <= 0) {
+        uses.swap_pop_back(it);
+    }
+}
+
+void grid_component::count_uses() noexcept
+{
+    m_uses.clear();
+
+    for (const auto id : m_children)
+        add_component_use(m_uses, id, 1);
+}
+
+void grid_component::set_child(const i32 pos, const component_id id) noexcept
+{
+    debug::ensure(0 <= pos and std::cmp_less(pos, m_children.size()));
+
+    auto& child = m_children[pos];
+    if (child == id)
+        return;
+
+    add_component_use(m_uses, child, -1);
+    add_component_use(m_uses, id, 1);
+    child = id;
+}
+
+void grid_component::fill(const component_id id) noexcept
+{
+    std::fill_n(m_children.data(), m_children.size(), id);
+
+    m_uses.clear();
+    add_component_use(m_uses, id, static_cast<i32>(m_children.size()));
+}
+
 void grid_component::reshape(const slimit       rows,
                              const slimit       cols,
                              const component_id fill) noexcept
@@ -481,6 +528,7 @@ void grid_component::reshape(const slimit       rows,
     m_row      = rows.value();
     m_column   = cols.value();
     m_children = std::move(children);
+    count_uses();
 
     remove_outside_connections(*this, input_connections);
     remove_outside_connections(*this, output_connections);

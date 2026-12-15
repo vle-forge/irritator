@@ -1978,8 +1978,8 @@ int main()
         g.resize(3, 3, irt::undefined<irt::component_id>());
         for (int c = 0; c < 3; ++c)
             for (int r = 0; r < 3; ++r)
-                g.children()[g.pos(r, c)] = irt::enum_cast<irt::component_id>(
-                  10 * r + c + 1);
+                g.set_child(g.pos(r, c), irt::enum_cast<irt::component_id>(
+                  10 * r + c + 1));
 
         const auto port = irt::enum_cast<irt::port_id>(0);
         expect(g.connect_input(port, 0, 0, port).has_value());
@@ -2232,7 +2232,7 @@ int main()
 
             for (int i = 1; i < 4; ++i)
                 for (int j = 1; j < 4; ++j)
-                    g.children()[g.pos(i, j)] = c_id;
+                    g.set_child(g.pos(i, j), c_id);
 
             row = g.row();
             col = g.column();
@@ -2538,7 +2538,7 @@ int main()
             auto&      grid    = ids.components[grid_id];
             auto&      g       = ids.grid_components.get(grid.id.grid_id);
             g.resize(3, 3, cell_id);
-            g.children()[g.pos(0, 0)] = irt::undefined<irt::component_id>();
+            g.set_child(g.pos(0, 0), irt::undefined<irt::component_id>());
             g.wrapping                = irt::grid_component::wrap::none;
             auto grid_in              = grid.get_or_add_x("in");
             expect(!!g.connect_input(grid_in, 2, 2, cell_in));

@@ -1363,7 +1363,11 @@ expected<graph> parse_dot_buffer(const file_access&      fs,
     istring_view_stream isvs{ buffer.data(), buffer.size() };
     input_stream_buffer sb{ fs, ids, from, isvs };
 
-    return sb.parse();
+    auto ret = sb.parse();
+    if (ret)
+        ret->update_component_uses();
+
+    return ret;
 }
 
 expected<graph> parse_dot_file(const file_access&      fs,
@@ -1375,7 +1379,11 @@ expected<graph> parse_dot_file(const file_access&      fs,
 
     if (std::ifstream ifs{ std_path }; ifs) {
         input_stream_buffer sb{ fs, ids, from, ifs };
-        return sb.parse();
+        auto                ret = sb.parse();
+        if (ret)
+            ret->update_component_uses();
+
+        return ret;
     }
 
     return make_error(modeling_errc::dot_file_unreachable);
@@ -1388,6 +1396,7 @@ graph::graph(const graph& other) noexcept
   , node_labels(other.node_labels)
   , node_positions(other.node_positions)
   , node_components(other.node_components)
+  , component_uses(other.component_uses)
   , node_areas(other.node_areas)
   , edges_nodes(other.edges_nodes)
   , edges_penwidths(other.edges_penwidths)
@@ -1410,6 +1419,7 @@ graph::graph(graph&& other) noexcept
   , node_labels(std::move(other.node_labels))
   , node_positions(std::move(other.node_positions))
   , node_components(std::move(other.node_components))
+  , component_uses(std::move(other.component_uses))
   , node_areas(std::move(other.node_areas))
   , edges_nodes(std::move(other.edges_nodes))
   , edges_penwidths(std::move(other.edges_penwidths))
@@ -1432,6 +1442,7 @@ graph& graph::operator=(const graph& other) noexcept
     node_labels     = other.node_labels;
     node_positions  = other.node_positions;
     node_components = other.node_components;
+    component_uses  = other.component_uses;
     node_areas      = other.node_areas;
     edges_nodes     = other.edges_nodes;
     edges_penwidths = other.edges_penwidths;
@@ -1459,6 +1470,7 @@ graph& graph::operator=(graph&& other) noexcept
     node_labels     = std::move(other.node_labels);
     node_positions  = std::move(other.node_positions);
     node_components = std::move(other.node_components);
+    component_uses  = std::move(other.component_uses);
     node_areas      = std::move(other.node_areas);
     edges_nodes     = std::move(other.edges_nodes);
     edges_penwidths = std::move(other.edges_penwidths);
@@ -1579,6 +1591,7 @@ void graph::clear() noexcept
     node_labels.clear();
     node_positions.clear();
     node_components.clear();
+    component_uses.clear();
     node_areas.clear();
     edges_nodes.clear();
     edges_penwidths.clear();
@@ -1587,6 +1600,14 @@ void graph::clear() noexcept
     buffer.clear();
 
     flags.reset();
+}
+
+void graph::update_component_uses() noexcept
+{
+    component_uses.clear();
+
+    for (const auto id : nodes)
+        add_component_use(component_uses, node_components[id], 1);
 }
 
 irt::table<std::string_view, graph_node_id> graph::make_toc() const noexcept

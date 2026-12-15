@@ -3050,12 +3050,12 @@ struct json_reader {
           });
     }
 
-    bool grid_children_set(std::span<component_id> out,
-                           std::integral auto      idx,
-                           component_id            c_id) noexcept
+    bool grid_children_set(grid_component&    grid,
+                           std::integral auto idx,
+                           component_id       c_id) noexcept
     {
-        debug::ensure(std::cmp_less(idx, out.size()));
-        out[idx] = c_id;
+        debug::ensure(std::cmp_less(idx, grid.cells_number()));
+        grid.set_child(static_cast<i32>(idx), c_id);
         return true;
     }
 
@@ -3073,7 +3073,7 @@ struct json_reader {
                      component_id c_id = undefined<component_id>();
 
                      return read_child_component(value, files, ids, c_id) &&
-                            grid_children_set(compo.children(), i, c_id);
+                            grid_children_set(compo, i, c_id);
                  });
     }
 
