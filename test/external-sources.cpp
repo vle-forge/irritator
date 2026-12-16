@@ -717,6 +717,96 @@ int main()
         }
     };
 
+    // 1000 points x = i, y = i^2: the text file, that a single source can
+    // read, is read once for the two tables.
+    "simulation: tables read a text file and survive a dump"_test = [] {
+        temp_file f("table.txt");
+        {
+            std::ofstream ofs(f.std_path);
+            for (int i = 0; i < 1000; ++i)
+                ofs << i << ' ' << i * i << '\n';
+        }
+
+        simulation sim(simulation_reserve_definition(),
+                       external_source_reserve_definition{ .text_file_nb = 1 });
+        auto&      txt = sim.srcs.text_file_sources.alloc(f.get());
+
+        auto& slope = sim.alloc<irt::constant>();
+        auto& line  = sim.alloc<qss2_integrator>();
+        auto& a     = sim.alloc<qss2_table>();
+        auto& b     = sim.alloc<qss3_table>();
+        auto& cnt   = sim.alloc<counter>();
+        auto& tank  = sim.alloc<qss3_bounded_integrator>();
+        get_p(sim, slope).clear().set_constant(1.0);
+        get_p(sim, line).clear().set_integrator(0.0, 0.1);
+        get_p(sim, tank).clear().set_bounded_integrator(0.0, 0.1, 0.0, 50.0);
+        for (auto* p : { &get_p(sim, a), &get_p(sim, b) })
+            p->clear().set_table(source_type::text_file,
+                                 sim.srcs.text_file_sources.get_id(txt), 1000,
+                                 table_outside::hold);
+        expect(sim.connect_dynamics(slope, 0, line, 0).has_value());
+        expect(sim.connect_dynamics(line, 0, a, 0).has_value());
+        expect(sim.connect_dynamics(line, 0, b, 0).has_value());
+        expect(sim.connect_dynamics(slope, 0, tank, 0).has_value());
+        expect(sim.connect_dynamics(b, 0, cnt, 0).has_value());
+
+        sim.limits.set_bound(0_t, 2000_t);
+        expect(sim.srcs.prepare().has_value() >> boost::ut::fatal);
+        expect(sim.initialize().has_value() >> boost::ut::fatal);
+        expect(eq(sim.tables.ssize(), 1));
+
+        const auto run_until = [](simulation& s, const real t) {
+            while (s.current_time() < irt::time_domain::from_real(t))
+                expect(s.run().has_value() >> boost::ut::fatal);
+        };
+
+        run_until(sim, 600.5);
+
+        binary_writer w;
+        expect(write_simulation(w, sim).has_value() >> boost::ut::fatal);
+
+        simulation fresh;
+        {
+            const auto    bytes = std::vector<u8>(w.bytes().begin(),
+                                                  w.bytes().end());
+            binary_reader r(bytes);
+            expect(read_simulation(r, fresh).has_value() >> boost::ut::fatal);
+        }
+
+        expect(eq(fresh.tables.ssize(), 1));
+
+        for (auto* s : { &sim, &fresh }) {
+            run_until(*s, 1200.0);
+            expect(
+              approx(get_dyn<qss2_table>(s->models.get(sim.get_id(a))).output,
+                     999.0 * 999.0, 1e-6));
+            expect(approx(
+              get_dyn<counter>(s->models.get(sim.get_id(cnt))).last_value,
+              999.0 * 999.0, 1e-6));
+            expect(eq(
+              get_dyn<qss3_bounded_integrator>(s->models.get(sim.get_id(tank)))
+                .X,
+              50.0));
+        }
+
+        expect(
+          eq(get_dyn<counter>(fresh.models.get(sim.get_id(cnt))).event_number,
+             cnt.event_number));
+    };
+
+    "simulation: a table refuses a random source"_test = [] {
+        simulation sim(simulation_reserve_definition(),
+                       external_source_reserve_definition{ .random_nb = 1 });
+        auto&      rnd = sim.srcs.random_sources.alloc();
+        auto&      tab = sim.alloc<qss1_table>();
+        get_p(sim, tab).clear().set_table(source_type::random,
+                                          sim.srcs.random_sources.get_id(rnd),
+                                          2, table_outside::hold);
+        sim.limits.set_bound(0_t, 1_t);
+        expect(sim.srcs.prepare().has_value() >> boost::ut::fatal);
+        expect(sim.initialize().has_error());
+    };
+
     "simulation: a negative ta of a queue source is an error"_test = [] {
         // @return The error of the simulation or a default error_code.
         const auto run_queue = [](auto tag, real ta) -> error_code {

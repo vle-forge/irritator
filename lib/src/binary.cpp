@@ -726,6 +726,16 @@ void binary_serialize(Ar& ar, abstract_bounded_integrator<QssLevel>& d) noexcept
 }
 
 template<typename Ar, std::size_t QssLevel>
+void binary_serialize(Ar& ar, abstract_table<QssLevel>& d) noexcept
+{
+    auto& [x, y, value, id, content, points, outside, output, slope, segment,
+           knot, sigma, emit] = d;
+    ar(x, y, value, id, content, points);
+    io_enum(ar, outside, table_outside::extend);
+    ar(output, slope, segment, knot, sigma, emit);
+}
+
+template<typename Ar, std::size_t QssLevel>
 void binary_serialize(Ar& ar, abstract_power<QssLevel>& d) noexcept
 {
     auto& [x, y, value, n, sigma] = d;
@@ -1256,6 +1266,16 @@ void binary_serialize(Ar& ar, model_store& store) noexcept
  * * * * * * * * * */
 
 template<typename Ar>
+void binary_serialize(Ar& ar, lookup_table& t) noexcept
+{
+    ar(t.content, t.loaded, t.xs, t.ys);
+
+    if constexpr (Ar::is_reader)
+        if (t.xs.ssize() < 2 or t.xs.ssize() != t.ys.ssize())
+            ar.fail();
+}
+
+template<typename Ar>
 void binary_serialize(Ar& ar, constant_source& s) noexcept
 {
     u32 length = s.length;
@@ -1534,6 +1554,17 @@ struct binary_access {
         if constexpr (std::is_same_v<Dynamics, hsm_wrapper>) {
             if (dyn.id != undefined<hsm_id>() and not sim.hsms.exists(dyn.id))
                 return false;
+        }
+
+        if constexpr (requires { dyn.knot; }) {
+            if (dyn.id != undefined<lookup_table_id>()) {
+                const auto* table = sim.tables.try_to_get(dyn.id);
+
+                if (not table or dyn.segment < -1 or
+                    dyn.segment >= table->xs.ssize() or dyn.knot < 0 or
+                    dyn.knot >= table->xs.ssize())
+                    return false;
+            }
         }
 
         // The input ports index the message buffer of the simulation.
@@ -2002,7 +2033,7 @@ struct binary_access {
             }
         }
 
-        ar(sim.hsms, sim.sims);
+        ar(sim.hsms, sim.sims, sim.tables);
         io_snapshot(ar, sim);
 
         if (ar.ok())

@@ -713,6 +713,27 @@ static void parameter_init(
 
 template<size_t QssLevel>
 static void model_init(const parameter&          param,
+                       abstract_table<QssLevel>& dyn) noexcept
+{
+    dyn.content = param.integers[table_tag::source_content];
+    dyn.points  = static_cast<i32>(param.integers[table_tag::points]);
+    dyn.outside = param.integers[table_tag::outside] ==
+                      ordinal(table_outside::extend)
+                    ? table_outside::extend
+                    : table_outside::hold;
+}
+
+template<size_t QssLevel>
+static void parameter_init(parameter&                      param,
+                           const abstract_table<QssLevel>& dyn) noexcept
+{
+    param.integers[table_tag::source_content] = dyn.content;
+    param.integers[table_tag::points]         = dyn.points;
+    param.integers[table_tag::outside]        = ordinal(dyn.outside);
+}
+
+template<size_t QssLevel>
+static void model_init(const parameter&          param,
                        abstract_power<QssLevel>& dyn) noexcept
 {
     dyn.n = param.reals[qss_power_tag::exponent];
@@ -913,6 +934,10 @@ void parameter::init_from(const dynamics_type type) noexcept
           if constexpr (std::is_same_v<Tag, bounded_integrator_tag>) {
               constexpr auto inf = std::numeric_limits<real>::infinity();
               param.set_bounded_integrator(zero, 0.01, -inf, inf);
+          }
+
+          if constexpr (std::is_same_v<Tag, table_tag>) {
+              param.integers[table_tag::points] = 2;
           }
 
           if constexpr (std::is_same_v<Tag, qss_power_tag>) {
@@ -1245,6 +1270,27 @@ parameter& parameter::set_logical_memory(
 {
     integers[logical_memory_tag::source_content] = ordinal(id);
     integers[logical_memory_tag::content_size]   = size;
+    return *this;
+}
+
+parameter& parameter::set_table(const source_type   type,
+                                const source_any_id id,
+                                const i32           points,
+                                const table_outside outside) noexcept
+{
+    integers[table_tag::source_content] = from_source(type, id);
+    integers[table_tag::points]         = points;
+    integers[table_tag::outside]        = ordinal(outside);
+    return *this;
+}
+
+parameter& parameter::set_table(const external_source_definition::id id,
+                                const i32                            points,
+                                const table_outside outside) noexcept
+{
+    integers[table_tag::source_content] = ordinal(id);
+    integers[table_tag::points]         = points;
+    integers[table_tag::outside]        = ordinal(outside);
     return *this;
 }
 

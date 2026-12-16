@@ -453,6 +453,11 @@ status simulation::initialize() noexcept
         sp.active  = false;
     }
 
+    // The tables keep their identifiers, the content of the sources can be
+    // different.
+    for (auto& table : tables)
+        table.loaded = false;
+
     for (auto& mdl : models)
         irt_check(make_initialize(mdl, t));
 
@@ -472,6 +477,104 @@ status simulation::initialize() noexcept
     }
 
     return success();
+}
+
+static status read_table(external_source& srcs,
+                         lookup_table&    table,
+                         const i32        points) noexcept
+{
+    source      src;
+    source_data data;
+    src.reset(table.content);
+
+    if (src.type == source_type::random)
+        return make_error(simulation_errc::table_content_error);
+
+    const auto bind = [&]() noexcept -> status {
+        switch (src.type) {
+        case source_type::constant:
+            if (auto* s = srcs.constant_sources.try_to_get(src.id.constant_id))
+                return s->init(src, data);
+            return make_error(
+              simulation_errc::external_source_constant_unknown);
+
+        case source_type::binary_file:
+            if (auto* s = srcs.binary_file_sources.try_to_get(
+                  src.id.binary_file_id))
+                return s->init(src, data);
+            return make_error(
+              simulation_errc::external_source_binary_file_unknown);
+
+        case source_type::text_file:
+            if (auto* s = srcs.text_file_sources.try_to_get(
+                  src.id.text_file_id))
+                return s->init(src, data);
+            return make_error(
+              simulation_errc::external_source_text_file_unknown);
+
+        case source_type::random:
+            break;
+        }
+
+        return make_error(simulation_errc::table_content_error);
+    };
+
+    irt_check(bind());
+
+    // The source is not finalized: a text file stays refused to the models
+    // which would start to read it after the points.
+    for (i32 i = 0; i != 2 * points; ++i) {
+        if (src.is_empty() and srcs.update_source(src, data).has_error())
+            return make_error(simulation_errc::table_content_error);
+
+        const auto value = src.next();
+        if (not std::isfinite(value))
+            return make_error(simulation_errc::table_content_error);
+
+        (i % 2 == 0 ? table.xs : table.ys)[i / 2] = value;
+    }
+
+    for (i32 i = 1; i != points; ++i)
+        if (not(table.xs[i - 1] < table.xs[i]))
+            return make_error(simulation_errc::table_content_error);
+
+    return success();
+}
+
+expected<lookup_table_id> simulation::load_table(const i64 content,
+                                                 const i32 points) noexcept
+{
+    if (points < 2 or points > lookup_table::max_points)
+        return make_error(simulation_errc::table_content_error);
+
+    lookup_table* table = nullptr;
+    for (auto& t : tables)
+        if (t.content == content and t.xs.ssize() == points)
+            table = &t;
+
+    if (not table) {
+        if (not tables.can_alloc(1) and not tables.grow<2, 1>())
+            return make_error(simulation_errc::memory_error);
+
+        table          = &tables.alloc();
+        table->content = content;
+
+        if (not table->xs.resize(points) or not table->ys.resize(points)) {
+            tables.free(*table);
+            return make_error(simulation_errc::memory_error);
+        }
+    }
+
+    if (not table->loaded) {
+        if (auto ret = read_table(srcs, *table, points); not ret) {
+            tables.free(*table);
+            return ret.error();
+        }
+
+        table->loaded = true;
+    }
+
+    return tables.get_id(*table);
 }
 
 status simulation::make_initialize(model& mdl, time t) noexcept

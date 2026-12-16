@@ -775,10 +775,10 @@ static constexpr int         offsets[]    = {
 
 /* The QSS1, QSS2 and QSS3 blocks of dynamics_type must keep the same layout
    for the offsets to map each qss1 entry to its qss2 and qss3 twin. */
-static_assert(ordinal(dynamics_type::qss1_bounded_integrator) + offsets[1] ==
-                ordinal(dynamics_type::qss2_bounded_integrator) and
-              ordinal(dynamics_type::qss1_bounded_integrator) + offsets[2] ==
-                ordinal(dynamics_type::qss3_bounded_integrator));
+static_assert(ordinal(dynamics_type::qss1_table) + offsets[1] ==
+                ordinal(dynamics_type::qss2_table) and
+              ordinal(dynamics_type::qss1_table) + offsets[2] ==
+                ordinal(dynamics_type::qss3_table));
 
 template<std::size_t QssLevel>
 static bool show_hybrid_continuous_discrete(generic_component& gen,
@@ -896,6 +896,10 @@ static bool show_continuous_maps(generic_component& gen,
     u += show_menu(gen, dynamics_type::qss1_saturation, offset, pos,
                    "Limits the signal to [lower, upper]; "
                    "passes through in-band, flat outside.");
+
+    u += show_menu(gen, dynamics_type::qss1_table, offset, pos,
+                   "Function given by the points of an external source, "
+                   "linear between them");
 
     u += show_menu(gen, dynamics_type::qss1_dead_zone, offset, pos,
                    "Zero output inside [lower, upper], linear (shifted) "

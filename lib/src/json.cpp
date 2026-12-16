@@ -49,6 +49,9 @@ static constexpr std::string_view grid_port_names[] = { "single", "cardinal",
 static constexpr std::string_view grid_neighborhood_names[] = { "four", "eight",
                                                                 "six" };
 
+/// The names of `table_outside`, in the same order.
+static constexpr std::string_view table_outside_names[] = { "hold", "extend" };
+
 static constexpr std::string_view plot_type_option_names[] = { "none", "line",
                                                                "dash" };
 
@@ -62,7 +65,10 @@ static constexpr bool is_parameter_written_by_name(
            type != dynamics_type::hsm_wrapper and
            type != dynamics_type::simulation_wrapper and
            type != dynamics_type::generator and
-           type != dynamics_type::logical_memory;
+           type != dynamics_type::logical_memory and
+           type != dynamics_type::qss1_table and
+           type != dynamics_type::qss2_table and
+           type != dynamics_type::qss3_table;
 }
 
 enum class connection_type : u8 {
@@ -803,6 +809,44 @@ struct json_reader {
               if ("upper"sv == name)
                   return read_real(value,
                                    p.reals[bounded_integrator_tag::upper]);
+
+              return error("unknown element");
+          });
+    }
+
+    bool read_dynamics(const rapidjson::Value& val,
+                       table_tag,
+                       parameter& p) noexcept
+    {
+        auto_stack a(this, "dynamics table");
+
+        return for_each_member(
+          val, [&](const auto name, const auto& value) noexcept -> bool {
+              if ("source-id"sv == name)
+                  return read_temp_u64(value) and
+                         copy_source_to_parameter(
+                           p.integers[table_tag::source_content]);
+
+              if ("points"sv == name)
+                  return read_temp_i64(value) and
+                         copy_i64_to(p.integers[table_tag::points]);
+
+              if ("outside"sv == name) {
+                  if (not read_temp_string(value))
+                      return false;
+
+                  const std::string_view str(temp_string.data(),
+                                             temp_string.size());
+
+                  for (auto i = 0; i != length(table_outside_names); ++i) {
+                      if (str == table_outside_names[i]) {
+                          p.integers[table_tag::outside] = i;
+                          return true;
+                      }
+                  }
+
+                  return error("unknown table outside option");
+              }
 
               return error("unknown element");
           });
@@ -5227,6 +5271,35 @@ struct json_writer {
             writer.Double(upper);
         }
 
+        writer.EndObject();
+    }
+
+    template<typename Writer>
+    void write(Writer& writer,
+               const file_access& /*files*/,
+               const component_access& /*ids*/,
+               const table_tag,
+               const component& compo,
+               const parameter& p) noexcept
+    {
+        const auto source = enum_cast<external_source_definition::id>(
+          p.integers[table_tag::source_content]);
+        const auto extend = p.integers[table_tag::outside] ==
+                            ordinal(table_outside::extend);
+
+        writer.StartObject();
+
+        if (compo.srcs.data.exists(source)) {
+            writer.Key("source-id");
+            writer.Uint64(get_index(source));
+        }
+
+        const auto outside = table_outside_names[extend ? 1 : 0];
+        writer.Key("points");
+        writer.Int64(p.integers[table_tag::points]);
+        writer.Key("outside");
+        writer.String(outside.data(),
+                      static_cast<rapidjson::SizeType>(outside.size()));
         writer.EndObject();
     }
 

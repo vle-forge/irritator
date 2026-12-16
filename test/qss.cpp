@@ -10,6 +10,8 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <limits>
+#include <span>
 #include <type_traits>
 #include <vector>
 
@@ -255,6 +257,55 @@ static void for_each_bounded_integrator(Function&& fn)
     fn.template operator()<irt::qss1_bounded_integrator>();
     fn.template operator()<irt::qss2_bounded_integrator>();
     fn.template operator()<irt::qss3_bounded_integrator>();
+}
+
+/// The growth of a fungus from its temperature.
+static constexpr irt::real growth_points[] = { 5.0,  0.0, 15.0, 0.4,
+                                               25.0, 1.0, 35.0, 0.1 };
+
+static double growth(const double x, const irt::table_outside outside)
+{
+    const auto line = [&](const int i) {
+        const auto x0 = growth_points[2 * i], y0 = growth_points[2 * i + 1];
+        const auto x1 = growth_points[2 * i + 2], y1 = growth_points[2 * i + 3];
+        return y0 + (x - x0) * (y1 - y0) / (x1 - x0);
+    };
+
+    if (outside == irt::table_outside::hold) {
+        if (x <= 5.0)
+            return 0.0;
+        if (x >= 35.0)
+            return 0.1;
+    }
+
+    return x < 15.0 ? line(0) : x < 25.0 ? line(1) : line(2);
+}
+
+template<typename Table>
+static Table& alloc_table(irt::simulation&           sim,
+                          std::span<const irt::real> points,
+                          const irt::table_outside   outside)
+{
+    boost::ut::expect(boost::ut::fatal(sim.srcs.constant_sources.can_alloc(1) or
+                                       sim.srcs.constant_sources.reserve(8)));
+
+    auto& cst   = sim.srcs.constant_sources.alloc(points);
+    auto& table = sim.alloc<Table>();
+    sim.parameters[irt::get_index(sim.get_id(table))].clear().set_table(
+      irt::source_type::constant, sim.srcs.constant_sources.get_id(cst),
+      static_cast<irt::i32>(points.size() / 2), outside);
+    return table;
+}
+
+template<typename Function>
+static void for_each_table(Function&& fn)
+{
+    for (const auto outside :
+         { irt::table_outside::hold, irt::table_outside::extend }) {
+        fn.template operator()<irt::qss1_table>(outside);
+        fn.template operator()<irt::qss2_table>(outside);
+        fn.template operator()<irt::qss3_table>(outside);
+    }
 }
 
 /// The value sent by a priority model which receives 1, 2 and 6 at the same
@@ -958,6 +1009,139 @@ int main()
         expect(not valid(2.0, 0.0, 1.0));
         expect(not valid(-1.0, 0.0, 1.0));
         expect(not valid(0.0, std::nan(""), 1.0));
+    };
+
+    "table-sends-the-value-of-each-input"_test = [] {
+        for_each_table([]<typename Table>(const irt::table_outside outside) {
+            const double inputs[] = { 20.0, 5.0,  15.0, 25.0, 35.0, 4.0,
+                                      36.0, 34.0, 6.0,  15.0, -1e6, 1e6 };
+
+            irt::simulation sim;
+            auto& table = alloc_table<Table>(sim, growth_points, outside);
+            auto& cnt   = sim.alloc<irt::counter>();
+            for (std::size_t i = 0; i != std::size(inputs); ++i)
+                send_at(sim, table, 0, inputs[i], static_cast<double>(i));
+            expect(fatal(sim.connect_dynamics(table, 0, cnt, 0).has_value()));
+            sim.limits.set_bound(0_t, 20_t);
+
+            const auto events = run_and_record(sim, cnt);
+
+            expect(fatal(eq(events.size(), std::size(inputs))));
+            for (std::size_t i = 0; i != std::size(inputs); ++i) {
+                const auto y = growth(inputs[i], outside);
+                expect(eq(events[i].t, static_cast<double>(i)));
+                expect(approx(events[i].value, y, 1e-12 * (1.0 + std::abs(y))))
+                  << inputs[i];
+            }
+        });
+    };
+
+    // The input rises from 0 to 40 then falls to 0 without any message: the
+    // table changes its slope at the date of each point.
+    "table-changes-its-slope-at-each-point"_test = [] {
+        for_each_table([]<typename Table>(const irt::table_outside outside) {
+            if constexpr (not std::is_same_v<Table, irt::qss1_table>) {
+                irt::simulation sim;
+                auto& table = alloc_table<Table>(sim, growth_points, outside);
+                auto& line  = alloc_qss2_line(sim, 0.0, 4.0);
+                auto& cnt   = sim.alloc<irt::counter>();
+                send_at(sim, line, 0, -4.0, 10.0);
+                expect(
+                  fatal(sim.connect_dynamics(line, 0, table, 0).has_value()));
+                expect(
+                  fatal(sim.connect_dynamics(table, 0, cnt, 0).has_value()));
+
+                sample(sim, table, 0.1, 20.0,
+                       [&](const double t, const double y) {
+                           const auto x = t < 10.0 ? 4.0 * t : 80.0 - 4.0 * t;
+                           expect(approx(y, growth(x, outside), 1e-9)) << t;
+                       });
+
+                expect(le(cnt.event_number, 16));
+            }
+        });
+    };
+
+    // The input 25 - (t - 2)^2 touches the point 25 and goes back.
+    "table-follows-a-parabola"_test = [] {
+        for (const auto top : { 25.0, 25.5, 24.5 }) {
+            irt::simulation sim;
+            auto&           table = alloc_table<irt::qss3_table>(
+              sim, growth_points, irt::table_outside::hold);
+            auto& integ = sim.alloc<irt::qss3_integrator>();
+            auto& slope = alloc_qss2_line(sim, 4.0, -2.0);
+            sim.parameters[irt::get_index(sim.get_id(integ))]
+              .clear()
+              .set_integrator(top - 4.0, 1e-6);
+            expect(fatal(sim.connect_dynamics(slope, 0, integ, 0).has_value()));
+            expect(fatal(sim.connect_dynamics(integ, 0, table, 0).has_value()));
+
+            sample(sim, table, 0.125, 6.0, [&](const double t, const double y) {
+                const auto x = top - (t - 2.0) * (t - 2.0);
+                expect(approx(y, growth(x, irt::table_outside::hold), 1e-6))
+                  << top << t;
+            });
+        }
+    };
+
+    "table-refuses-bad-points"_test = [] {
+        const auto initialize = [](std::initializer_list<irt::real> values,
+                                   const irt::i32                   points) {
+            irt::simulation sim;
+            auto&           table = alloc_table<irt::qss1_table>(
+              sim, std::span(values.begin(), values.size()),
+              irt::table_outside::hold);
+            sim.parameters[irt::get_index(sim.get_id(table))]
+              .integers[irt::table_tag::points] = points;
+            sim.limits.set_bound(0_t, 1_t);
+            return sim.initialize().has_value();
+        };
+
+        expect(initialize({ 0.0, 1.0, 1.0, 2.0 }, 2));
+        expect(not initialize({ 0.0, 1.0, 1.0, 2.0 }, 1));
+        expect(not initialize({ 0.0, 1.0, 1.0, 2.0 }, 0));
+        expect(not initialize({ 0.0, 1.0, 1.0, 2.0 }, -1));
+        expect(not initialize({ 0.0, 1.0, 1.0, 2.0 }, 3));
+        expect(not initialize({ 0.0, 1.0, 1.0, 2.0 },
+                              irt::lookup_table::max_points + 1));
+        expect(not initialize({ 1.0, 1.0, 1.0, 2.0 }, 2));
+        expect(not initialize({ 1.0, 1.0, 0.0, 2.0 }, 2));
+        expect(not initialize({ 0.0, std::nan(""), 1.0, 2.0 }, 2));
+        expect(not initialize(
+          { 0.0, 1.0, std::numeric_limits<irt::real>::infinity(), 2.0 }, 2));
+    };
+
+    "tables-of-the-same-source-share-their-points"_test = [] {
+        irt::simulation sim;
+        auto&           a = alloc_table<irt::qss1_table>(sim, growth_points,
+                                                         irt::table_outside::hold);
+        auto&           b = sim.alloc<irt::qss2_table>();
+        auto&           c = sim.alloc<irt::qss3_table>();
+
+        const auto& params = sim.parameters[irt::get_index(sim.get_id(a))];
+        sim.parameters[irt::get_index(sim.get_id(b))] = params;
+        sim.parameters[irt::get_index(sim.get_id(c))] = params;
+        sim.parameters[irt::get_index(sim.get_id(c))]
+          .integers[irt::table_tag::points] = 2;
+
+        sim.limits.set_bound(0_t, 1_t);
+        expect(fatal(sim.initialize().has_value()));
+        expect(eq(sim.tables.ssize(), 2));
+        expect(a.id == b.id);
+        expect(a.id != c.id);
+
+        // A new initialization reads the source again, in the same table.
+        const auto id = a.id;
+        for (auto& cst : sim.srcs.constant_sources)
+            cst.buffer[1] = -3.0;
+        expect(fatal(sim.initialize().has_value()));
+        expect(eq(sim.tables.ssize(), 2));
+        expect(a.id == id);
+        expect(eq(sim.tables.get(a.id).ys[0], -3.0));
+
+        irt::simulation copy(sim);
+        expect(fatal(copy.initialize().has_value()));
+        expect(eq(copy.tables.ssize(), 2));
     };
 
     "integrator-reset-keeps-the-derivative"_test = [] {

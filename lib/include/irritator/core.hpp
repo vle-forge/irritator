@@ -871,6 +871,7 @@ enum class factor_id : u32;
 enum class selection_id : u32;
 enum class embedded_simulation_id : u32;
 enum class memory_id : u32;
+enum class lookup_table_id : u32;
 
 /*****************************************************************************
  *
@@ -1396,6 +1397,7 @@ enum class dynamics_type : u8 {
     qss1_tanh,
     qss1_wrap,
     qss1_bounded_integrator,
+    qss1_table,
 
     qss2_integrator,
     qss2_multiplier,
@@ -1442,6 +1444,7 @@ enum class dynamics_type : u8 {
     qss2_tanh,
     qss2_wrap,
     qss2_bounded_integrator,
+    qss2_table,
 
     qss3_integrator,
     qss3_multiplier,
@@ -1488,6 +1491,7 @@ enum class dynamics_type : u8 {
     qss3_tanh,
     qss3_wrap,
     qss3_bounded_integrator,
+    qss3_table,
 
     counter,
     queue,
@@ -1596,6 +1600,13 @@ inline constexpr i32 default_fifo_capacity = 32;
    Two vertors of real and integer are available to initialize each type of
    @c irt::dynamics.
  */
+/** The output of a table when its input is before the first point or after the
+ * last one. */
+enum class table_outside : u8 {
+    hold,  //!< Keeps the value of the first or of the last point.
+    extend //!< Extends the first or the last segment.
+};
+
 struct parameter {
     parameter() noexcept = default;
 
@@ -1643,6 +1654,16 @@ struct parameter {
                                   i32                 size) noexcept;
     parameter& set_logical_memory(const external_source_definition::id id,
                                   i32 size) noexcept;
+
+    /** The first 2 * @a points values of the source are the points x0, y0, x1,
+     * y1... of the table, with increasing x. */
+    parameter& set_table(const source_type   type,
+                         const source_any_id id,
+                         i32                 points,
+                         table_outside       outside) noexcept;
+    parameter& set_table(const external_source_definition::id id,
+                         i32                                  points,
+                         table_outside                        outside) noexcept;
     parameter& set_wsum2(real coeff1, real coeff2) noexcept;
     parameter& set_wsum3(real coeff1, real coeff2, real coeff3) noexcept;
     parameter& set_wsum4(real coeff1,
@@ -2641,6 +2662,17 @@ struct memory_bank {
     vector<u8> bytes;
 };
 
+/** The points of the tables, shared by the models which read the same source:
+ * see @c simulation::load_table(). */
+struct lookup_table {
+    static constexpr int max_points = 1 << 20;
+
+    i64          content = 0; ///< The source, as in the @c parameter.
+    bool         loaded  = false;
+    vector<real> xs;
+    vector<real> ys;
+};
+
 /// The models of a simulation step grouped by dynamics type, in insertion
 /// order inside a type. Running the transitions of a type one after the other
 /// makes the indirect call of the dispatch predictable.
@@ -2930,6 +2962,7 @@ public:
     data_array<hierarchical_state_machine, hsm_id>          hsms;
     data_array<embedded_simulation, embedded_simulation_id> sims;
     data_array<memory_bank, memory_id>                      memories;
+    data_array<lookup_table, lookup_table_id>               tables;
 
     observers_type observers;
 
@@ -3311,6 +3344,14 @@ public:
     status make_initialize(model& mdl, Dynamics& dyn, time t) noexcept;
 
     status make_initialize(model& mdl, time t) noexcept;
+
+    /** Reads the points of a table in the source @a content, only once by
+     * initialization for all the models with the same source and the same
+     * number of @a points.
+     * Errors: @c simulation_errc::table_content_error without two points,
+     * with a value not finite, abscissas not strictly increasing or a random
+     * source. */
+    expected<lookup_table_id> load_table(i64 content, i32 points) noexcept;
 
     /// The lambda of the model @a id: its type is read from @a id, not from
     /// @a mdl.
@@ -8698,6 +8739,195 @@ using qss1_wrap = abstract_wrap<1>;
 using qss2_wrap = abstract_wrap<2>;
 using qss3_wrap = abstract_wrap<3>;
 
+/** The function of its input given by points and linear between them. With QSS2
+ * and QSS3, the output is exact and changes its slope at the exact date where
+ * the input reaches a point. */
+template<std::size_t QssLevel>
+struct abstract_table {
+    static_assert(1 <= QssLevel && QssLevel <= 3, "Only for Qss1, 2 and 3");
+
+    input_port     x[1] = {};
+    output_port_id y[1] = {};
+
+    std::array<real, QssLevel> value{};
+
+    lookup_table_id id      = undefined<lookup_table_id>();
+    i64             content = 0;                   // parameter
+    i32             points  = 0;                   // parameter
+    table_outside   outside = table_outside::hold; // parameter
+
+    real output = zero;
+    real slope  = zero; ///< Of the table, not of the output.
+
+    i32  segment = 0; ///< Starts at this point, -1 before the first one.
+    i32  knot    = 0; ///< The point reached after @c sigma, without message.
+    time sigma   = time_domain::infinity;
+    bool emit    = false;
+
+    abstract_table() noexcept = default;
+
+    /** A copy finds its table at its initialization. */
+    abstract_table(const abstract_table& other) noexcept
+      : value(other.value)
+      , content(other.content)
+      , points(other.points)
+      , outside(other.outside)
+    {}
+
+    status initialize(simulation& sim) noexcept
+    {
+        id = undefined<lookup_table_id>();
+
+        const auto table = sim.load_table(content, points);
+        if (not table)
+            return table.error();
+
+        id = *table;
+        value.fill(zero);
+        output  = zero;
+        slope   = zero;
+        segment = 0;
+        knot    = 0;
+        emit    = false;
+        sigma   = time_domain::infinity;
+
+        return success();
+    }
+
+    i32 find_segment(const lookup_table& table) const noexcept
+    {
+        const auto begin = table.xs.begin();
+        const auto last  = static_cast<i32>(table.xs.ssize()) - 1;
+
+        auto ret = static_cast<i32>(
+          std::upper_bound(begin, table.xs.end(), value[0]) - begin - 1);
+
+        if constexpr (QssLevel >= 2) {
+            auto direction = value[1];
+            if constexpr (QssLevel == 3)
+                if (direction == zero)
+                    direction = value[2];
+
+            if (ret >= 0 and value[0] == table.xs[ret] and direction < zero)
+                --ret;
+        }
+
+        return outside == table_outside::extend ? std::clamp(ret, 0, last - 1)
+                                                : ret;
+    }
+
+    time date_of(const real threshold) const noexcept
+    {
+        if constexpr (QssLevel == 2)
+            return compute_wake_up(threshold, value[0], value[1]);
+        else if constexpr (QssLevel == 3)
+            return compute_wake_up(threshold, value[0], value[1], value[2]);
+        else
+            return time_domain::infinity;
+    }
+
+    void schedule(const lookup_table& table) noexcept
+    {
+        const auto last  = static_cast<i32>(table.xs.ssize()) - 1;
+        const auto first = outside == table_outside::extend ? 1 : 0;
+
+        sigma = time_domain::infinity;
+
+        for (const auto i : { segment, segment + 1 }) {
+            if (i < first or i > last - first)
+                continue;
+
+            if (const auto date = date_of(table.xs[i]); date < sigma) {
+                sigma = date;
+                knot  = i;
+            }
+        }
+    }
+
+    /// The output and its slope at the current input.
+    void read(const lookup_table& table) noexcept
+    {
+        const auto last = static_cast<i32>(table.xs.ssize()) - 1;
+
+        if (segment < 0 or segment >= last) {
+            output = table.ys[segment < 0 ? 0 : last];
+            slope  = zero;
+            return;
+        }
+
+        const auto x0 = table.xs[segment];
+        const auto y0 = table.ys[segment];
+
+        slope = (table.ys[segment + 1] - y0) / (table.xs[segment + 1] - x0);
+
+        // From the nearest point: the value of each point is exact.
+        output = value[0] == table.xs[segment + 1]
+                   ? table.ys[segment + 1]
+                   : y0 + slope * (value[0] - x0);
+    }
+
+    status transition(simulation& sim, time /*t*/, time e, time /*r*/) noexcept
+    {
+        const auto* table = sim.tables.try_to_get(id);
+        if (not table)
+            return make_error(simulation_errc::table_content_error);
+
+        const auto lst = get_message(sim, x[0]);
+
+        if (not lst.empty()) {
+            update<QssLevel>(value, get_qss_message<QssLevel>(lst));
+        } else {
+            update<QssLevel>(value, e);
+
+            if (emit) {
+                emit = false;
+                schedule(*table);
+                return success();
+            }
+
+            // The exact abscissa: a rounding error would leave the input
+            // before the point and wake up the model again.
+            value[0] = table->xs[knot];
+        }
+
+        segment = find_segment(*table);
+        read(*table);
+        emit  = true;
+        sigma = time_domain::zero;
+
+        return success();
+    }
+
+    status lambda(simulation& sim) noexcept
+    {
+        if (not emit)
+            return success();
+
+        if constexpr (QssLevel == 1)
+            return send_message(sim, y[0], output);
+        if constexpr (QssLevel == 2)
+            return send_message(sim, y[0], output, slope * value[1]);
+        if constexpr (QssLevel == 3)
+            return send_message(sim, y[0], output, slope * value[1],
+                                slope * value[2]);
+    }
+
+    raw_sample observation(time t, time e) const noexcept
+    {
+        if constexpr (QssLevel == 1)
+            return { t, output };
+        if constexpr (QssLevel == 2)
+            return qss_observation(output, slope * value[1], t, e);
+        if constexpr (QssLevel == 3)
+            return qss_observation(output, slope * value[1],
+                                   two * slope * value[2], t, e);
+    }
+};
+
+using qss1_table = abstract_table<1>;
+using qss2_table = abstract_table<2>;
+using qss3_table = abstract_table<3>;
+
 struct abstract_and_check {
     template<typename Iterator>
     bool operator()(Iterator begin, Iterator end) const noexcept
@@ -10508,6 +10738,7 @@ using dynamics_list = type_list<qss1_integrator,
                                 qss1_tanh,
                                 qss1_wrap,
                                 qss1_bounded_integrator,
+                                qss1_table,
                                 qss2_integrator,
                                 qss2_multiplier,
                                 qss2_cross,
@@ -10553,6 +10784,7 @@ using dynamics_list = type_list<qss1_integrator,
                                 qss2_tanh,
                                 qss2_wrap,
                                 qss2_bounded_integrator,
+                                qss2_table,
                                 qss3_integrator,
                                 qss3_multiplier,
                                 qss3_cross,
@@ -10598,6 +10830,7 @@ using dynamics_list = type_list<qss1_integrator,
                                 qss3_tanh,
                                 qss3_wrap,
                                 qss3_bounded_integrator,
+                                qss3_table,
                                 counter,
                                 queue,
                                 dynamic_queue,
@@ -12224,6 +12457,7 @@ inline simulation::simulation(const simulation& other) noexcept
   , hsms(other.hsms)
   , sims(other.sims)
   , memories(other.memories)
+  , tables(other.tables)
   , observers(other.observers)
   , nodes(other.nodes)
   , output_ports(other.output_ports)
@@ -12252,6 +12486,7 @@ inline simulation::simulation(simulation&& other) noexcept
   , hsms(std::move(other.hsms))
   , sims(std::move(other.sims))
   , memories(std::move(other.memories))
+  , tables(std::move(other.tables))
   , observers(std::move(other.observers))
   , nodes(std::move(other.nodes))
   , output_ports(std::move(other.output_ports))
@@ -12287,6 +12522,7 @@ inline simulation& simulation::operator=(simulation&& other) noexcept
     hsms                   = std::move(other.hsms);
     sims                   = std::move(other.sims);
     memories               = std::move(other.memories);
+    tables                 = std::move(other.tables);
     observers              = std::move(other.observers);
     nodes                  = std::move(other.nodes);
     output_ports           = std::move(other.output_ports);
@@ -12322,6 +12558,7 @@ inline simulation& simulation::operator=(const simulation& other) noexcept
     hsms                = other.hsms;
     sims                = other.sims;
     memories               = other.memories;
+    tables                 = other.tables;
     observers           = other.observers;
     nodes               = other.nodes;
     output_ports        = other.output_ports;
@@ -12399,6 +12636,7 @@ inline void simulation::destroy() noexcept
     models.destroy();
     hsms.destroy();
     memories.destroy();
+    tables.destroy();
     observers.destroy();
     nodes.destroy();
     output_ports.destroy();
@@ -12452,6 +12690,7 @@ inline void simulation::clear() noexcept
     models.clear();
     hsms.clear();
     memories.clear();
+    tables.clear();
     observers.clear();
     nodes.clear();
     output_ports.clear();
@@ -12510,6 +12749,7 @@ constexpr inline auto get_interpolate_type(const dynamics_type type) noexcept
     case dynamics_type::qss1_tanh:
     case dynamics_type::qss1_wrap:
     case dynamics_type::qss1_bounded_integrator:
+    case dynamics_type::qss1_table:
         return interpolate_type::qss1;
 
     case dynamics_type::qss2_integrator:
@@ -12557,6 +12797,7 @@ constexpr inline auto get_interpolate_type(const dynamics_type type) noexcept
     case dynamics_type::qss2_tanh:
     case dynamics_type::qss2_wrap:
     case dynamics_type::qss2_bounded_integrator:
+    case dynamics_type::qss2_table:
         return interpolate_type::qss2;
 
     case dynamics_type::qss3_integrator:
@@ -12604,6 +12845,7 @@ constexpr inline auto get_interpolate_type(const dynamics_type type) noexcept
     case dynamics_type::qss3_tanh:
     case dynamics_type::qss3_wrap:
     case dynamics_type::qss3_bounded_integrator:
+    case dynamics_type::qss3_table:
         return interpolate_type::qss3;
 
     default:

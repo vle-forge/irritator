@@ -453,6 +453,13 @@ struct bounded_integrator_tag {
     enum parameter_names : u8 { X = 0, dQ, lower, upper };
 };
 
+struct table_tag {
+    static constexpr std::string_view x_names[] = { "in" };
+    static constexpr std::string_view y_names[] = { "out" };
+
+    enum parameter_names : u8 { source_content = 0, points, outside };
+};
+
 /** Dispatch the callable @c f with @c args argument according to @c type.
  *
  * This function is useful to: (1) avoid using dynamic polymorphism (i.e.,
@@ -777,6 +784,12 @@ constexpr auto dispatch(const dynamics_type type,
     case dynamics_type::qss2_bounded_integrator:
     case dynamics_type::qss3_bounded_integrator:
         return std::invoke(std::forward<Function>(f), bounded_integrator_tag{},
+                           std::forward<Args>(args)...);
+
+    case dynamics_type::qss1_table:
+    case dynamics_type::qss2_table:
+    case dynamics_type::qss3_table:
+        return std::invoke(std::forward<Function>(f), table_tag{},
                            std::forward<Args>(args)...);
     }
 

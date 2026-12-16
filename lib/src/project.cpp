@@ -147,6 +147,19 @@ constexpr void convert_mod_to_sim_source(
               static_cast<i32>(p.integers[logical_memory_tag::content_size]));
     } break;
 
+    case dynamics_type::qss1_table:
+    case dynamics_type::qss2_table:
+    case dynamics_type::qss3_table: {
+        const auto mod_src = enum_cast<external_source_definition::id>(
+          p.integers[table_tag::source_content]);
+        if (const auto sim_src = convert_mod_to_sim_source_id(mapping, mod_src);
+            sim_src.has_value())
+            p.set_table(
+              sim_src->type, sim_src->sim_id,
+              static_cast<i32>(p.integers[table_tag::points]),
+              enum_cast<table_outside>(p.integers[table_tag::outside]));
+    } break;
+
     case dynamics_type::hsm_wrapper: {
         const auto mod_src = enum_cast<external_source_definition::id>(
           p.integers[hsm_wrapper_tag::source_value]);
@@ -902,6 +915,9 @@ static auto make_tree_leaf(project_to_simulation&          sc,
                         std::is_same_v<Dynamics, single_server_queue> or
                         std::is_same_v<Dynamics, dynamic_queue> or
                         std::is_same_v<Dynamics, hsm_wrapper> or
+                        std::is_same_v<Dynamics, qss1_table> or
+                        std::is_same_v<Dynamics, qss2_table> or
+                        std::is_same_v<Dynamics, qss3_table> or
                         std::is_same_v<Dynamics, logical_memory>) {
               if (auto* compo = sc.srcs_mod_to_sim.get(parent.id)) {
                   convert_mod_to_sim_source(

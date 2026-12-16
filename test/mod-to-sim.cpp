@@ -4433,6 +4433,123 @@ int main()
         expect(*link == loaded.variable_observers.get_id(loaded_vobs));
     };
 
+    "tables-and-bounded-integrators-survive-the-irt-files"_test = [] {
+        constexpr auto inf       = std::numeric_limits<irt::real>::infinity();
+        const auto     temp_path = irt::temp_directory{ "tables"sv };
+
+        {
+            irt::modeling mod;
+            const auto    id = mod.write([&](auto& fs, auto& ids) {
+                const auto reg = fs.alloc_registred("temp", 0);
+                fs.registred_paths.get(reg).path = temp_path.sv();
+                const auto dir                   = fs.alloc_dir(reg, "dir");
+                fs.create_directories(dir);
+
+                const auto id    = ids.alloc_generic_component();
+                auto&      compo = ids.components[id];
+                auto& gen  = ids.generic_components.get(compo.id.generic_id);
+                compo.name = "tables";
+                ids.component_file_paths[id].file = fs.alloc_file(
+                  dir, "tables.irt", irt::file_type::component_file);
+
+                expect(fatal(gen.grow_children(6)));
+                expect(fatal(gen.connections.reserve(8)));
+
+                compo.srcs.data.reserve(2);
+                (void)compo.srcs.alloc_constant_source("unused");
+                auto& cst = compo.srcs.alloc_constant_source("points");
+                for (const auto v : { 0.0, 0.0, 10.0, 1.0 })
+                    cst.data.emplace_back(v);
+
+                auto
+                  src = irt::undefined<irt::external_source_definition::id>();
+                for (const auto i : compo.srcs.data)
+                    if (compo.srcs.data.template get<irt::name_str>(i).sv() ==
+                        "points")
+                        src = i;
+
+                const auto add = [&](const irt::dynamics_type type) {
+                    const auto ch = gen.children.get_id(gen.alloc(type));
+                    gen.children_parameters[ch].init_from(type);
+                    return ch;
+                };
+
+                const auto in   = add(irt::dynamics_type::constant);
+                const auto hold = add(irt::dynamics_type::qss2_table);
+                const auto ext  = add(irt::dynamics_type::qss2_table);
+                const auto tank = add(
+                  irt::dynamics_type::qss2_bounded_integrator);
+                const auto stock = add(
+                  irt::dynamics_type::qss1_bounded_integrator);
+
+                gen.children_parameters[in].set_constant(20.0);
+                gen.children_parameters[hold].set_table(
+                  src, 2, irt::table_outside::hold);
+                gen.children_parameters[ext].set_table(
+                  src, 2, irt::table_outside::extend);
+                gen.children_parameters[tank].set_bounded_integrator(1.0, 0.1,
+                                                                        -inf, 7.0);
+                gen.children_parameters[stock].set_bounded_integrator(3.0, 0.5,
+                                                                         0.0, inf);
+
+                for (const auto dst : { hold, ext, tank, stock })
+                    gen.connections.alloc(in, 0, dst, 0);
+
+                return id;
+            });
+
+            mod.read([&](const auto& fs, const auto& ids) {
+                expect(fatal(mod.save(ids, fs, id).has_value()));
+            });
+        }
+
+        irt::modeling mod;
+        mod.write([&](auto& fs, auto&) {
+            const auto reg                   = fs.alloc_registred("temp", 0);
+            fs.registred_paths.get(reg).path = temp_path.sv();
+        });
+        expect(fatal(mod.fill_components().has_value()));
+
+        mod.write([&](auto& fs, auto& ids) {
+            expect(fatal(eq(ids.ssize(), 1)));
+            irt::project pj;
+            expect(fatal(pj.set(ids, fs, *ids.begin()).has_value()));
+            pj.sim.limits.set_bound(0_t, 2_t);
+            expect(fatal(pj.sim.srcs.prepare().has_value()));
+            expect(fatal(pj.sim.initialize().has_value()));
+            expect(eq(pj.sim.tables.ssize(), 1));
+
+            do {
+                expect(fatal(pj.sim.run().has_value()));
+            } while (not pj.sim.current_time_expired());
+
+            auto tables = 0;
+            for (const auto& mdl : pj.sim.models) {
+                if (mdl.type == irt::dynamics_type::qss2_table) {
+                    const auto& dyn = irt::get_dyn<irt::qss2_table>(mdl);
+                    expect(
+                      eq(dyn.output,
+                         dyn.outside == irt::table_outside::hold ? 1.0 : 2.0));
+                    ++tables;
+                } else if (mdl.type ==
+                           irt::dynamics_type::qss2_bounded_integrator) {
+                    const auto&
+                      dyn = irt::get_dyn<irt::qss2_bounded_integrator>(mdl);
+                    expect(eq(dyn.lower, -inf));
+                    expect(eq(dyn.upper, 7.0));
+                    expect(eq(dyn.X, 7.0));
+                } else if (mdl.type ==
+                           irt::dynamics_type::qss1_bounded_integrator) {
+                    const auto&
+                      dyn = irt::get_dyn<irt::qss1_bounded_integrator>(mdl);
+                    expect(eq(dyn.lower, 0.0));
+                    expect(eq(dyn.upper, inf));
+                }
+            }
+            expect(eq(tables, 2));
+        });
+    };
+
     "project: a global parameter initializes its model"_test = [] {
         const auto temp_path = irt::temp_directory{ "global-param"sv };
         expect(fatal(temp_path.success()));

@@ -956,6 +956,37 @@ static bool show_parameter(bounded_integrator_tag,
 }
 
 template<typename ExternalSourceType>
+static bool show_parameter(table_tag,
+                           application& /*app*/,
+                           ExternalSourceType& srcs,
+                           parameter&          p) noexcept
+{
+    static constexpr const char* outside_names[] = { "hold", "extend" };
+
+    const auto b1 = show_external_sources_combo(
+      "points", srcs, p.integers[table_tag::source_content]);
+
+    auto       points = static_cast<int>(p.integers[table_tag::points]);
+    const auto b2     = ImGui::InputInt("number of points", &points);
+    ImGui::SameLine();
+    HelpMarker("The source gives x0, y0, x1, y1... with x strictly "
+               "increasing: two values by point. The output is linear between "
+               "the points. Outside, it holds the value of the first or of "
+               "the last point, or extends the line.");
+    if (b2)
+        p.integers[table_tag::points] = std::clamp(points, 2,
+                                                   lookup_table::max_points);
+
+    auto       outside = p.integers[table_tag::outside] == 1 ? 1 : 0;
+    const auto b3      = ImGui::Combo("outside", &outside, outside_names,
+                                      length(outside_names));
+    if (b3)
+        p.integers[table_tag::outside] = outside;
+
+    return b1 or b2 or b3;
+}
+
+template<typename ExternalSourceType>
 static bool show_parameter(saturation_tag,
                            application& /*app*/,
                            ExternalSourceType& /*srcs*/,

@@ -468,6 +468,17 @@ static void write_test_simulation_model(std::FILE*           os,
           o_param.reals(param, constant_tag::offset));
         break;
 
+    case dynamics_type::qss1_table:
+    case dynamics_type::qss2_table:
+    case dynamics_type::qss3_table:
+        fmt::print(
+          os,
+          R"(    {{ const auto src = get_source({}); sim.parameters[sim.get_id(mdl_{})].set_table(src.first, src.second, {}, irt::enum_cast<irt::table_outside>({})); }})",
+          o_param.integers(param, table_tag::source_content), idx,
+          o_param.integers(param, table_tag::points),
+          o_param.integers(param, table_tag::outside));
+        break;
+
     case dynamics_type::logical_memory:
         if (param.integers[logical_memory_tag::content_size] > 0) {
             fmt::print(
@@ -740,6 +751,16 @@ static bool write_constant_sources(std::FILE*        os,
                 not store_if_constant(
                   sim_to_cpp,
                   params.integers[logical_memory_tag::source_content]))
+                return false;
+        } break;
+
+        case dynamics_type::qss1_table:
+        case dynamics_type::qss2_table:
+        case dynamics_type::qss3_table: {
+            const auto& params = sim.parameters[sim.get_id(mdl)];
+
+            if (not store_if_constant(
+                  sim_to_cpp, params.integers[table_tag::source_content]))
                 return false;
         } break;
 
