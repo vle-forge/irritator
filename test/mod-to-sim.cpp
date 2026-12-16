@@ -1108,7 +1108,7 @@ int main()
                 const auto t = irt::time_domain::to_real(pj.sim.current_time());
                 expect(fatal(pj.sim.run().has_value()));
 
-                if ((u->X - old) * direction < -0.5) {
+                if ((u->X - old) * direction < -0.05) {
                     if (ret.number++ == 0)
                         ret.first = t;
                     ret.last = t;

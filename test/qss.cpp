@@ -1150,6 +1150,56 @@ int main()
         check_integrator_reset<irt::qss3_integrator>(0.0);
     };
 
+    // x' = t or x' = t^2 / 2, x is forced to 0 at t = 5: the derivative keeps
+    // its value of this date.
+    "integrator-reset-between-two-messages"_test = [] {
+        const auto check = []<typename Integrator>(const bool parabola) {
+            constexpr auto  inf = std::numeric_limits<double>::infinity();
+            irt::simulation sim;
+            auto&           integ = sim.alloc<Integrator>();
+            auto& p = sim.parameters[irt::get_index(sim.get_id(integ))];
+
+            if constexpr (requires { integ.lower; })
+                p.clear().set_bounded_integrator(0.0, 1.0, -inf, inf);
+            else
+                p.clear().set_integrator(0.0, 1.0);
+
+            auto& line = alloc_qss2_line(sim, 0.0, 1.0);
+            send_at(sim, integ, 1, 0.0, 5.0);
+
+            if (parabola) {
+                auto& square = sim.alloc<irt::qss3_integrator>();
+                sim.parameters[irt::get_index(sim.get_id(square))]
+                  .clear()
+                  .set_integrator(0.0, 1e-6);
+                expect(
+                  fatal(sim.connect_dynamics(line, 0, square, 0).has_value()));
+                expect(
+                  fatal(sim.connect_dynamics(square, 0, integ, 0).has_value()));
+            } else {
+                expect(
+                  fatal(sim.connect_dynamics(line, 0, integ, 0).has_value()));
+            }
+
+            sample(sim, integ, 0.25, 10.0, [&](const double t, const double x) {
+                const auto primitive = [&](const double v) {
+                    return parabola ? v * v * v / 6.0 : v * v / 2.0;
+                };
+                expect(approx(
+                  x, t < 5.0 ? primitive(t) : primitive(t) - primitive(5.0),
+                  1e-3))
+                  << t;
+            });
+        };
+
+        check.operator()<irt::qss2_integrator>(false);
+        check.operator()<irt::qss3_integrator>(false);
+        check.operator()<irt::qss2_bounded_integrator>(false);
+        check.operator()<irt::qss3_bounded_integrator>(false);
+        check.operator()<irt::qss3_integrator>(true);
+        check.operator()<irt::qss3_bounded_integrator>(true);
+    };
+
     "integrator-reset-takes-the-simultaneous-derivative"_test = [] {
         check_integrator_reset<irt::qss1_integrator>(2.0);
         check_integrator_reset<irt::qss2_integrator>(2.0);

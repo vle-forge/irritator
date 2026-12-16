@@ -3872,7 +3872,7 @@ struct abstract_integrator<1> {
         return success();
     }
 
-    status reset(const message& msg) noexcept
+    status reset(const time /*e*/, const message& msg) noexcept
     {
         X     = msg[0];
         q     = X;
@@ -3902,10 +3902,10 @@ struct abstract_integrator<1> {
         if (not have_msg)
             return internal();
 
-        // The reset forces the state but keeps the derivatives: they are only
+        // The reset forces the state but the derivatives go on: they are only
         // sent again when the upstream models change.
         if (have_reset_msg) {
-            irt_check(reset(get_qss_message<1>(lst_reset)));
+            irt_check(reset(e, get_qss_message<1>(lst_reset)));
             return have_x_dot_msg ? external(time_domain::zero,
                                              get_qss_message<1>(lst_x_dot))
                                   : success();
@@ -4064,8 +4064,10 @@ struct abstract_integrator<2> {
         return success();
     }
 
-    status reset(const message& msg) noexcept
+    status reset(const time e, const message& msg) noexcept
     {
+        u += mu * time_domain::to_real(e);
+
         X     = msg[0];
         q     = X;
         mq    = u;
@@ -4085,10 +4087,10 @@ struct abstract_integrator<2> {
         if (not have_msg)
             return internal();
 
-        // The reset forces the state but keeps the derivatives: they are only
+        // The reset forces the state but the derivatives go on: they are only
         // sent again when the upstream models change.
         if (have_reset_msg) {
-            irt_check(reset(get_qss_message<2>(lst_reset)));
+            irt_check(reset(e, get_qss_message<2>(lst_reset)));
             return have_x_dot_msg ? external(time_domain::zero,
                                              get_qss_message<2>(lst_x_dot))
                                   : success();
@@ -4387,8 +4389,13 @@ struct abstract_integrator<3> {
         return success();
     }
 
-    status reset(const message& msg) noexcept
+    status reset(const time e, const message& msg) noexcept
     {
+        const auto er = time_domain::to_real(e);
+
+        u += mu * er + pu * er * er;
+        mu += two * pu * er;
+
         X     = msg[0];
         q     = X;
         mq    = u;
@@ -4409,10 +4416,10 @@ struct abstract_integrator<3> {
         if (not have_msg)
             return internal();
 
-        // The reset forces the state but keeps the derivatives: they are only
+        // The reset forces the state but the derivatives go on: they are only
         // sent again when the upstream models change.
         if (have_reset_msg) {
-            irt_check(reset(get_qss_message<3>(lst_reset)));
+            irt_check(reset(e, get_qss_message<3>(lst_reset)));
             return have_x_dot_msg ? external(time_domain::zero,
                                              get_qss_message<3>(lst_x_dot))
                                   : success();
@@ -4714,11 +4721,9 @@ struct abstract_bounded_integrator : abstract_integrator<QssLevel> {
             return internal();
 
         if (not lst_reset.empty()) {
-            advance_derivatives(e);
-
             auto msg = get_qss_message<QssLevel>(lst_reset);
             msg[0]   = std::clamp(msg[0], lower, upper);
-            irt_check(base::reset(msg));
+            irt_check(base::reset(e, msg));
             at   = zone::inside;
             next = event::output;
 
