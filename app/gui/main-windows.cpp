@@ -379,6 +379,15 @@ int main(int, char**)
     };
     ImGui_ImplDX12_Init(&init_info);
 
+    // These callbacks of the DirectX 12 backend change the root signature,
+    // which drops the projection matrix: everything drawn after the overview
+    // of a large graph disappears. Without them the overview is filtered.
+    {
+        auto& platform_io                          = ImGui::GetPlatformIO();
+        platform_io.DrawCallback_SetSamplerLinear  = nullptr;
+        platform_io.DrawCallback_SetSamplerNearest = nullptr;
+    }
+
     // Before 1.91.6: our signature was using a single descriptor. From 1.92,
     // specifying SrvDescriptorAllocFn/SrvDescriptorFreeFn will be required to
     // benefit from new features.
