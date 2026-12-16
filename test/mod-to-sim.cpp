@@ -1047,6 +1047,109 @@ int main()
         }
     };
 
+    "internal-component-uses-the-qss-level-of-its-name"_test = [] {
+        irt::modeling mod;
+
+        mod.write([&](auto& fs, auto& ids) {
+            for (auto i = 0; i < irt::internal_component_count; ++i) {
+                const auto name = std::string_view(
+                  irt::internal_component_names[i]);
+                const auto   id = ids.alloc_generic_component();
+                irt::project pj;
+
+                expect(ids.copy(irt::enum_cast<irt::internal_component>(i), id)
+                         .has_value());
+                expect(fatal(pj.set(ids, fs, id).has_value()));
+
+                for (const auto& mdl : pj.sim.models) {
+                    const auto type = std::string_view(
+                      irt::dynamics_type_names[irt::ordinal(mdl.type)]);
+
+                    if (type.starts_with("qss"))
+                        expect(type.substr(0, 4) == name.substr(0, 4)) << name;
+                }
+            }
+        });
+    };
+
+    "lif-spikes-at-the-exact-dates"_test = [] {
+        struct spikes {
+            int    number = 0;
+            double first  = 0.0;
+            double last   = 0.0;
+        };
+
+        // u only grows (or only decreases) between two spikes, the reset is
+        // the only move in the other direction.
+        const auto simulate = []<typename Integrator>(
+                                irt::internal_component example,
+                                const Integrator&, double direction) -> spikes {
+            irt::modeling mod;
+            irt::project  pj;
+            spikes        ret;
+
+            mod.write([&](auto& fs, auto& ids) {
+                const auto id = ids.alloc_generic_component();
+                expect(ids.copy(example, id).has_value());
+                expect(fatal(pj.set(ids, fs, id).has_value()));
+            });
+
+            pj.sim.limits.set_bound(0_t, 20_t);
+            expect(fatal(pj.sim.initialize().has_value()));
+
+            const Integrator* u = nullptr;
+            for (auto& mdl : pj.sim.models)
+                if (mdl.type == irt::dynamics_typeof<Integrator>())
+                    u = &irt::get_dyn<Integrator>(mdl);
+            expect(fatal(u != nullptr));
+
+            auto old = u->X;
+            do {
+                const auto t = irt::time_domain::to_real(pj.sim.current_time());
+                expect(fatal(pj.sim.run().has_value()));
+
+                if ((u->X - old) * direction < -0.5) {
+                    if (ret.number++ == 0)
+                        ret.first = t;
+                    ret.last = t;
+                }
+                old = u->X;
+            } while (not pj.sim.current_time_expired());
+
+            return ret;
+        };
+
+        // u' = 1 - u / 10 reaches 1 and restarts from -10.
+        const auto check_lif = [](const spikes& s) {
+            const auto first  = 10.0 * std::log(10.0 / 9.0);
+            const auto period = 10.0 * std::log(20.0 / 9.0);
+
+            expect(eq(s.number, 3));
+            expect(approx(s.first, first, 0.02));
+            expect(approx(s.last, first + 2.0 * period, 0.05));
+        };
+
+        // u' = -1 - u / 10 reaches -1 and restarts from 0.
+        const auto check_negative_lif = [](const spikes& s) {
+            const auto period = 10.0 * std::log(10.0 / 9.0);
+
+            expect(eq(s.number, 18));
+            expect(approx(s.first, period, 0.02));
+            expect(approx(s.last, 18.0 * period, 0.2));
+        };
+
+        using enum irt::internal_component;
+        check_lif(simulate(qss1_lif, irt::qss1_integrator{}, 1.0));
+        check_lif(simulate(qss2_lif, irt::qss2_integrator{}, 1.0));
+        check_lif(simulate(qss3_lif, irt::qss3_integrator{}, 1.0));
+        check_negative_lif(
+          simulate(qss1_negative_lif, irt::qss1_integrator{}, -1.0));
+        check_negative_lif(
+          simulate(qss2_negative_lif, irt::qss2_integrator{}, -1.0));
+        check_negative_lif(
+          simulate(qss3_negative_lif, irt::qss3_integrator{}, -1.0));
+    };
+
     "constant-source-larger-than-a-chunk"_test = [] {
         irt::modeling mod;
         irt::project  pj;

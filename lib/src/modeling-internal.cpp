@@ -150,16 +150,16 @@ status add_lif(component& dst, generic_component& com) noexcept
     auto mdl_1 = alloc<irt::constant>(com, "-10");
     com.children_parameters[mdl_1].set_constant(-10, 0);
 
-    auto mdl_2 = alloc<irt::qss3_wsum_2>(com);
+    auto mdl_2 = alloc<abstract_wsum<QssLevel, 2>>(com);
     com.children_parameters[mdl_2].set_wsum2(-0.1, 1);
 
-    auto mdl_3 = alloc<irt::qss3_integrator>(com, "u");
+    auto mdl_3 = alloc<abstract_integrator<QssLevel>>(com, "u");
     com.children_parameters[mdl_3].set_integrator(0, 0.001);
 
-    auto mdl_4 = alloc<irt::qss3_cross>(com);
+    auto mdl_4 = alloc<abstract_cross<QssLevel>>(com);
     com.children_parameters[mdl_4].set_cross(1);
 
-    auto mdl_5 = alloc<irt::qss3_flipflop>(com);
+    auto mdl_5 = alloc<abstract_flipflop<QssLevel>>(com);
 
     irt_check(connect(com, mdl_0, 0, mdl_2, 1));
     irt_check(connect(com, mdl_1, 0, mdl_5, 0));
@@ -331,23 +331,25 @@ status add_negative_lif(component& dst, generic_component& com) noexcept
     auto mdl_1 = alloc<irt::constant>(com, "0");
     com.children_parameters[mdl_1].set_constant(0, 0);
 
-    auto mdl_2 = alloc<irt::qss3_wsum_2>(com);
+    auto mdl_2 = alloc<abstract_wsum<QssLevel, 2>>(com);
     com.children_parameters[mdl_2].set_wsum2(-0.1, -1);
 
-    auto mdl_3 = alloc<irt::qss3_integrator>(com, "u");
+    auto mdl_3 = alloc<abstract_integrator<QssLevel>>(com, "u");
     com.children_parameters[mdl_3].set_integrator(0, 0.001);
 
-    auto mdl_4 = alloc<irt::qss3_cross>(com);
+    auto mdl_4 = alloc<abstract_cross<QssLevel>>(com);
     com.children_parameters[mdl_4].set_cross(-1);
 
-    auto mdl_5 = alloc<irt::qss3_flipflop>(com);
+    auto mdl_5 = alloc<abstract_flipflop<QssLevel>>(com);
 
     irt_check(connect(com, mdl_0, 0, mdl_2, 1));
     irt_check(connect(com, mdl_1, 0, mdl_5, 0));
     irt_check(connect(com, mdl_2, 0, mdl_3, 0));
     irt_check(connect(com, mdl_3, 0, mdl_2, 0));
     irt_check(connect(com, mdl_3, 0, mdl_4, 0));
-    irt_check(connect(com, mdl_4, 0, mdl_5, 1));
+    // u decreases to the threshold: the crossing is sent by the down port.
+    irt_check(
+      connect(com, mdl_4, abstract_cross<QssLevel>::port_down, mdl_5, 1));
     irt_check(connect(com, mdl_5, 0, mdl_3, 1));
 
     irt_check(add_integrator_component_port(dst, com, mdl_3, "u"));
