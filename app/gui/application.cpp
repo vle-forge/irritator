@@ -693,21 +693,6 @@ void application::close_project_window(const project_id pj_id) noexcept
     }
 }
 
-void application::free_project_window(const project_id pj_id) noexcept
-{
-    if (const auto* pj = pjs.try_to_get(pj_id)) {
-        const auto file_id = pj->pj.project_file;
-
-        post_modeling_write([file_id](auto& fs, auto&) noexcept {
-            if (fs.file_paths.try_to_get(file_id))
-                fs.remove_file(file_id);
-        });
-
-        output_ed.remove_project(pj_id);
-        pjs.free(pj_id);
-    }
-}
-
 bool application::init() noexcept
 {
     mod.write([&](auto& fs, auto&) {
@@ -835,7 +820,7 @@ void application::show_dock() noexcept
         project_editor* to_close = nullptr;
         while (pjs.next(pj)) {
             if (to_close) {
-                free_project_window(pjs.get_id(*to_close));
+                close_project_window(pjs.get_id(*to_close));
                 to_close = nullptr;
             }
 

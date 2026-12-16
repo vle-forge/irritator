@@ -1760,11 +1760,8 @@ public:
                                  const file_path_id      file_id) noexcept;
 
     /// Close a project window according to the @a project_id but keep the
-    /// correspondiing @c project_editor::file @c file_path_id.
+    /// file of the project.
     void close_project_window(const project_id project_id) noexcept;
-
-    /// Free the @a project according to the @a project_id
-    void free_project_window(const project_id id) noexcept;
 
     /// @return The window of the project file, undefined if it is not open.
     project_id find_project_window(const file_path_id file_id) const noexcept;
