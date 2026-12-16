@@ -5532,10 +5532,18 @@ int main()
                                   "remove-file";
             std::ofstream(dir_path / "a.pirt") << "{}";
 
-            fs.remove_file(file);
+            expect(fs.remove_file(file));
             expect(not std::filesystem::exists(dir_path / "a.pirt"));
             expect(not fs.file_paths.exists(file));
             expect(fs.dir_paths.get(dir).children.empty());
+
+            // The system does not remove a directory that is not empty.
+            std::filesystem::create_directories(dir_path / "b.pirt" / "sub");
+            const auto kept = fs.alloc_file(dir, "b.pirt",
+                                            irt::file_type::project_file);
+            expect(not fs.remove_file(kept));
+            expect(fs.file_paths.exists(kept));
+            expect(eq(fs.dir_paths.get(dir).children.size(), 1u));
         });
     };
 
@@ -5753,12 +5761,12 @@ int main()
             const auto count = 2 * ids.ids.capacity();
             auto       last  = irt::undefined<irt::component_id>();
 
-            for (auto i = 0u; i < count; ++i) {
+            for (auto i = 0; i < count; ++i) {
                 last = ids.alloc_component();
                 expect(fatal(irt::is_defined(last)));
             }
 
-            expect(ge(ids.component_descriptions.size(), count));
+            expect(ge(ids.component_descriptions.ssize(), count));
             ids.component_descriptions[last] = "last";
             expect(ids.component_descriptions[last].sv() == "last");
         });
@@ -5809,10 +5817,50 @@ int main()
         });
     };
 
+    "modeling: the users of a file are found"_test = [] {
+        irt::modeling mod;
+
+        mod.write([](auto& fs, auto& ids) {
+            const auto reg = fs.alloc_registred("r", 0);
+            const auto dir = fs.alloc_dir(reg, "d");
+
+            const auto add_file = [&](const char* name, const auto type) {
+                return fs.alloc_file(dir, name, type);
+            };
+
+            const auto dot = add_file("a.dot", irt::file_type::dot_file);
+            const auto csv = add_file("a.csv", irt::file_type::data_file);
+            const auto bin = add_file("a.bin", irt::file_type::binary_file);
+            const auto pj  = add_file("a.pirt", irt::file_type::project_file);
+
+            const auto graph = ids.alloc_graph_component();
+            const auto text  = ids.alloc_generic_component();
+            const auto data  = ids.alloc_generic_component();
+            const auto sim   = ids.alloc_sim_component();
+
+            for (const auto id : { dot, csv, bin, pj })
+                expect(irt::is_undefined(ids.find_file_user(id)));
+            expect(irt::is_undefined(
+              ids.find_file_user(irt::undefined<irt::file_path_id>())));
+
+            graph_of(
+              ids, ids.graph_components.get(ids.components[graph].id.graph_id))
+              .file                                                       = dot;
+            ids.components[text].srcs.alloc_text_source("t").file         = csv;
+            ids.components[data].srcs.alloc_binary_source("b").file       = bin;
+            ids.sim_components.get(ids.components[sim].id.sim_id).file_id = pj;
+
+            expect(ids.find_file_user(dot) == graph);
+            expect(ids.find_file_user(csv) == text);
+            expect(ids.find_file_user(bin) == data);
+            expect(ids.find_file_user(pj) == sim);
+        });
+    };
+
     "modeling: the user of a component is found"_test = [] {
         irt::modeling mod;
 
-        mod.write([](auto&, auto& ids) {
+        mod.write([](auto& fs, auto& ids) {
             const auto add_generic = [&ids]() {
                 const auto id  = ids.alloc_generic_component();
                 auto&      gen = ids.generic_components.get(
@@ -5858,6 +5906,13 @@ int main()
                                        irt::simulation_wrapper_tag::id, sim);
             expect(ids.find_user(hsm) == hsm_user);
             expect(ids.find_user(sim) == sim_user);
+
+            // The component is the top of the project of a simulation.
+            const auto top     = add_generic();
+            const auto sim_top = ids.alloc_sim_component();
+            auto& s = ids.sim_components.get(ids.components[sim_top].id.sim_id);
+            expect(fatal(s.pj.set(ids, fs, top).has_value()));
+            expect(ids.find_user(top) == sim_top);
         });
     };
 
@@ -5883,9 +5938,9 @@ int main()
                 return fs.find_file("temp", "lib", name, reg);
             };
 
-            fs.remove_component_files(find("a.irt"));
-            fs.remove_component_files(find("b.irt"));
-            fs.remove_component_files(find("d.desc"));
+            expect(fs.remove_component_files(find("a.irt")));
+            expect(fs.remove_component_files(find("b.irt")));
+            expect(not fs.remove_component_files(find("d.desc")));
 
             for (const auto* name : { "a.irt", "a.desc", "b.irt", "b.desc" })
                 expect(not std::filesystem::exists(dir / name)) << name;

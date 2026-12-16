@@ -1897,9 +1897,14 @@ struct component_access {
     component_id find_recursive_child(const component_id id) const noexcept;
 
     /// @return The first other component that uses @a id: as a child, a cell,
-    /// a node or through a HSM or simulation wrapper. An undefined id if
-    /// @a id is not used.
+    /// a node, through a HSM or simulation wrapper or in the project of a
+    /// simulation. An undefined id if @a id is not used.
     component_id find_user(const component_id id) const noexcept;
+
+    /// @return The first component that reads @a id: the file of a source, the
+    /// dot file of a graph or the project of a simulation. An undefined id if
+    /// @a id is not used.
+    component_id find_file_user(const file_path_id id) const noexcept;
 
     bool can_alloc_component(int count) noexcept;
     bool can_alloc_grid_component(int count) noexcept;
@@ -1998,11 +2003,14 @@ struct file_access {
     void remove_directory(const dir_path_id id) noexcept;
 
     /// Removes @c file_id from the file system.
-    void remove_file(const file_path_id file) noexcept;
+    /// @return false if the system refuses: the file keeps its identifier.
+    bool remove_file(const file_path_id file) noexcept;
 
     /// Removes the file of a component and its description, the `.desc` file
     /// with the same name, from the file system.
-    void remove_component_files(const file_path_id file) noexcept;
+    /// @return false if the system refuses to remove the component: its files
+    /// are kept.
+    bool remove_component_files(const file_path_id file) noexcept;
 
     expected<path> get_fs_path(const file_path_id id) const noexcept;
 

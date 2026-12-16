@@ -876,64 +876,81 @@ void file_access::remove_directory(const dir_path_id id) noexcept
     }
 }
 
-void file_access::remove_file(const file_path_id id) noexcept
+static bool remove_from_disk(const path& file) noexcept
 {
-    if (const auto* f = file_paths.try_to_get(id)) {
-        if (auto* d = dir_paths.try_to_get(f->parent)) {
-            if (const auto* r = registred_paths.try_to_get(d->parent)) {
-                debug::ensure(not f->path.empty());
-                debug::ensure(not d->path.empty());
-                debug::ensure(not r->path.empty());
+    std::error_code ec;
+    std::filesystem::remove(file.to_std_path(), ec);
 
-                // An empty part would make the path relative to the
-                // current directory and remove another file.
-                if (not(f->path.empty() or d->path.empty() or
-                        r->path.empty())) {
-                    std::error_code ec;
+    if (ec)
+        log(log_level::error, [&](auto& m) noexcept {
+            format(m, "modeling: fail to remove {} ({})", file.sv(),
+                   ec.message());
+        });
 
-                    std::filesystem::path p{ r->path.sv() };
-                    p /= d->path.sv();
-                    p /= f->path.sv();
-
-                    if (std::filesystem::exists(p, ec))
-                        std::filesystem::remove(p, ec);
-
-                    const auto to_del = std::ranges::remove_if(
-                      d->children, [&](const auto fid) { return id == fid; });
-
-                    if (to_del.begin() != to_del.end())
-                        d->children.erase(to_del.begin(), to_del.end());
-
-                    file_paths.free(id);
-                }
-            }
-        }
-    }
+    return not ec;
 }
 
-void file_access::remove_component_files(const file_path_id id) noexcept
+bool file_access::remove_file(const file_path_id id) noexcept
+{
+    const auto* f = file_paths.try_to_get(id);
+    if (not f)
+        return false;
+
+    auto* d = dir_paths.try_to_get(f->parent);
+    if (not d)
+        return false;
+
+    const auto* r = registred_paths.try_to_get(d->parent);
+    if (not r)
+        return false;
+
+    debug::ensure(not f->path.empty());
+    debug::ensure(not d->path.empty());
+    debug::ensure(not r->path.empty());
+
+    // An empty part would make the path relative to the current directory and
+    // remove another file.
+    if (f->path.empty() or d->path.empty() or r->path.empty())
+        return false;
+
+    const auto file = make_file(*r, *d, *f);
+    if (not file.has_value() or not remove_from_disk(*file))
+        return false;
+
+    const auto to_del = std::ranges::remove(d->children, id);
+    if (to_del.begin() != to_del.end())
+        d->children.erase(to_del.begin(), to_del.end());
+
+    file_paths.free(id);
+    return true;
+}
+
+bool file_access::remove_component_files(const file_path_id id) noexcept
 {
     const auto* f = file_paths.try_to_get(id);
     if (not f or f->type != file_type::component_file)
-        return;
+        return false;
 
     path name(f->path.sv());
     name.replace_extension(file_type::txt_file);
 
+    const auto desc_id = find_file_in_directory(f->parent, name.sv(),
+                                                file_type::txt_file);
+    auto       desc    = make_file(*this, id);
+
+    if (not remove_file(id))
+        return false;
+
     // A description saved since the last reading of the directories has no
     // identifier.
-    if (const auto desc_id = find_file_in_directory(f->parent, name.sv(),
-                                                    file_type::txt_file);
-        is_defined(desc_id)) {
-        remove_file(desc_id);
-    } else if (auto desc = make_file(*this, id); desc.has_value()) {
+    if (is_defined(desc_id)) {
+        (void)remove_file(desc_id);
+    } else if (desc.has_value()) {
         desc->replace_extension(file_type::txt_file);
-
-        std::error_code ec;
-        std::filesystem::remove(desc->to_std_path(), ec);
+        (void)remove_from_disk(*desc);
     }
 
-    remove_file(id);
+    return true;
 }
 
 expected<path> file_access::get_fs_path(const file_path_id id) const noexcept
@@ -1392,9 +1409,13 @@ static bool is_used_by(const component_access& ids,
         return g and std::ranges::any_of(g->component_uses, is_id);
     }
 
+    case component_type::simulation: {
+        const auto* sim = ids.sim_components.try_to_get(user.id.sim_id);
+        return sim and std::ranges::any_of(sim->pj.tree_nodes, is_id);
+    }
+
     case component_type::none:
     case component_type::hsm:
-    case component_type::simulation:
         break;
     }
 
@@ -1406,6 +1427,46 @@ component_id component_access::find_user(const component_id id) const noexcept
     if (exists(id))
         for (const auto user : ids)
             if (user != id and is_used_by(*this, components[user], id))
+                return user;
+
+    return undefined<component_id>();
+}
+
+static bool is_file_used_by(const component_access& ids,
+                            const component&        user,
+                            const file_path_id      id) noexcept
+{
+    const auto& sources = user.srcs.data;
+
+    for (const auto src_id : sources) {
+        const auto&
+          src = sources.get<external_source_definition::source_element>(src_id);
+
+        if ((src.type == source_type::binary_file and src.bin.file == id) or
+            (src.type == source_type::text_file and src.txt.file == id))
+            return true;
+    }
+
+    if (user.type == component_type::graph) {
+        const auto* gc = ids.graph_components.try_to_get(user.id.graph_id);
+        const auto* g  = gc ? ids.graph_of(*gc) : nullptr;
+        return g and g->file == id;
+    }
+
+    if (user.type == component_type::simulation) {
+        const auto* sim = ids.sim_components.try_to_get(user.id.sim_id);
+        return sim and sim->file_id == id;
+    }
+
+    return false;
+}
+
+component_id component_access::find_file_user(
+  const file_path_id id) const noexcept
+{
+    if (is_defined(id))
+        for (const auto user : ids)
+            if (is_file_used_by(*this, components[user], id))
                 return user;
 
     return undefined<component_id>();
