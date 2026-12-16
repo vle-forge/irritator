@@ -276,11 +276,15 @@ static bool show_cells_menu(application&                      app,
 
                   auto& c = ids.components[id];
                   for (const auto o : p->outputs)
-                      if (not has_port(c.y, o))
+                      if (not has_port(c.y, o)) {
                           c.get_or_add_y(o);
+                          c.file_status = component_file_status::modified;
+                      }
                   for (const auto i : p->inputs)
-                      if (not has_port(c.x, i))
+                      if (not has_port(c.x, i)) {
                           c.get_or_add_x(i);
+                          c.file_status = component_file_status::modified;
+                      }
               }
           });
     }

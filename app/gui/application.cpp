@@ -907,75 +907,130 @@ bool application::needs_frames() const noexcept
     return false;
 }
 
+static bool is_unsaved(const component& compo) noexcept
+{
+    return compo.type != component_type::none and
+           compo.file_status == component_file_status::modified;
+}
+
+bool application::has_unsaved_changes() const noexcept
+{
+    for (const auto& ed : pjs)
+        if (ed.modified)
+            return true;
+
+    return mod.read([](const auto&, const auto& ids) noexcept -> bool {
+        for (const auto id : ids)
+            if (is_unsaved(ids.components[id]))
+                return true;
+
+        return false;
+    });
+}
+
+bool application::has_pending_changes() const noexcept
+{
+    if (m_component_saves > 0 or not m_main_writes.empty())
+        return true;
+
+    for (const auto& ed : pjs)
+        if (ed.save_in_progress.test())
+            return true;
+
+    return false;
+}
+
 bool application::request_quit() noexcept
 {
-    for (const auto& ed : pjs) {
-        // A save in progress can fail: the projects are marked again.
-        if (ed.modified or ed.save_in_progress.test()) {
-            if (m_quit_state == quit_status::none)
-                m_quit_state = quit_status::ask;
-            return false;
-        }
-    }
+    if (not has_unsaved_changes() and not has_pending_changes())
+        return true;
 
-    return true;
+    if (m_quit_state == quit_status::none)
+        m_quit_state = quit_status::ask;
+
+    return false;
+}
+
+bool application::show_unsaved_list() noexcept
+{
+    auto all_have_file = true;
+
+    const auto show_item = [&](const std::string_view kind,
+                               const std::string_view name,
+                               const bool             has_file) noexcept {
+        all_have_file = all_have_file and has_file;
+
+        ImGui::Bullet();
+        ImGui::TextFormat("{} {}{}", kind, name,
+                          has_file ? "" : " (choose its file to save it)");
+    };
+
+    // The buttons stay visible under a long list.
+    ImGui::SetNextWindowSizeConstraints(
+      ImVec2(0.f, 0.f),
+      ImVec2(FLT_MAX, 15.f * ImGui::GetTextLineHeightWithSpacing()));
+
+    if (ImGui::BeginChild("##unsaved", ImVec2(0.f, 0.f),
+                          ImGuiChildFlags_AutoResizeX |
+                            ImGuiChildFlags_AutoResizeY |
+                            ImGuiChildFlags_AlwaysAutoResize))
+        mod.read([&](const auto& fs, const auto& ids) noexcept {
+            for (const auto& ed : pjs)
+                if (ed.modified)
+                    show_item("project", ed.pj.name.sv(),
+                              fs.file_paths.try_to_get(ed.pj.project_file) !=
+                                nullptr);
+
+            for (const auto id : ids)
+                if (is_unsaved(ids.components[id]))
+                    show_item("component", ids.components[id].name.sv(),
+                              fs.file_paths.try_to_get(
+                                ids.component_file_paths[id].file) != nullptr);
+        });
+    ImGui::EndChild();
+
+    return all_have_file;
 }
 
 bool application::show_quit_modal() noexcept
 {
-    constexpr auto modal = "Projects not saved###quit";
+    constexpr auto modal = "Changes not saved###quit";
 
-    auto saving   = false;
-    auto modified = false;
-    for (const auto& ed : pjs) {
-        saving   = saving or ed.save_in_progress.test();
-        modified = modified or ed.modified;
-    }
+    if (m_quit_state != quit_status::none) {
+        const auto unsaved = has_unsaved_changes();
+        const auto pending = has_pending_changes();
 
-    if (m_quit_state == quit_status::after_save and not saving) {
-        m_quit_state = quit_status::none;
-
-        // After a failed save, the project stays open with its mark and the
-        // error is in the log.
-        return not modified;
-    }
-
-    if (m_quit_state == quit_status::ask and not saving) {
-        m_quit_state = quit_status::none;
-        if (not modified)
-            return true;
-
-        ImGui::OpenPopup(modal);
+        if (m_quit_state == quit_status::ask and unsaved) {
+            m_quit_state = quit_status::none;
+            ImGui::OpenPopup(modal);
+        } else if (not pending) {
+            // After a failed save, the application stays open and the error
+            // is in the log.
+            m_quit_state = quit_status::none;
+            return not unsaved;
+        }
     }
 
     if (not ImGui::BeginPopupModal(modal, nullptr,
                                    ImGuiWindowFlags_AlwaysAutoResize))
         return false;
 
-    auto quit     = false;
-    auto can_save = not saving;
+    auto quit = false;
 
-    ImGui::TextUnformatted("The changes of these projects are not saved:");
-    mod.read([&](const auto& fs, const auto&) noexcept {
-        for (const auto& ed : pjs) {
-            if (not ed.modified)
-                continue;
-
-            const auto has_file = fs.file_paths.try_to_get(
-                                    ed.pj.project_file) != nullptr;
-            can_save = can_save and has_file;
-
-            ImGui::Bullet();
-            ImGui::TextFormat("{}{}", ed.pj.name.sv(),
-                              has_file ? "" : " (choose its file to save it)");
-        }
-    });
+    ImGui::TextUnformatted("These changes are not saved:");
+    const auto can_save = show_unsaved_list() and not has_pending_changes();
 
     ImGui::BeginDisabled(not can_save);
     if (ImGui::Button("Save all and quit")) {
         for (auto& ed : pjs)
             if (ed.modified)
                 ed.save(*this);
+
+        post_modeling_write([this](auto& fs, auto& ids) noexcept {
+            for (const auto id : ids)
+                if (is_unsaved(ids.components[id]))
+                    save_component(fs, ids, id);
+        });
 
         m_quit_state = quit_status::after_save;
         ImGui::CloseCurrentPopup();

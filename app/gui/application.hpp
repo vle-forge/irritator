@@ -1814,9 +1814,16 @@ public:
 
     /// Call it when the user closes the main window or uses the quit menu.
     /// @return true if the application can stop now. Otherwise the next
-    /// frames ask the user what to do with the modified projects, and show()
-    /// returns @c request_to_close if the application must stop.
+    /// frames ask the user what to do with the modified projects and
+    /// components, and show() returns @c request_to_close if the application
+    /// must stop.
     bool request_quit() noexcept;
+
+    /// Writes the files of the component in a task. Call it from a write
+    /// posted with post_modeling_write(), which gives @a fs and @a ids.
+    void save_component(file_access&       fs,
+                        component_access&  ids,
+                        const component_id id) noexcept;
 
     bool          init() noexcept;
     show_result_t show() noexcept;
@@ -1825,13 +1832,25 @@ private:
     enum class quit_status : u8 {
         none,
         ask,       // Opens the modal at the next frame.
-        after_save // Stops when all the projects are saved.
+        after_save // Stops when everything is saved.
     };
 
     quit_status m_quit_state = quit_status::none;
 
     // Returns true if the application must stop.
     bool show_quit_modal() noexcept;
+
+    // Lists what is not saved. Returns true if everything has a file.
+    bool show_unsaved_list() noexcept;
+
+    bool has_unsaved_changes() const noexcept;
+
+    // A save can fail and a posted write can change a component: what is not
+    // saved is only known after them.
+    bool has_pending_changes() const noexcept;
+
+    // Used by the main thread only, like the writes that change it.
+    int m_component_saves = 0;
 
     // Applies the posted writes, without waiting: a frame keeps them when a
     // task reads the modeling or posts a write.

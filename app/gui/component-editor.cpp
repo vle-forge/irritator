@@ -321,36 +321,62 @@ static component_editor_result display_component_editor_subtable(
     return action;
 }
 
-static void save_component_file(application&       app,
+static bool save_component_file(application&       app,
                                 const component_id compo_id) noexcept
 {
-    const auto saved = app.mod.read(
-      [&](const auto& fs, const auto& ids) noexcept -> bool {
-          if (not ids.exists(compo_id))
-              return false;
+    return app.mod.read([&](const auto& fs, const auto& ids) noexcept -> bool {
+        if (not ids.exists(compo_id))
+            return false;
 
-          const auto& name = ids.components[compo_id].name;
-          if (auto ret = app.mod.save(ids, fs, compo_id); not ret) {
-              log(log_level::error, [&](auto& msg) {
-                  format(msg, "component: fail to save {} (part: {} {})",
-                         name.sv(), ordinal(ret.error().cat()),
-                         ret.error().value());
-              });
-              return false;
-          }
+        const auto& name = ids.components[compo_id].name;
+        if (auto ret = app.mod.save(ids, fs, compo_id); not ret) {
+            log(log_level::error, [&](auto& msg) {
+                format(msg, "component: fail to save {} (part: {} {})",
+                       name.sv(), ordinal(ret.error().cat()),
+                       ret.error().value());
+            });
+            return false;
+        }
 
-          log(log_level::notice, [&](auto& msg) {
-              format(msg, "component: save {} success", name.sv());
-          });
-          return true;
-      });
+        log(log_level::notice, [&](auto& msg) {
+            format(msg, "component: save {} success", name.sv());
+        });
+        return true;
+    });
+}
 
-    if (not saved)
-        app.post_modeling_write([compo_id](auto&, auto& ids) noexcept {
-            if (ids.exists(compo_id))
-                ids.components[compo_id]
+void application::save_component(file_access&       fs,
+                                 component_access&  ids,
+                                 const component_id id) noexcept
+{
+    auto& compo       = ids.components[id];
+    compo.file_status = component_file_status::modified;
+
+    if (compo.type == component_type::graph and
+        not is_defined(assign_dot_file(fs, ids, id))) {
+        log(log_level::error,
+            std::string_view("component: the graph has no dot file, save the "
+                             "component in a directory first"));
+        return;
+    }
+
+    // Saved before the end of the task: a change made meanwhile is then seen
+    // as not saved. A failure marks the component as modified again.
+    compo.file_status = component_file_status::saved;
+    ++m_component_saves;
+
+    // The file is written by a task: the frame does not wait for the disk.
+    add_gui_task([this, id]() noexcept {
+        const auto saved = save_component_file(*this, id);
+
+        post_modeling_write([this, id, saved](auto&, auto& ids) noexcept {
+            --m_component_saves;
+
+            if (not saved and ids.exists(id))
+                ids.components[id]
                   .file_status = component_file_status::modified;
         });
+    });
 }
 
 template<typename T, typename ID>
@@ -434,33 +460,10 @@ static auto display_component_editor(component_editor&      ed,
                         return;
 
                     if (action[component_editor_result_type::do_save_file]) {
-                        auto& compo       = ids.components[tab->id];
-                        compo             = tab->compo;
-                        compo.file_status = component_file_status::modified;
+                        ids.components[tab->id]             = tab->compo;
                         ids.component_file_paths[tab->id]   = tab->file;
                         ids.component_descriptions[tab->id] = tab->desc;
-
-                        if (compo.type == component_type::graph and
-                            not is_defined(assign_dot_file(fs, ids, tab->id))) {
-                            log(log_level::error,
-                                std::string_view(
-                                  "component: the graph has no dot file, "
-                                  "save the component in a directory "
-                                  "first"));
-                            return;
-                        }
-
-                        // Saved before the end of the task: a change made
-                        // meanwhile is then seen as not saved. A failure
-                        // marks the component as modified again.
-                        compo.file_status = component_file_status::saved;
-
-                        // The file is written by a task: the frame does not
-                        // wait for the disk.
-                        app.add_gui_task([&app, compo_id = tab->id]() noexcept {
-                            save_component_file(app, compo_id);
-                        });
-
+                        app.save_component(fs, ids, tab->id);
                         return;
                     }
 
