@@ -68,7 +68,7 @@ bool show_local_observers(application&            app,
             ImGui::SetItemTooltip("Hide the nodes without observer");
 
             ImGui::TableNextColumn();
-            show_observer_timestep(graph);
+            is_modified = show_observer_timestep(graph) or is_modified;
 
             ImGui::TableNextColumn();
             const auto previous = observation_name(ids, ed.pj, graph.compo_id,

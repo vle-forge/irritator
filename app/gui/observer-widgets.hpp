@@ -23,12 +23,11 @@ bool show_observer_name(Observer& obs) noexcept
     return ImGui::InputFilteredString("##name", obs.name);
 }
 
-/// Without result: the project file does not store the time step.
 template<typename Observer>
-void show_observer_timestep(Observer& obs) noexcept
+bool show_observer_timestep(Observer& obs) noexcept
 {
     ImGui::SetNextItemWidth(-1.f);
-    (void)ImGui::DragFraction("##timestep", &obs.timestep);
+    return ImGui::DragFraction("##timestep", &obs.timestep);
 }
 
 template<typename Observer>

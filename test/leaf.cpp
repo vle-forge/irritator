@@ -682,6 +682,7 @@ int main()
         // The project keeps the scale of its graph observer.
         graph_obs.color_map       = 2;
         graph_obs.hide_unobserved = true;
+        graph_obs.timestep        = irt::fraction{ 3, 7 };
         mod.read([&](const auto& fs, const auto& ids) {
             expect(fatal(pj->save(fs, ids).has_value()));
 
@@ -695,6 +696,8 @@ int main()
                 expect(eq(g.scale_min, 0.f) and eq(g.scale_max, 15.f));
                 expect(eq(g.color_map, 2));
                 expect(g.hide_unobserved);
+                expect(eq(g.timestep.numerator(), 3));
+                expect(eq(g.timestep.denominator(), 7));
             }
         });
 

@@ -4606,6 +4606,28 @@ struct json_reader {
                  });
     }
 
+    /// [numerator, denominator]: a real would lose the exact fraction.
+    bool read_observer_timestep(const rapidjson::Value& val,
+                                fraction&               timestep) noexcept
+    {
+        auto_stack s(this, "observer time step");
+
+        std::array<i32, 2> v{};
+
+        if (not(is_value_array(val) and is_value_array_size_equal(val, 2) and
+                for_each_array(
+                  val, [&](const auto i, const auto& value) noexcept -> bool {
+                      return read_temp_i64(value) and copy_i64_to(v[i]);
+                  })))
+            return false;
+
+        if (v[0] <= 0 or v[1] <= 0)
+            return error("bad time step {}/{}", v[0], v[1]);
+
+        timestep = fraction(v[0], v[1]);
+        return true;
+    }
+
     bool plot_observation_init(variable_observer&      plot,
                                const tree_node_id      parent_id,
                                const model_id          mdl_id,
@@ -4717,6 +4739,13 @@ struct json_reader {
               }))
             return false;
 
+        // Missing in the older files.
+        if (const auto it = val.FindMember("time-step");
+            it != val.MemberEnd() and
+            not read_observer_timestep(
+              it->value, pj().variable_observers.get(vobs).timestep))
+            return false;
+
         return for_first_member(val, "models"sv, [&](const auto& value) {
             return read_project_plot_observation_children(
               value, pj().variable_observers.get(vobs));
@@ -4806,6 +4835,9 @@ struct json_reader {
                          return read_temp_i64(value) &&
                                 copy_i64_to(graph.color_map);
 
+                     if ("time-step"sv == name)
+                         return read_observer_timestep(value, graph.timestep);
+
                      return true;
                  }) and
                require(parent_id, "graph") and
@@ -4893,6 +4925,9 @@ struct json_reader {
                      if ("color-map"sv == name)
                          return read_temp_i64(value) &&
                                 copy_i64_to(grid.color_map);
+
+                     if ("time-step"sv == name)
+                         return read_observer_timestep(value, grid.timestep);
 
                      return true;
                  }) and
@@ -7573,6 +7608,16 @@ struct json_writer {
     }
 
     template<typename Writer>
+    void write_observer_timestep(Writer& w, const fraction& timestep) noexcept
+    {
+        w.Key("time-step");
+        w.StartArray();
+        w.Int(timestep.numerator());
+        w.Int(timestep.denominator());
+        w.EndArray();
+    }
+
+    template<typename Writer>
     void write_project_unique_id_path(Writer&               w,
                                       const unique_id_path& path) noexcept
     {
@@ -7615,6 +7660,7 @@ struct json_writer {
             w.Key("name");
             w.String(vobs.name.begin(),
                      static_cast<rapidjson::SizeType>(vobs.name.size()));
+            write_observer_timestep(w, vobs.timestep);
 
             w.Key("models");
             w.StartArray();
@@ -7687,6 +7733,7 @@ struct json_writer {
             w.Bool(grid.auto_scale);
             w.Key("color-map");
             w.Int(grid.color_map);
+            write_observer_timestep(w, grid.timestep);
 
             w.EndObject();
         }
@@ -7770,6 +7817,7 @@ struct json_writer {
             w.Bool(graph.hide_unobserved);
             w.Key("color-map");
             w.Int(graph.color_map);
+            write_observer_timestep(w, graph.timestep);
 
             w.EndObject();
         }

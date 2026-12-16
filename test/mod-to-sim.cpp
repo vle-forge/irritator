@@ -21,6 +21,7 @@
 #include <fstream>
 #include <numeric>
 #include <optional>
+#include <string>
 #include <thread>
 
 #include <boost/ut.hpp>
@@ -4268,6 +4269,7 @@ int main()
                      pj.variable_observers.grow<2, 1>()));
         auto& vobs = pj.alloc_variable_observer();
         vobs.push_back(tn_id, mdl_id);
+        vobs.timestep = irt::fraction{ 3, 7 };
         tn.variable_observer_ids.set(uid, pj.variable_observers.get_id(vobs));
 
         irt::vector<char> buffer;
@@ -4290,6 +4292,35 @@ int main()
         expect(fatal(eq(loaded.variable_observers.size(), 1u)));
         const auto& loaded_vobs = *loaded.variable_observers.begin();
         expect(eq(loaded_vobs.size(), 1u));
+        expect(eq(loaded_vobs.timestep.numerator(), 3));
+        expect(eq(loaded_vobs.timestep.denominator(), 7));
+
+        // A null step would stop the time of the observers.
+        std::string bad(buffer.data(), buffer.size());
+        const auto  first = bad.find('3', bad.find("\"time-step\""));
+        expect(fatal(first != std::string::npos));
+        bad[first] = '0';
+        mod.read([&](const auto& files, const auto& ids) {
+            irt::project refused;
+            expect(not irt::load_project(
+                         refused, files, ids,
+                         std::span<const char>(bad.data(), bad.size()))
+                         .has_value());
+        });
+
+        // The files written before the time step get the default one.
+        std::string old(buffer.data(), buffer.size());
+        const auto  key = old.find("time-step");
+        old.replace(key, 9, "unknown-x");
+        mod.read([&](const auto& files, const auto& ids) {
+            irt::project older;
+            expect(fatal(
+              irt::load_project(older, files, ids,
+                                std::span<const char>(old.data(), old.size()))
+                .has_value()));
+            expect(eq(older.variable_observers.begin()->timestep.denominator(),
+                      100));
+        });
 
         const auto* loaded_tn = loaded.tree_nodes.try_to_get(loaded.tn_head());
         expect(fatal(loaded_tn != nullptr));

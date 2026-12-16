@@ -234,7 +234,7 @@ bool show_local_observers(application&            app,
               is_modified = show_observer_colormap(grid) or is_modified;
 
               ImGui::TableNextColumn();
-              show_observer_timestep(grid);
+              is_modified = show_observer_timestep(grid) or is_modified;
 
               ImGui::TableNextColumn();
               const auto previous = observation_name(ids, ed.pj, grid.compo_id,

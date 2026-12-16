@@ -513,3 +513,7 @@ name. An empty array is the top component itself.
 | `global` | Plots. Each has a `name` and `models`: an array of `{name, access, color, type}`, where `name` is optional, `color` is RGBA and `type` is `none`, `line` or `dash`. |
 | `grid`   | Grid observers: `name`, `grid` (access path of the grid tree node) and `access` (the observed model in each cell). |
 | `graph`  | Graph observers: `name`, `graph` (access path of the graph tree node) and `access`. |
+
+Each of them also has an optional `time-step`, the fraction
+`[numerator, denominator]` between two observed values: two positive integers,
+`[1, 100]` by default for the plots and `[1, 10]` for the grids and the graphs.

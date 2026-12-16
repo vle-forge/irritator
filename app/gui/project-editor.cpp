@@ -617,7 +617,7 @@ static bool show_grid_observers(project_editor& ed) noexcept
             ImGui::TableNextColumn();
             changed = show_observer_colormap(grid) or changed;
             ImGui::TableNextColumn();
-            show_observer_timestep(grid);
+            changed = show_observer_timestep(grid) or changed;
             ImGui::TableNextColumn();
             if (show_observer_delete(ed))
                 to_delete = id;
@@ -658,7 +658,7 @@ static bool show_graph_observers(project_editor& ed) noexcept
             ImGui::TableNextColumn();
             show_model_type(ed.pj, graph.mdl_id);
             ImGui::TableNextColumn();
-            show_observer_timestep(graph);
+            changed = show_observer_timestep(graph) or changed;
             ImGui::TableNextColumn();
             if (show_observer_delete(ed))
                 to_delete = id;
@@ -700,7 +700,7 @@ static bool show_variable_observers(project_editor& ed) noexcept
             ImGui::TableNextColumn();
             ImGui::TextFormat("{}", variable.size());
             ImGui::TableNextColumn();
-            show_observer_timestep(variable);
+            changed = show_observer_timestep(variable) or changed;
             ImGui::TableNextColumn();
             if (show_observer_delete(ed))
                 to_delete = id;
