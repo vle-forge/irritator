@@ -419,6 +419,8 @@ parameters. The QSS models exist in three orders with the prefixes `qss1_`,
 | `qssN_threshold_crossing`                   | `threshold`.                                   |
 | `qssN_pwm`                                  | `period`, `amplitude`.                         |
 | `qssN_saturation`, `qssN_dead_zone`         | `lower`, `upper`.                              |
+| `qssN_bounded_integrator`                   | `X`, `dQ`, `lower`, `upper`: the bounds, optional. |
+| `qssN_table`                                | `source-id`: the source of the points; `points`: their number, ≥ 2; `outside`: `hold` (the default) or `extend`. |
 | `qssN_hysteresis`                           | `lower`, `upper`, `out-low`, `out-high`.       |
 | `qssN_wrap`                                 | `origin`, `modulo`.                            |
 | `counter`                                   | `observation-type`: `event-number`, `last-value` or `sum-values`. |
@@ -441,6 +443,19 @@ The `constant` `type` is `constant`, `incoming_component_all`,
 `outcoming_component_all`, `incoming_component_n` or `outcoming_component_n`.
 With the last two, `port` names an input (respectively output) port of the
 component, created if it does not exist; `type` must precede `port`.
+
+A bound of a `qssN_bounded_integrator` which is not written is infinite. The
+state stops at the exact date of a bound and leaves it as soon as `X_dot`
+points inside. `X` must be between the bounds.
+
+The source of a `qssN_table` gives `x0 y0 x1 y1 …`, with `x` strictly
+increasing: 2 × `points` values. The output is linear between the points.
+Outside, `hold` keeps the value of the first or of the last point and `extend`
+extends the first or the last line. The source is constant, text or binary,
+not random; a binary file is read by blocks of 512 reals and must have enough
+complete blocks. The tables with the same source share their points. To replay
+a measure in function of the time, connect a `constant` of value 1 to a
+`qss2_integrator`, then to a `qss2_table`.
 
 All the other dynamics have no parameter and are written with an empty
 `dynamics` object: `qssN_multiplier`, `qssN_max_hold`, `qssN_min_hold`,

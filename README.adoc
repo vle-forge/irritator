@@ -39,7 +39,8 @@ The catalogue covers three families:
   power, square, inverse, division, elementary functions (`sin`, `cos`, `tan`,
   `atan`, `atan2`, `exp`, `log`, `sqrt`, `tanh`, `sigmoid`, ...), and
   non-linear or hybrid blocks (`cross`, `flipflop`, `hysteresis`, `saturation`,
-  `dead_zone`, `quantizer`, `sample_hold`, `integrate_and_fire`,
+  `dead_zone`, `bounded_integrator`, `table`, `quantizer`, `sample_hold`,
+  `integrate_and_fire`,
   `threshold_crossing`, `pwm`, ...).
 * *Discrete-event models*: `generator`, `constant`, `time_func`, `counter`,
   `accumulator_2`, `queue`, `dynamic_queue`, `priority_queue`,
