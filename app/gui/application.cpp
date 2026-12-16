@@ -727,7 +727,7 @@ auto application::show_menu() noexcept -> show_result_t
 
     if (ImGui::BeginMainMenuBar()) {
         if (ImGui::BeginMenu("Irritator")) {
-            if (ImGui::MenuItem("Quit"))
+            if (ImGui::MenuItem("Quit") and request_quit())
                 ret = show_result_t::request_to_close;
             ImGui::EndMenu();
         }
@@ -907,6 +907,97 @@ bool application::needs_frames() const noexcept
     return false;
 }
 
+bool application::request_quit() noexcept
+{
+    for (const auto& ed : pjs) {
+        // A save in progress can fail: the projects are marked again.
+        if (ed.modified or ed.save_in_progress.test()) {
+            if (m_quit_state == quit_status::none)
+                m_quit_state = quit_status::ask;
+            return false;
+        }
+    }
+
+    return true;
+}
+
+bool application::show_quit_modal() noexcept
+{
+    constexpr auto modal = "Projects not saved###quit";
+
+    auto saving   = false;
+    auto modified = false;
+    for (const auto& ed : pjs) {
+        saving   = saving or ed.save_in_progress.test();
+        modified = modified or ed.modified;
+    }
+
+    if (m_quit_state == quit_status::after_save and not saving) {
+        m_quit_state = quit_status::none;
+
+        // After a failed save, the project stays open with its mark and the
+        // error is in the log.
+        return not modified;
+    }
+
+    if (m_quit_state == quit_status::ask and not saving) {
+        m_quit_state = quit_status::none;
+        if (not modified)
+            return true;
+
+        ImGui::OpenPopup(modal);
+    }
+
+    if (not ImGui::BeginPopupModal(modal, nullptr,
+                                   ImGuiWindowFlags_AlwaysAutoResize))
+        return false;
+
+    auto quit     = false;
+    auto can_save = not saving;
+
+    ImGui::TextUnformatted("The changes of these projects are not saved:");
+    mod.read([&](const auto& fs, const auto&) noexcept {
+        for (const auto& ed : pjs) {
+            if (not ed.modified)
+                continue;
+
+            const auto has_file = fs.file_paths.try_to_get(
+                                    ed.pj.project_file) != nullptr;
+            can_save = can_save and has_file;
+
+            ImGui::Bullet();
+            ImGui::TextFormat("{}{}", ed.pj.name.sv(),
+                              has_file ? "" : " (choose its file to save it)");
+        }
+    });
+
+    ImGui::BeginDisabled(not can_save);
+    if (ImGui::Button("Save all and quit")) {
+        for (auto& ed : pjs)
+            if (ed.modified)
+                ed.save(*this);
+
+        m_quit_state = quit_status::after_save;
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndDisabled();
+
+    ImGui::SameLine();
+    if (ImGui::Button("Quit without saving")) {
+        quit = true;
+        ImGui::CloseCurrentPopup();
+    }
+
+    ImGui::SameLine();
+    if (ImGui::Button("Cancel"))
+        ImGui::CloseCurrentPopup();
+    ImGui::SetItemDefaultFocus();
+
+    ImGui::EndPopup();
+
+    return quit;
+}
+
 auto application::show() noexcept -> show_result_t
 {
     apply_modeling_writes();
@@ -919,6 +1010,9 @@ auto application::show() noexcept -> show_result_t
 
     auto ret = show_menu();
     show_dock();
+
+    if (show_quit_modal())
+        ret = show_result_t::request_to_close;
 
     if (memory_wnd.is_open)
         memory_wnd.show();

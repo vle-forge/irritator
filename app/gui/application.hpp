@@ -1260,8 +1260,8 @@ public:
     void show_close_modal(application& app) noexcept;
 
     /// True if a change made by the user since the last save is stored in the
-    /// project file. It does not store the sources, the time steps of the
-    /// observers nor the observation directory.
+    /// project file. It does not store the sources nor the observation
+    /// directory.
     bool modified = false;
 
     /// True if the player runs or if its task works: the observers must stay
@@ -1347,6 +1347,7 @@ public:
     vector<int>   observable_rows;
     vector<float> parameter_heights;
 
+    /// From the start of the save to the frame that receives its result.
     std::atomic_flag save_in_progress;
     file_selector    file_select;
 
@@ -1811,10 +1812,27 @@ public:
 
     vector<project_id> projects_to_close;
 
+    /// Call it when the user closes the main window or uses the quit menu.
+    /// @return true if the application can stop now. Otherwise the next
+    /// frames ask the user what to do with the modified projects, and show()
+    /// returns @c request_to_close if the application must stop.
+    bool request_quit() noexcept;
+
     bool          init() noexcept;
     show_result_t show() noexcept;
 
 private:
+    enum class quit_status : u8 {
+        none,
+        ask,       // Opens the modal at the next frame.
+        after_save // Stops when all the projects are saved.
+    };
+
+    quit_status m_quit_state = quit_status::none;
+
+    // Returns true if the application must stop.
+    bool show_quit_modal() noexcept;
+
     // Applies the posted writes, without waiting: a frame keeps them when a
     // task reads the modeling or posts a write.
     void apply_modeling_writes() noexcept;

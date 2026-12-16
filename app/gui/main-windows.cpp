@@ -115,6 +115,7 @@ static HANDLE                         g_fenceEvent               = nullptr;
 static UINT64                         g_fenceLastSignaledValue   = 0;
 static IDXGISwapChain3*               g_pSwapChain               = nullptr;
 static bool                           g_SwapChainOccluded        = false;
+static bool                           g_CloseRequested           = false;
 static HANDLE                         g_hSwapChainWaitableObject = nullptr;
 static ID3D12Resource* g_mainRenderTargetResource[APP_NUM_BACK_BUFFERS] = {};
 static D3D12_CPU_DESCRIPTOR_HANDLE
@@ -497,6 +498,17 @@ int main(int, char**)
             if (done)
                 break;
 
+            if (g_CloseRequested) {
+                g_CloseRequested = false;
+                if (app.request_quit())
+                    break;
+
+                // The user must see the question.
+                if (::IsIconic(hwnd))
+                    ::ShowWindow(hwnd, SW_RESTORE);
+                active_frames = active_frames_after_input;
+            }
+
             if (ImGui::GetCurrentContext()->InputEventsQueue.Size > 0)
                 active_frames = active_frames_after_input;
             else if (active_frames > 0)
@@ -518,7 +530,7 @@ int main(int, char**)
             ImGui::NewFrame();
 
             if (app.show() == irt::application::show_result_t::request_to_close)
-                ::PostMessage(hwnd, WM_CLOSE, 0, 0);
+                done = true;
 
             // 1. Show the big demo window (Most of the sample code is in
             // ImGui::ShowDemoWindow()! You can browse its code to learn more
@@ -973,6 +985,10 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
         if ((wParam & 0xfff0) == SC_KEYMENU) // Disable ALT application menu
             return 0;
         break;
+    case WM_CLOSE:
+        // The main loop first asks what to do with the modified projects.
+        g_CloseRequested = true;
+        return 0;
     case WM_DESTROY:
         ::PostQuitMessage(0);
         return 0;

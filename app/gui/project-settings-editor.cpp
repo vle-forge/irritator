@@ -828,12 +828,12 @@ bool project_editor::save(application& app) noexcept
               return true;
           });
 
-        save_in_progress.clear();
-
         app.post_to_frame([&app, pj_id, saved]() noexcept {
             auto* ed = app.pjs.try_to_get(pj_id);
             if (not ed)
                 return;
+
+            ed->save_in_progress.clear();
 
             const auto state = std::exchange(ed->close_state,
                                              close_status::none);

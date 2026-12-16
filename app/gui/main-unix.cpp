@@ -295,7 +295,8 @@ int main([[maybe_unused]] int argc, [[maybe_unused]] char* argv[])
 
         auto next_frame = std::chrono::steady_clock::now();
 
-        while (!glfwWindowShouldClose(window)) {
+        bool done = false;
+        while (not done) {
             // Poll and handle events (inputs, window resize, etc.)
             // You can read the io.WantCaptureMouse, io.WantCaptureKeyboard
             // flags to tell if dear imgui wants to use your inputs.
@@ -316,6 +317,17 @@ int main([[maybe_unused]] int argc, [[maybe_unused]] char* argv[])
                 active_frames = active_frames_after_input;
             else if (active_frames > 0)
                 --active_frames;
+
+            if (glfwWindowShouldClose(window)) {
+                if (app.request_quit())
+                    break;
+
+                // The user must see the question.
+                glfwSetWindowShouldClose(window, GLFW_FALSE);
+                if (glfwGetWindowAttrib(window, GLFW_ICONIFIED) != 0)
+                    glfwRestoreWindow(window);
+                active_frames = active_frames_after_input;
+            }
 
             if (glfwGetWindowAttrib(window, GLFW_ICONIFIED) != 0) {
                 ImGui_ImplGlfw_Sleep(10);
@@ -348,7 +360,7 @@ int main([[maybe_unused]] int argc, [[maybe_unused]] char* argv[])
             }
 
             if (app.show() == irt::application::show_result_t::request_to_close)
-                glfwSetWindowShouldClose(window, GLFW_TRUE);
+                done = true;
 
             // Rendering
             ImGui::Render();
