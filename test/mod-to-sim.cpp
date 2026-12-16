@@ -5764,6 +5764,51 @@ int main()
         });
     };
 
+    "modeling: a copy keeps the content of the component"_test = [] {
+        irt::modeling mod;
+
+        mod.write([](auto&, auto& ids) {
+            const auto cell = ids.alloc_generic_component();
+            const auto in   = ids.components[cell].get_or_add_x("in");
+
+            const auto src  = ids.alloc_grid_component();
+            auto&      c    = ids.components[src];
+            auto&      grid = ids.grid_components.get(c.id.grid_id);
+            grid.resize(2, 2, cell);
+
+            // The removed port leaves a hole before the connected one.
+            const auto removed = c.get_or_add_x("removed");
+            const auto port    = c.get_or_add_x("port");
+            expect(fatal(grid.connect_input(port, 0, 0, in).has_value()));
+            c.x.free(removed);
+
+            c.srcs.alloc_constant_source("source");
+            c.file_status                   = irt::component_file_status::saved;
+            ids.component_descriptions[src] = "description";
+            ids.component_colors[src]       = { 1.f, 0.f, 0.f, 1.f };
+
+            const auto copy = ids.copy(src);
+            expect(fatal(copy.has_value()));
+
+            const auto& d = ids.components[*copy];
+            expect(d.id.grid_id != c.id.grid_id);
+            expect(eq(d.x.size(), 1u));
+
+            const auto& copied = ids.grid_components.get(d.id.grid_id);
+            expect(fatal(eq(copied.input_connections.size(), 1u)));
+            for (const auto& con : copied.input_connections) {
+                expect(fatal(d.x.exists(con.x)));
+                expect(d.x.template get<irt::port_str>(con.x).sv() == "port");
+            }
+
+            expect(eq(d.srcs.data.size(), 1u));
+            expect(d.file_status == irt::component_file_status::modified);
+            expect(ids.component_descriptions[*copy].sv() == "description");
+            expect(eq(ids.component_colors[*copy][1], 0.f));
+            expect(is_undefined(ids.component_file_paths[*copy].file));
+        });
+    };
+
     "modeling: the user of a component is found"_test = [] {
         irt::modeling mod;
 

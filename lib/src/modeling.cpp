@@ -1067,32 +1067,16 @@ expected<component_id> component_access::copy(
     } break;
     }
 
-    auto& dst = components[dst_id];
+    // The ports keep their identifiers: the connections of the copy use them.
+    auto&      dst         = components[dst_id];
+    const auto type_dst_id = dst.id;
 
-    if (not dst.x.can_alloc(src.x.size()))
-        return make_error(modeling_errc::component_input_container_full);
-
-    if (not dst.y.can_alloc(src.y.size()))
-        return make_error(modeling_errc::component_output_container_full);
-
-    src.x.for_each([&](auto /*id*/, const auto type, const auto& name,
-                       const auto& pos) noexcept {
-        auto new_id                    = dst.x.alloc_id();
-        dst.x.get<port_option>(new_id) = type;
-        dst.x.get<port_str>(new_id)    = name;
-        dst.x.get<position>(new_id)    = pos;
-    });
-
-    src.y.for_each([&](auto /*id*/, const auto type, const auto& name,
-                       const auto& pos) noexcept {
-        auto new_id                    = dst.y.alloc_id();
-        dst.y.get<port_option>(new_id) = type;
-        dst.y.get<port_str>(new_id)    = name;
-        dst.y.get<position>(new_id)    = pos;
-    });
-
-    dst.name        = src.name;
+    dst             = src;
+    dst.id          = type_dst_id;
     dst.file_status = component_file_status::modified;
+
+    component_colors[dst_id]       = component_colors[src_id];
+    component_descriptions[dst_id] = component_descriptions[src_id];
 
     return dst_id;
 }
