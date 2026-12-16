@@ -1395,6 +1395,7 @@ enum class dynamics_type : u8 {
     qss1_tan,
     qss1_tanh,
     qss1_wrap,
+    qss1_bounded_integrator,
 
     qss2_integrator,
     qss2_multiplier,
@@ -1440,6 +1441,7 @@ enum class dynamics_type : u8 {
     qss2_tan,
     qss2_tanh,
     qss2_wrap,
+    qss2_bounded_integrator,
 
     qss3_integrator,
     qss3_multiplier,
@@ -1485,6 +1487,7 @@ enum class dynamics_type : u8 {
     qss3_tan,
     qss3_tanh,
     qss3_wrap,
+    qss3_bounded_integrator,
 
     counter,
     queue,
@@ -1624,6 +1627,12 @@ struct parameter {
 
     parameter& set_power(real expoonent) noexcept;
     parameter& set_integrator(real X, real dQ) noexcept;
+
+    /** An infinite @a lower or @a upper removes this bound. */
+    parameter& set_bounded_integrator(real X,
+                                      real dQ,
+                                      real lower,
+                                      real upper) noexcept;
     parameter& set_time_func(real offset, real timestep, int type) noexcept;
     parameter& set_logical_clock(real period, real offset = zero) noexcept;
 
@@ -3615,6 +3624,109 @@ inline time compute_wake_up(real threshold,
     return time_domain::from_real_upward(ret);
 }
 
+/// @return The smallest strictly positive root of @c c0 + @c c1 * t + @c c2 *
+/// t * t or infinity. A null constant term is divided out: the root 0 is never
+/// found again with a rounding error.
+inline real first_positive_root(real c0, real c1, real c2) noexcept
+{
+    constexpr auto inf = std::numeric_limits<real>::infinity();
+
+    const auto linear = [](const real a, const real b) noexcept -> real {
+        const auto root = -a / b;
+        return b != zero and root > zero ? root : inf;
+    };
+
+    if (c0 == zero)
+        return linear(c1, c2);
+
+    if (c2 == zero)
+        return linear(c0, c1);
+
+    const auto delta = c1 * c1 - four * c2 * c0;
+    if (delta < zero)
+        return inf;
+
+    // The two terms of the sum have the same sign: no cancellation.
+    const auto sum = -(c1 + std::copysign(std::sqrt(delta), c1)) / two;
+    const auto r0  = sum / c2;
+    const auto r1  = c0 / sum;
+
+    return std::min(r0 > zero ? r0 : inf, r1 > zero ? r1 : inf);
+}
+
+/// @return The smallest strictly positive root of @c c0 + @c c1 * t + @c c2 *
+/// t * t + @c c3 * t * t * t or infinity.
+inline real first_positive_root(real c0, real c1, real c2, real c3) noexcept
+{
+    constexpr auto inf = std::numeric_limits<real>::infinity();
+
+    if (c3 == zero)
+        return first_positive_root(c0, c1, c2);
+
+    if (c0 == zero)
+        return first_positive_root(c1, c2, c3);
+
+    const auto value = [&](const real t) noexcept -> real {
+        return c0 + t * (c1 + t * (c2 + t * c3));
+    };
+
+    // The cubic is monotone between two extrema: an interval where its sign
+    // changes holds exactly one root, that the bisection never leaves.
+    const auto refine = [&](real low, real high) noexcept -> real {
+        auto t = (low + high) / two;
+
+        for (int i = 0; i != 200 and low < t and t < high; ++i) {
+            const auto v = value(t);
+            if (v == zero)
+                return t;
+
+            ((v > zero) == (c0 > zero) ? low : high) = t;
+
+            const auto newton = t - v / (c1 + t * (two * c2 + t * three * c3));
+            const auto next   = low < newton and newton < high
+                                  ? newton
+                                  : (low + high) / two;
+
+            if (next == t)
+                return t;
+            t = next;
+        }
+
+        return high;
+    };
+
+    const auto first = first_positive_root(c1, two * c2, three * c3);
+    auto       low   = zero;
+
+    for (auto high = first; high < inf;) {
+        const auto v = value(high);
+        if (v == zero)
+            return high;
+        if ((v > zero) != (c0 > zero))
+            return refine(low, high);
+
+        // The second extremum, if any, is the other root of the derivative:
+        // the sum of the roots is -2 c2 / (3 c3).
+        low               = high;
+        const auto second = -two * c2 / (three * c3) - first;
+        high              = high == first and second > first ? second : inf;
+    }
+
+    // After the last extremum, only the sign of c3 decides.
+    if ((c3 > zero) == (c0 > zero))
+        return inf;
+
+    auto high = low > zero ? two * low : one;
+    while ((value(high) > zero) == (c0 > zero)) {
+        low = high;
+        high *= two;
+        if (not std::isfinite(high))
+            return inf;
+    }
+
+    return refine(low, high);
+}
+
 /// The bag of the port in this step. The messages are sorted by their values
 /// (the total order of IEEE 754 on @c message[0], then @c message[1] and @c
 /// message[2]): a transition never depends on the order of the emitters or of
@@ -4297,6 +4409,333 @@ struct abstract_integrator<3> {
 using qss1_integrator = abstract_integrator<1>;
 using qss2_integrator = abstract_integrator<2>;
 using qss3_integrator = abstract_integrator<3>;
+
+/** An integrator whose state stays in [lower, upper]. The state stops at the
+ * exact date of the bound and leaves it as soon as the derivative points
+ * inside: unlike an integrator followed by a saturation, nothing accumulates
+ * outside of the bounds. A bound can be infinite.
+ *
+ * At a bound, the output is constant. Between the bounds, it is the one of the
+ * @c abstract_integrator: with QSS2 and QSS3 its trajectory is at most at @c
+ * dQ from the state and can pass the bound by this distance. */
+template<std::size_t QssLevel>
+struct abstract_bounded_integrator : abstract_integrator<QssLevel> {
+    using base = abstract_integrator<QssLevel>;
+
+    using base::dQ;
+    using base::q;
+    using base::sigma;
+    using base::u;
+    using base::X;
+
+    enum class zone : u8 { inside, lower, upper };
+
+    /// What happens after @c sigma.
+    enum class event : u8 {
+        output, ///< Sends the state: a new quantum, a reset or a message.
+        bound,  ///< Sends the bound @c target, reached by the state.
+        leave   ///< The derivative changes its sign at the bound.
+    };
+
+    real  lower  = -std::numeric_limits<real>::infinity(); // parameter
+    real  upper  = std::numeric_limits<real>::infinity();  // parameter
+    zone  at     = zone::inside;
+    zone  target = zone::inside;
+    event next   = event::output;
+
+    abstract_bounded_integrator() = default;
+
+    status initialize(simulation& sim) noexcept
+    {
+        if (not(lower < upper))
+            return make_error(simulation_errc::integrator_bounds_error);
+
+        irt_check(base::initialize(sim));
+
+        if (not(lower <= X and X <= upper))
+            return make_error(simulation_errc::integrator_bounds_error);
+
+        at     = zone::inside;
+        target = zone::inside;
+        next   = event::output;
+
+        return success();
+    }
+
+    real bound(const zone z) const noexcept
+    {
+        return z == zone::lower ? lower : upper;
+    }
+
+    /// The bound that the state touches with a derivative which points outside.
+    zone blocked() const noexcept
+    {
+        auto slope = u;
+        if constexpr (QssLevel >= 2)
+            if (slope == zero)
+                slope = this->mu;
+        if constexpr (QssLevel == 3)
+            if (slope == zero)
+                slope = this->pu;
+
+        return X <= lower and slope < zero   ? zone::lower
+               : X >= upper and slope > zero ? zone::upper
+                                             : zone::inside;
+    }
+
+    void advance_derivatives(const time e) noexcept
+    {
+        const auto er = time_domain::to_real(e);
+
+        if constexpr (QssLevel == 2)
+            u += this->mu * er;
+
+        if constexpr (QssLevel == 3) {
+            u += this->mu * er + this->pu * er * er;
+            this->mu += two * this->pu * er;
+        }
+    }
+
+    time date_of_bound(const real value) const noexcept
+    {
+        if (not std::isfinite(value))
+            return time_domain::infinity;
+
+        const auto c0 = X - value;
+
+        if constexpr (QssLevel == 1)
+            return time_domain::from_real_upward(
+              first_positive_root(c0, u, zero));
+        if constexpr (QssLevel == 2)
+            return time_domain::from_real_upward(
+              first_positive_root(c0, u, this->mu / two));
+        if constexpr (QssLevel == 3)
+            return time_domain::from_real_upward(
+              first_positive_root(c0, u, this->mu / two, this->pu / three));
+    }
+
+    time date_of_departure() const noexcept
+    {
+        if constexpr (QssLevel == 1)
+            return time_domain::infinity;
+        if constexpr (QssLevel == 2)
+            return time_domain::from_real_upward(
+              first_positive_root(u, this->mu, zero));
+        if constexpr (QssLevel == 3)
+            return time_domain::from_real_upward(
+              first_positive_root(u, this->mu, this->pu));
+    }
+
+    void wait_departure() noexcept
+    {
+        next  = event::leave;
+        sigma = date_of_departure();
+    }
+
+    void stop(const zone z) noexcept
+    {
+        at = z;
+        X  = bound(z);
+        q  = X;
+
+        if constexpr (QssLevel >= 2)
+            this->mq = zero;
+        if constexpr (QssLevel == 3)
+            this->pq = zero;
+    }
+
+    void send_state() noexcept
+    {
+        at    = zone::inside;
+        next  = event::output;
+        sigma = time_domain::zero;
+    }
+
+    void send_bound(const zone z) noexcept
+    {
+        stop(z);
+        target = z;
+        next   = event::bound;
+        sigma  = time_domain::zero;
+    }
+
+    /// The date of the next quantum is in @c sigma: the bound can be first.
+    void schedule() noexcept
+    {
+        next = event::output;
+
+        for (const auto z : { zone::lower, zone::upper }) {
+            if (const auto date = date_of_bound(bound(z));
+                date <= sigma and not time_domain::is_infinity(date)) {
+                sigma  = date;
+                next   = event::bound;
+                target = z;
+            }
+        }
+    }
+
+    /// After a change of the state or of its derivatives by a message.
+    void update_zone() noexcept
+    {
+        const auto z = blocked();
+
+        if (z != zone::inside) {
+            if (z == at and next == event::leave)
+                wait_departure();
+            else
+                send_bound(z);
+        } else if (at != zone::inside) {
+            send_state();
+        } else if (time_domain::is_zero(sigma)) {
+            next = event::output;
+        } else {
+            schedule();
+        }
+    }
+
+    /// The state leaves a quantum, a pending output or a bound: the output is
+    /// already sent.
+    status continue_inside() noexcept
+    {
+        at = zone::inside;
+        irt_check(base::internal());
+        X = std::clamp(X, lower, upper);
+        q = X;
+
+        if (const auto z = blocked(); z != zone::inside)
+            send_bound(z);
+        else
+            schedule();
+
+        return success();
+    }
+
+    status internal() noexcept
+    {
+        switch (next) {
+        case event::output:
+            return continue_inside();
+
+        case event::bound:
+            if (at == zone::inside) {
+                advance_derivatives(sigma);
+                stop(target);
+
+                // The trajectory only touches the bound.
+                if (blocked() != target) {
+                    send_state();
+                    return success();
+                }
+            }
+
+            wait_departure();
+            return success();
+
+        case event::leave:
+            advance_derivatives(sigma);
+
+            // The exact value: a rounding error would look like a derivative
+            // which still points outside.
+            u     = zero;
+            sigma = time_domain::zero;
+
+            if constexpr (QssLevel >= 2)
+                this->mq = zero;
+
+            return continue_inside();
+        }
+
+        unreachable();
+    }
+
+    void external(const time e, const message& msg) noexcept
+    {
+        if (at == zone::inside) {
+            (void)base::external(e, msg);
+            X = std::clamp(X, lower, upper);
+        } else {
+            u = msg[0];
+            if constexpr (QssLevel >= 2)
+                this->mu = msg[1];
+            if constexpr (QssLevel == 3)
+                this->pu = msg[2];
+        }
+
+        update_zone();
+    }
+
+    status transition(simulation& sim, time /*t*/, time e, time r) noexcept
+    {
+        const auto lst_x_dot = get_message(sim, this->x[base::port_x_dot]);
+        const auto lst_reset = get_message(sim, this->x[base::port_reset]);
+
+        if (lst_x_dot.empty() and lst_reset.empty())
+            return internal();
+
+        if (not lst_reset.empty()) {
+            advance_derivatives(e);
+
+            auto msg = get_qss_message<QssLevel>(lst_reset);
+            msg[0]   = std::clamp(msg[0], lower, upper);
+            irt_check(base::reset(msg));
+            at   = zone::inside;
+            next = event::output;
+
+            if (lst_x_dot.empty())
+                update_zone();
+            else
+                external(time_domain::zero,
+                         get_qss_message<QssLevel>(lst_x_dot));
+
+            return success();
+        }
+
+        // As in the integrator, the internal transition goes first.
+        if (time_domain::is_zero(r)) {
+            irt_check(internal());
+            e = time_domain::zero;
+        }
+
+        external(e, get_qss_message<QssLevel>(lst_x_dot));
+
+        return success();
+    }
+
+    status lambda(simulation& sim) noexcept
+    {
+        switch (next) {
+        case event::output:
+            return base::lambda(sim);
+
+        case event::bound:
+            return send_message(sim, this->y[0], bound(target));
+
+        case event::leave: {
+            auto copy = *this;
+            copy.advance_derivatives(sigma);
+
+            if constexpr (QssLevel == 1)
+                return send_message(sim, this->y[0], X);
+            if constexpr (QssLevel == 2)
+                return send_message(sim, this->y[0], X, zero);
+            if constexpr (QssLevel == 3)
+                return send_message(sim, this->y[0], X, zero, copy.mu / two);
+        }
+        }
+
+        unreachable();
+    }
+
+    raw_sample observation(time t, time e) const noexcept
+    {
+        return at == zone::inside ? base::observation(t, e)
+                                  : raw_sample{ t, X };
+    }
+};
+
+using qss1_bounded_integrator = abstract_bounded_integrator<1>;
+using qss2_bounded_integrator = abstract_bounded_integrator<2>;
+using qss3_bounded_integrator = abstract_bounded_integrator<3>;
 
 template<std::size_t QssLevel>
 struct abstract_power {
@@ -10068,6 +10507,7 @@ using dynamics_list = type_list<qss1_integrator,
                                 qss1_tan,
                                 qss1_tanh,
                                 qss1_wrap,
+                                qss1_bounded_integrator,
                                 qss2_integrator,
                                 qss2_multiplier,
                                 qss2_cross,
@@ -10112,6 +10552,7 @@ using dynamics_list = type_list<qss1_integrator,
                                 qss2_tan,
                                 qss2_tanh,
                                 qss2_wrap,
+                                qss2_bounded_integrator,
                                 qss3_integrator,
                                 qss3_multiplier,
                                 qss3_cross,
@@ -10156,6 +10597,7 @@ using dynamics_list = type_list<qss1_integrator,
                                 qss3_tan,
                                 qss3_tanh,
                                 qss3_wrap,
+                                qss3_bounded_integrator,
                                 counter,
                                 queue,
                                 dynamic_queue,
@@ -12067,6 +12509,7 @@ constexpr inline auto get_interpolate_type(const dynamics_type type) noexcept
     case dynamics_type::qss1_tan:
     case dynamics_type::qss1_tanh:
     case dynamics_type::qss1_wrap:
+    case dynamics_type::qss1_bounded_integrator:
         return interpolate_type::qss1;
 
     case dynamics_type::qss2_integrator:
@@ -12113,6 +12556,7 @@ constexpr inline auto get_interpolate_type(const dynamics_type type) noexcept
     case dynamics_type::qss2_tan:
     case dynamics_type::qss2_tanh:
     case dynamics_type::qss2_wrap:
+    case dynamics_type::qss2_bounded_integrator:
         return interpolate_type::qss2;
 
     case dynamics_type::qss3_integrator:
@@ -12159,6 +12603,7 @@ constexpr inline auto get_interpolate_type(const dynamics_type type) noexcept
     case dynamics_type::qss3_tan:
     case dynamics_type::qss3_tanh:
     case dynamics_type::qss3_wrap:
+    case dynamics_type::qss3_bounded_integrator:
         return interpolate_type::qss3;
 
     default:

@@ -87,6 +87,8 @@ enum class simulation_errc : std::int16_t {
     abstract_compare_output_value_error,
     abstract_integrator_dq_error,
     abstract_integrator_x_error,
+    integrator_bounds_error, /**< The bounds are not ordered or the initial
+                                value is outside. */
     abstract_power_n_error,
     abstract_wsum_coeff_error,
     abstract_inverse_input_error,    // value[0] == 0

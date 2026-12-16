@@ -446,6 +446,13 @@ struct wrap_tag {
     enum parameter_names : u8 { origin = 0, modulo };
 };
 
+struct bounded_integrator_tag {
+    static constexpr std::string_view x_names[] = { "X_dot", "reset" };
+    static constexpr std::string_view y_names[] = { "out" };
+
+    enum parameter_names : u8 { X = 0, dQ, lower, upper };
+};
+
 /** Dispatch the callable @c f with @c args argument according to @c type.
  *
  * This function is useful to: (1) avoid using dynamic polymorphism (i.e.,
@@ -764,6 +771,12 @@ constexpr auto dispatch(const dynamics_type type,
     case dynamics_type::qss2_wrap:
     case dynamics_type::qss3_wrap:
         return std::invoke(std::forward<Function>(f), wrap_tag{},
+                           std::forward<Args>(args)...);
+
+    case dynamics_type::qss1_bounded_integrator:
+    case dynamics_type::qss2_bounded_integrator:
+    case dynamics_type::qss3_bounded_integrator:
+        return std::invoke(std::forward<Function>(f), bounded_integrator_tag{},
                            std::forward<Args>(args)...);
     }
 

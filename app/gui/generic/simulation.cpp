@@ -660,6 +660,22 @@ static void show_dynamics_values(
 }
 
 template<std::size_t QssLevel>
+static void show_dynamics_values(
+  application& /*app*/,
+  project_editor& /*pj_ed*/,
+  const abstract_bounded_integrator<QssLevel>& dyn)
+{
+    using zone = typename abstract_bounded_integrator<QssLevel>::zone;
+
+    ImGui::LabelFormat("X", "{}", dyn.X);
+    ImGui::LabelFormat("dQ", "{}", dyn.dQ);
+    ImGui::LabelFormat("bound", "{}",
+                       dyn.at == zone::lower   ? "lower"
+                       : dyn.at == zone::upper ? "upper"
+                                               : "-");
+}
+
+template<std::size_t QssLevel>
 static void show_dynamics_values(application& /*app*/,
                                  project_editor& /*pj_ed*/,
                                  const abstract_saturation<QssLevel>& dyn)
@@ -1117,7 +1133,9 @@ static int show_menu_edit(project_editor&    pj_ed,
 
     if (ImGui::BeginMenu("QSS1")) {
         auto       i = static_cast<int>(dynamics_type::qss1_integrator);
-        const auto e = static_cast<int>(dynamics_type::qss1_compare) + 1;
+        const auto e = static_cast<int>(
+                         dynamics_type::qss1_bounded_integrator) +
+                       1;
         for (; i != e; ++i)
             r += popup_menu(
               pj_ed, current, static_cast<dynamics_type>(i), click_pos);
@@ -1126,7 +1144,9 @@ static int show_menu_edit(project_editor&    pj_ed,
 
     if (ImGui::BeginMenu("QSS2")) {
         auto       i = static_cast<int>(dynamics_type::qss2_integrator);
-        const auto e = static_cast<int>(dynamics_type::qss2_compare) + 1;
+        const auto e = static_cast<int>(
+                         dynamics_type::qss2_bounded_integrator) +
+                       1;
 
         for (; i != e; ++i)
             r += popup_menu(
@@ -1136,7 +1156,9 @@ static int show_menu_edit(project_editor&    pj_ed,
 
     if (ImGui::BeginMenu("QSS3")) {
         auto       i = static_cast<int>(dynamics_type::qss3_integrator);
-        const auto e = static_cast<int>(dynamics_type::qss3_compare) + 1;
+        const auto e = static_cast<int>(
+                         dynamics_type::qss3_bounded_integrator) +
+                       1;
 
         for (; i != e; ++i)
             r += popup_menu(

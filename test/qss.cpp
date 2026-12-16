@@ -200,6 +200,63 @@ static void send_at(irt::simulation& sim,
       boost::ut::fatal(sim.connect_dynamics(cst, 0, dst, port).has_value()));
 }
 
+/// Runs @a sim and gives to @a fn the date and the value of @a dyn at each
+/// multiple of @a step lower than @a end.
+/// @return The number of steps of the simulation.
+template<typename Dynamics, typename Function>
+static int sample(irt::simulation& sim,
+                  const Dynamics&  dyn,
+                  const double     step,
+                  const double     end,
+                  Function&&       fn)
+{
+    sim.limits.set_bound(irt::time_domain::from_real(0.0),
+                         irt::time_domain::from_real(end));
+    boost::ut::expect(boost::ut::fatal(sim.initialize().has_value()));
+
+    auto runs = 0;
+    auto i    = 1;
+
+    do {
+        // The transitions of the date are done: the state is valid until the
+        // next date.
+        while (i * step < end and
+               irt::time_domain::from_real(i * step) < sim.next_time()) {
+            const auto t  = irt::time_domain::from_real(i * step);
+            const auto tl = irt::get_model(dyn).tl;
+            fn(i * step, dyn.observation(t, t - tl).value);
+            ++i;
+        }
+
+        boost::ut::expect(boost::ut::fatal(sim.run().has_value()));
+        boost::ut::expect(boost::ut::fatal(boost::ut::lt(++runs, 100000)));
+    } while (not sim.current_time_expired());
+
+    return runs;
+}
+
+template<typename Integrator>
+static Integrator& alloc_bounded(irt::simulation& sim,
+                                 const double     x0,
+                                 const double     dq,
+                                 const double     lower,
+                                 const double     upper)
+{
+    auto& integ = sim.alloc<Integrator>();
+    sim.parameters[irt::get_index(sim.get_id(integ))]
+      .clear()
+      .set_bounded_integrator(x0, dq, lower, upper);
+    return integ;
+}
+
+template<typename Function>
+static void for_each_bounded_integrator(Function&& fn)
+{
+    fn.template operator()<irt::qss1_bounded_integrator>();
+    fn.template operator()<irt::qss2_bounded_integrator>();
+    fn.template operator()<irt::qss3_bounded_integrator>();
+}
+
 /// The value sent by a priority model which receives 1, 2 and 6 at the same
 /// date on its first port, reduced by @a selection.
 static double priority_select(const irt::priority_selection selection)
@@ -675,6 +732,232 @@ int main()
         check(static_cast<irt::qss1_integrator*>(nullptr));
         check(static_cast<irt::qss2_integrator*>(nullptr));
         check(static_cast<irt::qss3_integrator*>(nullptr));
+    };
+
+    "first-positive-root"_test = [] {
+        constexpr auto inf = std::numeric_limits<double>::infinity();
+
+        expect(eq(irt::first_positive_root(-2.0, 1.0, 0.0), 2.0));
+        expect(eq(irt::first_positive_root(2.0, 1.0, 0.0), inf));
+        expect(eq(irt::first_positive_root(0.0, 0.0, 0.0), inf));
+        expect(eq(irt::first_positive_root(1.0, 0.0, 0.0), inf));
+        expect(eq(irt::first_positive_root(6.0, -5.0, 1.0), 2.0));
+        expect(eq(irt::first_positive_root(1.0, 0.0, 1.0), inf));
+
+        // The root 0 does not count.
+        expect(eq(irt::first_positive_root(0.0, -2.0, 1.0), 2.0));
+        expect(eq(irt::first_positive_root(0.0, -2.0, 1.0, 0.0), 2.0));
+        expect(eq(irt::first_positive_root(0.0, 6.0, -5.0, 1.0), 2.0));
+
+        // c (t - a) (t - b) (t - d), with every order of the signs.
+        const double roots[] = { -50.0, -1.0, 1e-6, 0.5, 2.0, 3.0, 1e4 };
+        for (const auto a : roots) {
+            for (const auto b : roots) {
+                for (const auto d : roots) {
+                    if (a == b or b == d or a == d)
+                        continue;
+
+                    auto expected = inf;
+                    for (const auto r : { a, b, d })
+                        if (r > 0.0)
+                            expected = std::min(expected, r);
+
+                    for (const auto c : { -3.0, 1e-3 }) {
+                        const auto root = irt::first_positive_root(
+                          -c * a * b * d, c * (a * b + b * d + a * d),
+                          -c * (a + b + d), c);
+
+                        if (expected == inf)
+                            expect(eq(root, inf));
+                        else
+                            expect(
+                              le(std::abs(root - expected), 1e-6 * expected))
+                              << a << b << d << c << root;
+                    }
+                }
+            }
+        }
+
+        // One real root.
+        expect(
+          approx(irt::first_positive_root(-8.0, 0.0, 0.0, 1.0), 2.0, 1e-12));
+        expect(eq(irt::first_positive_root(8.0, 1.0, 0.0, 1.0), inf));
+    };
+
+    // A tank of 100 filled at 10 until t = 15 then emptied at 10: an
+    // integrator followed by a saturation stays full until t = 20.
+    "bounded-integrator-leaves-the-bound-at-once"_test = [] {
+        for_each_bounded_integrator([]<typename Integrator>() {
+            irt::simulation sim;
+            auto& tank = alloc_bounded<Integrator>(sim, 0.0, 0.1, 0.0, 100.0);
+            auto& cnt  = sim.alloc<irt::counter>();
+            send_at(sim, tank, 0, 10.0, 0.0);
+            send_at(sim, tank, 0, -10.0, 15.0);
+            expect(fatal(sim.connect_dynamics(tank, 0, cnt, 0).has_value()));
+
+            auto samples = 0;
+            sample(sim, tank, 0.5, 40.0, [&](const double t, const double x) {
+                const auto expected = t < 10.0   ? 10.0 * t
+                                      : t < 15.0 ? 100.0
+                                                 : 100.0 - 10.0 * (t - 15.0);
+                expect(approx(x, std::max(expected, 0.0), 1e-9)) << t;
+                ++samples;
+            });
+
+            expect(eq(samples, 79));
+            expect(eq(cnt.last_value, 0.0));
+        });
+    };
+
+    "bounded-integrator-sends-the-bound-at-its-exact-date"_test = [] {
+        for_each_bounded_integrator([]<typename Integrator>() {
+            constexpr auto  inf = std::numeric_limits<double>::infinity();
+            irt::simulation sim;
+            auto& integ = alloc_bounded<Integrator>(sim, 1.0, 0.3, -inf, 2.0);
+            auto& cnt   = sim.alloc<irt::counter>();
+            send_at(sim, integ, 0, 4.0, 1.0);
+            expect(fatal(sim.connect_dynamics(integ, 0, cnt, 0).has_value()));
+            sim.limits.set_bound(0_t, 100_t);
+
+            const auto events = run_and_record(sim, cnt);
+
+            expect(fatal(not events.empty()));
+            expect(approx(events.back().t, 1.25, 1e-12));
+            expect(eq(events.back().value, 2.0));
+            expect(le(events.size(), 5u));
+        });
+    };
+
+    // x' = t - 1 from 0 with x >= 0: x = (t - 1)^2 / 2 after t = 1, without
+    // any message at this date.
+    "bounded-integrator-leaves-the-bound-without-message"_test = [] {
+        for_each_bounded_integrator([]<typename Integrator>() {
+            if constexpr (not std::is_same_v<Integrator,
+                                             irt::qss1_bounded_integrator>) {
+                irt::simulation sim;
+                auto&           integ = alloc_bounded<Integrator>(
+                  sim, 0.0, 1e-4, 0.0, std::numeric_limits<double>::infinity());
+                auto& line = alloc_qss2_line(sim, -1.0, 1.0);
+                expect(
+                  fatal(sim.connect_dynamics(line, 0, integ, 0).has_value()));
+
+                sample(sim, integ, 0.25, 4.0,
+                       [](const double t, const double x) {
+                           const auto d = std::max(t - 1.0, 0.0);
+                           expect(approx(x, d * d / 2.0, 1e-9)) << t;
+                       });
+            }
+        });
+    };
+
+    // x' = 3 cos(t) between bounds reached at each half period.
+    "bounded-integrator-follows-an-oscillator"_test = [] {
+        const auto check = []<typename Integrator, typename Source>(
+                             const double tolerance) {
+            irt::simulation sim;
+            auto& integ = alloc_bounded<Integrator>(sim, 0.0, 1e-5, -1.0, 2.0);
+            auto& c     = sim.alloc<Source>();
+            auto& s     = sim.alloc<Source>();
+            auto& gain  = sim.alloc<irt::abstract_gain<
+               std::is_same_v<Source, irt::qss2_integrator> ? 2 : 3>>();
+            sim.parameters[irt::get_index(sim.get_id(c))]
+              .clear()
+              .set_integrator(3.0, 1e-6);
+            sim.parameters[irt::get_index(sim.get_id(s))]
+              .clear()
+              .set_integrator(0.0, 1e-6);
+            sim.parameters[irt::get_index(sim.get_id(gain))].clear().set_gain(
+              -1.0);
+            expect(fatal(sim.connect_dynamics(c, 0, s, 0).has_value()));
+            expect(fatal(sim.connect_dynamics(s, 0, gain, 0).has_value()));
+            expect(fatal(sim.connect_dynamics(gain, 0, c, 0).has_value()));
+            expect(fatal(sim.connect_dynamics(c, 0, integ, 0).has_value()));
+
+            constexpr auto h = 1e-5;
+            auto           x = 0.0;
+            auto           i = 0;
+            sample(sim, integ, 0.1, 20.0,
+                   [&](const double t, const double value) {
+                       for (; (i + 1) * h <= t + h / 2.0; ++i)
+                           x = std::clamp(x + h * 3.0 * std::cos((i + 0.5) * h),
+                                          -1.0, 2.0);
+                       expect(approx(value, x, tolerance)) << t;
+                   });
+        };
+
+        check.operator()<irt::qss2_bounded_integrator, irt::qss2_integrator>(
+          5e-4);
+        check.operator()<irt::qss3_bounded_integrator, irt::qss3_integrator>(
+          5e-4);
+    };
+
+    "bounded-integrator-keeps-a-reset-in-its-bounds"_test = [] {
+        for_each_bounded_integrator([]<typename Integrator>() {
+            irt::simulation sim;
+            auto& integ = alloc_bounded<Integrator>(sim, 0.0, 0.1, 0.0, 10.0);
+            send_at(sim, integ, 0, 1.0, 0.0);
+            send_at(sim, integ, 1, 50.0, 2.0);
+            send_at(sim, integ, 1, 4.0, 5.0);
+            send_at(sim, integ, 1, -3.0, 15.0);
+
+            sample(sim, integ, 0.5, 20.0, [](const double t, const double x) {
+                const auto expected = t < 2.0    ? t
+                                      : t < 5.0  ? 10.0
+                                      : t < 15.0 ? std::min(t - 1.0, 10.0)
+                                                 : t - 15.0;
+                expect(approx(x, expected, 1e-9)) << t;
+            });
+        });
+    };
+
+    "bounded-integrator-without-bounds-is-an-integrator"_test = [] {
+        const auto run = []<typename Integrator>() {
+            irt::simulation sim;
+            auto&           integ = sim.alloc<Integrator>();
+            auto&           cnt   = sim.alloc<irt::counter>();
+            sim.parameters[irt::get_index(sim.get_id(integ))].init_from(
+              irt::dynamics_typeof<Integrator>());
+            auto& line = alloc_qss2_line(sim, -2.0, 1.0);
+            expect(fatal(sim.connect_dynamics(line, 0, integ, 0).has_value()));
+            send_at(sim, integ, 0, -1.0, 3.0);
+            expect(fatal(sim.connect_dynamics(integ, 0, cnt, 0).has_value()));
+            sim.limits.set_bound(0_t, 10_t);
+            return run_and_record(sim, cnt);
+        };
+
+        const auto check = [](const auto& a, const auto& b) {
+            expect(fatal(eq(a.size(), b.size())));
+            for (std::size_t i = 0; i != a.size(); ++i) {
+                expect(eq(a[i].t, b[i].t));
+                expect(eq(a[i].value, b[i].value));
+            }
+        };
+
+        check(run.operator()<irt::qss1_integrator>(),
+              run.operator()<irt::qss1_bounded_integrator>());
+        check(run.operator()<irt::qss2_integrator>(),
+              run.operator()<irt::qss2_bounded_integrator>());
+        check(run.operator()<irt::qss3_integrator>(),
+              run.operator()<irt::qss3_bounded_integrator>());
+    };
+
+    "bounded-integrator-refuses-bad-bounds"_test = [] {
+        const auto valid = [](const double x0, const double lower,
+                              const double upper) {
+            irt::simulation sim;
+            alloc_bounded<irt::qss2_bounded_integrator>(sim, x0, 0.1, lower,
+                                                        upper);
+            sim.limits.set_bound(0_t, 1_t);
+            return sim.initialize().has_value();
+        };
+
+        expect(valid(0.0, 0.0, 1.0));
+        expect(valid(1.0, 0.0, 1.0));
+        expect(not valid(0.0, 1.0, 1.0));
+        expect(not valid(0.0, 1.0, -1.0));
+        expect(not valid(2.0, 0.0, 1.0));
+        expect(not valid(-1.0, 0.0, 1.0));
+        expect(not valid(0.0, std::nan(""), 1.0));
     };
 
     "integrator-reset-keeps-the-derivative"_test = [] {

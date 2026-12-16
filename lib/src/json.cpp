@@ -779,6 +779,35 @@ struct json_reader {
         return true;
     }
 
+    /// A bound not written is infinite: JSON has no infinite number.
+    bool read_dynamics(const rapidjson::Value& val,
+                       bounded_integrator_tag,
+                       parameter& p) noexcept
+    {
+        auto_stack a(this, "dynamics bounded integrator");
+
+        constexpr auto inf = std::numeric_limits<real>::infinity();
+
+        p.reals[bounded_integrator_tag::lower] = -inf;
+        p.reals[bounded_integrator_tag::upper] = inf;
+
+        return for_each_member(
+          val, [&](const auto name, const auto& value) noexcept -> bool {
+              if ("X"sv == name)
+                  return read_real(value, p.reals[bounded_integrator_tag::X]);
+              if ("dQ"sv == name)
+                  return read_real(value, p.reals[bounded_integrator_tag::dQ]);
+              if ("lower"sv == name)
+                  return read_real(value,
+                                   p.reals[bounded_integrator_tag::lower]);
+              if ("upper"sv == name)
+                  return read_real(value,
+                                   p.reals[bounded_integrator_tag::upper]);
+
+              return error("unknown element");
+          });
+    }
+
     bool read_dynamics(const rapidjson::Value& val,
                        qss_integrator_tag,
                        parameter& p) noexcept
@@ -5170,6 +5199,35 @@ struct json_writer {
             w.String(r->name.begin(),
                      static_cast<rapidjson::SizeType>(r->name.size()));
         }
+    }
+
+    template<typename Writer>
+    void write(Writer& writer,
+               const file_access& /*files*/,
+               const component_access& /*ids*/,
+               const bounded_integrator_tag,
+               const component& /*compo*/,
+               const parameter& p) noexcept
+    {
+        writer.StartObject();
+        writer.Key("X");
+        writer.Double(p.reals[bounded_integrator_tag::X]);
+        writer.Key("dQ");
+        writer.Double(p.reals[bounded_integrator_tag::dQ]);
+
+        if (const auto lower = p.reals[bounded_integrator_tag::lower];
+            std::isfinite(lower)) {
+            writer.Key("lower");
+            writer.Double(lower);
+        }
+
+        if (const auto upper = p.reals[bounded_integrator_tag::upper];
+            std::isfinite(upper)) {
+            writer.Key("upper");
+            writer.Double(upper);
+        }
+
+        writer.EndObject();
     }
 
     template<typename Writer>

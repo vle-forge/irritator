@@ -691,6 +691,27 @@ static void parameter_init(parameter&                     param,
 }
 
 template<size_t QssLevel>
+static void model_init(const parameter&                       param,
+                       abstract_bounded_integrator<QssLevel>& dyn) noexcept
+{
+    dyn.X     = param.reals[bounded_integrator_tag::X];
+    dyn.dQ    = param.reals[bounded_integrator_tag::dQ];
+    dyn.lower = param.reals[bounded_integrator_tag::lower];
+    dyn.upper = param.reals[bounded_integrator_tag::upper];
+}
+
+template<size_t QssLevel>
+static void parameter_init(
+  parameter&                                   param,
+  const abstract_bounded_integrator<QssLevel>& dyn) noexcept
+{
+    param.reals[bounded_integrator_tag::X]     = dyn.X;
+    param.reals[bounded_integrator_tag::dQ]    = dyn.dQ;
+    param.reals[bounded_integrator_tag::lower] = dyn.lower;
+    param.reals[bounded_integrator_tag::upper] = dyn.upper;
+}
+
+template<size_t QssLevel>
 static void model_init(const parameter&          param,
                        abstract_power<QssLevel>& dyn) noexcept
 {
@@ -889,6 +910,11 @@ void parameter::init_from(const dynamics_type type) noexcept
               param.set_integrator(zero, 0.01);
           }
 
+          if constexpr (std::is_same_v<Tag, bounded_integrator_tag>) {
+              constexpr auto inf = std::numeric_limits<real>::infinity();
+              param.set_bounded_integrator(zero, 0.01, -inf, inf);
+          }
+
           if constexpr (std::is_same_v<Tag, qss_power_tag>) {
               param.set_power(1.0);
           }
@@ -1036,6 +1062,18 @@ parameter& parameter::set_compare(real equal, real not_equal) noexcept
 parameter& parameter::set_gain(real k) noexcept
 {
     reals[qss_gain_tag::k] = std::isfinite(k) ? k : one;
+
+    return *this;
+}
+
+parameter& parameter::set_bounded_integrator(const real X,
+                                             const real dQ,
+                                             const real lower,
+                                             const real upper) noexcept
+{
+    set_integrator(X, dQ);
+    reals[bounded_integrator_tag::lower] = lower;
+    reals[bounded_integrator_tag::upper] = upper;
 
     return *this;
 }

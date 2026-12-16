@@ -903,6 +903,58 @@ static bool show_parameter(logical_or_3_tag,
     return is_changed;
 }
 
+/// A bound of the state: without it, the bound is infinite.
+static bool show_bound(const char* label,
+                       const char* checkbox,
+                       real&       bound,
+                       const real  absent,
+                       const real  initial) noexcept
+{
+    auto present = std::isfinite(bound);
+    auto changed = false;
+
+    if (ImGui::Checkbox(checkbox, &present)) {
+        bound   = present ? initial : absent;
+        changed = true;
+    }
+
+    if (present) {
+        auto value = bound;
+        if (ImGui::InputReal(label, &value) and std::isfinite(value)) {
+            bound   = value;
+            changed = true;
+        }
+    }
+
+    return changed;
+}
+
+template<typename ExternalSourceType>
+static bool show_parameter(bounded_integrator_tag,
+                           application& /*app*/,
+                           ExternalSourceType& /*srcs*/,
+                           parameter& p) noexcept
+{
+    constexpr auto inf = std::numeric_limits<real>::infinity();
+
+    auto& x     = p.reals[bounded_integrator_tag::X];
+    auto& lower = p.reals[bounded_integrator_tag::lower];
+    auto& upper = p.reals[bounded_integrator_tag::upper];
+
+    const auto b1 = ImGui::InputReal("value", &x);
+    const auto b2 = ImGui::InputReal("dQ",
+                                     &p.reals[bounded_integrator_tag::dQ]);
+    const auto b3 = show_bound("lower", "Lower bound", lower, -inf,
+                               std::min(x, zero));
+    const auto b4 = show_bound("upper", "Upper bound", upper, inf,
+                               std::max(x, one));
+
+    if (not(lower < upper and lower <= x and x <= upper))
+        ImGui::TextUnformatted("The initial value must be between the bounds");
+
+    return b1 or b2 or b3 or b4;
+}
+
 template<typename ExternalSourceType>
 static bool show_parameter(saturation_tag,
                            application& /*app*/,

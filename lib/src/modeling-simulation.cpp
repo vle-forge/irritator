@@ -15,11 +15,13 @@ bool simulation_component::can_be_factor(const dynamics_type type) noexcept
 {
     // A factor writes the first real of the parameter: the rate of a single
     // server queue.
-    return any_equal(type, dynamics_type::constant, dynamics_type::queue,
-                     dynamics_type::single_server_queue,
-                     dynamics_type::generator, dynamics_type::qss1_integrator,
-                     dynamics_type::qss2_integrator,
-                     dynamics_type::qss3_integrator);
+    return any_equal(
+      type, dynamics_type::constant, dynamics_type::queue,
+      dynamics_type::single_server_queue, dynamics_type::generator,
+      dynamics_type::qss1_integrator, dynamics_type::qss2_integrator,
+      dynamics_type::qss3_integrator, dynamics_type::qss1_bounded_integrator,
+      dynamics_type::qss2_bounded_integrator,
+      dynamics_type::qss3_bounded_integrator);
 }
 
 status simulation_component::assign(project&& pj_to_move) noexcept

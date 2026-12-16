@@ -775,10 +775,10 @@ static constexpr int         offsets[]    = {
 
 /* The QSS1, QSS2 and QSS3 blocks of dynamics_type must keep the same layout
    for the offsets to map each qss1 entry to its qss2 and qss3 twin. */
-static_assert(ordinal(dynamics_type::qss1_wrap) + offsets[1] ==
-                ordinal(dynamics_type::qss2_wrap) and
-              ordinal(dynamics_type::qss1_wrap) + offsets[2] ==
-                ordinal(dynamics_type::qss3_wrap));
+static_assert(ordinal(dynamics_type::qss1_bounded_integrator) + offsets[1] ==
+                ordinal(dynamics_type::qss2_bounded_integrator) and
+              ordinal(dynamics_type::qss1_bounded_integrator) + offsets[2] ==
+                ordinal(dynamics_type::qss3_bounded_integrator));
 
 template<std::size_t QssLevel>
 static bool show_hybrid_continuous_discrete(generic_component& gen,
@@ -952,6 +952,11 @@ static bool show_continuous_algebraic_menu(generic_component& gen,
 
     u += show_menu(gen, dynamics_type::qss1_integrator, offset, pos,
                    "Integrator");
+
+    u += show_menu(gen, dynamics_type::qss1_bounded_integrator, offset, pos,
+                   "Integrator whose state stays in [lower, upper]: it stops "
+                   "at the bound and leaves it as soon as the derivative "
+                   "changes its sign (stock, level, anti-windup)");
 
     u += show_menu(gen, dynamics_type::qss1_sqrt, offset, pos,
                    "Square root, y = √x; guarded for x > 0.");

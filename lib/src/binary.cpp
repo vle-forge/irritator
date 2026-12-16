@@ -714,6 +714,18 @@ void binary_serialize(Ar& ar, abstract_integrator<3>& d) noexcept
 }
 
 template<typename Ar, std::size_t QssLevel>
+void binary_serialize(Ar& ar, abstract_bounded_integrator<QssLevel>& d) noexcept
+{
+    using type = abstract_bounded_integrator<QssLevel>;
+
+    binary_serialize(ar, static_cast<abstract_integrator<QssLevel>&>(d));
+    ar(d.lower, d.upper);
+    io_enum(ar, d.at, type::zone::upper);
+    io_enum(ar, d.target, type::zone::upper);
+    io_enum(ar, d.next, type::event::leave);
+}
+
+template<typename Ar, std::size_t QssLevel>
 void binary_serialize(Ar& ar, abstract_power<QssLevel>& d) noexcept
 {
     auto& [x, y, value, n, sigma] = d;

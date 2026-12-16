@@ -321,6 +321,18 @@ static void write_test_simulation_model(std::FILE*           os,
           o_param.reals(param, qss_integrator_tag::dQ));
         break;
 
+    case dynamics_type::qss1_bounded_integrator:
+    case dynamics_type::qss2_bounded_integrator:
+    case dynamics_type::qss3_bounded_integrator:
+        fmt::print(
+          os,
+          R"(    sim.parameters[sim.get_id(mdl_{})].set_bounded_integrator({}, {}, {}, {});)",
+          idx, o_param.reals(param, bounded_integrator_tag::X),
+          o_param.reals(param, bounded_integrator_tag::dQ),
+          o_param.reals(param, bounded_integrator_tag::lower),
+          o_param.reals(param, bounded_integrator_tag::upper));
+        break;
+
     case dynamics_type::qss1_cross:
     case dynamics_type::qss2_cross:
     case dynamics_type::qss3_cross:
