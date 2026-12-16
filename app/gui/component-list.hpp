@@ -28,6 +28,11 @@ struct component_entry {
 /// @return True if @a word is empty or in @a text, case ignored.
 bool contains_nocase(std::string_view text, std::string_view word) noexcept;
 
+/// @return @a name if no component has it, or @a name followed by the first
+/// free number from 2: `cell-2`.
+name_str make_unique_name(const component_access& ids,
+                          std::string_view        name) noexcept;
+
 /// @return True if every word of @a filter is in the name, the registry, the
 /// directory or the file of @a e, case ignored.
 bool matches(const component_entry& e, std::string_view filter) noexcept;

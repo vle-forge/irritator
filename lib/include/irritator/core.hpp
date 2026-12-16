@@ -405,7 +405,7 @@ constexpr inline bool all_char_valid(const std::string_view v) noexcept
  */
 bool is_portable_filename(std::string_view name) noexcept;
 
-enum class file_type : u8 {
+enum class file_type : u16 {
     undefined_file = 0,
     component_file,    // .irt
     dot_file,          // .dot

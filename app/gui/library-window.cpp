@@ -31,16 +31,27 @@ static void show_new_component_items(component_editor& ed) noexcept
 
 static void copy_component(application& app, const component_id id) noexcept
 {
-    app.post_modeling_write([id](auto&, auto& ids) noexcept {
-        if (not ids.can_alloc_component(1) or ids.copy(id).has_error())
+    app.post_modeling_write([&app, id](auto&, auto& ids) noexcept {
+        if (not ids.exists(id))
+            return;
+
+        const auto name = make_unique_name(ids, ids.components[id].name.sv());
+        const auto copy = ids.copy(id);
+
+        if (copy.has_error()) {
             log(log_level::error,
                 std::string_view("library: fail to copy the component"));
+            return;
+        }
+
+        ids.components[*copy].name = name;
+        app.component_ed.request_to_open(*copy);
     });
 }
 
 static void add_example(application& app, const int example) noexcept
 {
-    app.post_modeling_write([example](auto&, auto& ids) noexcept {
+    app.post_modeling_write([&app, example](auto&, auto& ids) noexcept {
         const auto id = ids.alloc_generic_component();
 
         if (is_undefined(id)) {
@@ -49,28 +60,78 @@ static void add_example(application& app, const int example) noexcept
             return;
         }
 
-        if (ids.copy(enum_cast<internal_component>(example), id).has_error())
+        if (ids.copy(enum_cast<internal_component>(example), id).has_error()) {
             log(log_level::error, [example](auto& m) {
                 format(m, "library: fail to copy {} into a new component",
                        internal_component_names[example]);
             });
+            ids.free(id);
+            return;
+        }
+
+        ids.components[id].name = make_unique_name(
+          ids, internal_component_names[example]);
+        app.component_ed.request_to_open(id);
     });
 }
 
-/// @return Why the component can not be deleted, empty if it can.
+/// @return Why the component and its file can not be deleted, empty if they
+/// can. An undefined @a compo_id is for a file that is not a component.
 static small_string<96> deletion_obstacle(const application&      app,
                                           const component_access& ids,
-                                          const component_id      id) noexcept
+                                          const component_id      compo_id,
+                                          const file_path_id file_id) noexcept
 {
-    if (const auto user = ids.find_user(id); is_defined(user))
+    auto user = ids.find_user(compo_id);
+    if (is_undefined(user))
+        user = ids.find_file_user(file_id);
+
+    if (is_defined(user))
         return format_n<96>("used by {}", ids.components[user].name.sv());
 
-    for (const auto& ed : app.pjs)
-        for (const auto& tn : ed.pj.tree_nodes)
-            if (tn.id == id)
-                return format_n<96>("used by the project {}", ed.pj.name.sv());
+    if (is_defined(compo_id))
+        for (const auto& ed : app.pjs)
+            for (const auto& tn : ed.pj.tree_nodes)
+                if (tn.id == compo_id)
+                    return format_n<96>("used by the project {}",
+                                        ed.pj.name.sv());
 
     return {};
+}
+
+static void delete_entry(application&       app,
+                         const component_id compo_id,
+                         const file_path_id file_id) noexcept
+{
+    app.post_modeling_write(
+      [&app, compo_id, file_id](auto& fs, auto& ids) noexcept {
+          // It may be used since the menu was opened.
+          if (const auto obstacle = deletion_obstacle(app, ids, compo_id,
+                                                      file_id);
+              not obstacle.empty()) {
+              log(log_level::error, [&](auto& m) noexcept {
+                  format(m, "library: nothing is deleted, {}", obstacle.sv());
+              });
+              return;
+          }
+
+          if (is_defined(file_id) and
+              not(is_defined(compo_id) ? fs.remove_component_files(file_id)
+                                       : fs.remove_file(file_id)))
+              return;
+
+          ids.free(compo_id);
+
+          if (const auto pj_id = app.find_project_window(file_id);
+              is_defined(pj_id))
+              app.request_close_project_window(pj_id);
+      });
+}
+
+static bool is_text(const file_type kind) noexcept
+{
+    return not any_equal(kind, file_type::binary_file, file_type::real_file,
+                         file_type::irb_file);
 }
 
 static const char* status_text(const library_entry&        e,
@@ -94,6 +155,22 @@ bool library_window::is_shown(const library_entry&       e,
                               const bitflags<file_type>& kinds) const noexcept
 {
     return kinds[e.kind] and matches(e.info, m_filter.sv());
+}
+
+void library_window::show_delete_item(const component_access& ids,
+                                      const library_entry&    e) noexcept
+{
+    const auto& app = container_of(this, &application::library_wnd);
+
+    if (ImGui::IsWindowAppearing())
+        m_obstacle = deletion_obstacle(app, ids, e.info.id, e.file_id);
+
+    if (ImGui::MenuItem(is_defined(e.info.id) ? "Delete component"
+                                              : "Delete file",
+                        m_obstacle.c_str(), false, m_obstacle.empty()))
+        m_to_delete = { .compo_id = e.info.id,
+                        .file_id  = e.file_id,
+                        .request  = true };
 }
 
 void library_window::show_component_menu(const component_access& ids,
@@ -126,10 +203,7 @@ void library_window::show_component_menu(const component_access& ids,
 
     ImGui::Separator();
 
-    const auto obstacle = deletion_obstacle(app, ids, id);
-    if (ImGui::MenuItem("Delete component", obstacle.c_str(), false,
-                        obstacle.empty()))
-        m_to_delete = { .compo_id = id, .file_id = e.file_id, .request = true };
+    show_delete_item(ids, e);
 
     ImGui::EndPopup();
 }
@@ -185,7 +259,8 @@ void library_window::show_component(const component_access& ids,
     }
 }
 
-void library_window::show_project(const library_entry& e) noexcept
+void library_window::show_project(const component_access& ids,
+                                  const library_entry&    e) noexcept
 {
     auto&      app     = container_of(this, &application::library_wnd);
     const auto pj_id   = app.find_project_window(e.file_id);
@@ -210,19 +285,33 @@ void library_window::show_project(const library_entry& e) noexcept
 
         ImGui::Separator();
 
-        if (ImGui::MenuItem("Delete file"))
-            m_to_delete = { .compo_id = undefined<component_id>(),
-                            .file_id  = e.file_id,
-                            .request  = true };
-
+        show_delete_item(ids, e);
         ImGui::EndPopup();
+    }
+
+    if (is_open and app.pjs.get(pj_id).modified) {
+        ImGui::SameLine();
+        ImGui::TextDisabled("(modified)");
     }
 }
 
-void library_window::show_text_file(const library_entry& e) noexcept
+void library_window::show_file(const component_access& ids,
+                               const library_entry&    e) noexcept
 {
-    if (ImGui::Selectable(e.info.file.c_str()))
-        container_of(this, &application::library_wnd).open_text_file(e.file_id);
+    auto& app = container_of(this, &application::library_wnd);
+
+    if (ImGui::Selectable(e.info.file.c_str()) and is_text(e.kind))
+        app.open_text_file(e.file_id);
+
+    if (ImGui::BeginPopupContextItem()) {
+        if (ImGui::MenuItem("Open as text file", nullptr, false,
+                            is_text(e.kind)))
+            app.open_text_file(e.file_id);
+
+        ImGui::Separator();
+        show_delete_item(ids, e);
+        ImGui::EndPopup();
+    }
 }
 
 void library_window::show_entry(const component_access& ids,
@@ -237,9 +326,9 @@ void library_window::show_entry(const component_access& ids,
     if (is_component)
         show_component(ids, e);
     else if (e.kind == file_type::project_file)
-        show_project(e);
+        show_project(ids, e);
     else
-        show_text_file(e);
+        show_file(ids, e);
 
     ImGui::PopID();
     ImGui::PopID();
@@ -281,9 +370,12 @@ void library_window::show_not_saved(const file_access&         fs,
             show_entry(ids, e);
 
     if (kinds[file_type::project_file]) {
+        component_entry entry;
+
         for (auto& ed : app.pjs) {
+            entry.name = ed.pj.name;
             if (fs.file_paths.try_to_get(ed.pj.project_file) or
-                not contains_nocase(ed.pj.name.sv(), m_filter.sv()))
+                not matches(entry, m_filter.sv()))
                 continue;
 
             const auto pj_id = app.pjs.get_id(ed);
@@ -385,29 +477,25 @@ void library_window::show_delete_modal() noexcept
         if (const auto file = make_file(fs, file_id); file.has_value())
             ImGui::TextFormat("The file {} is removed from the disk.",
                               file->sv());
+        else if (is_defined(file_id))
+            ImGui::TextUnformatted("Its file is not found.");
         else
             ImGui::TextUnformatted("This component was never saved.");
 
         if (is_defined(compo_id) and is_defined(file_id))
             ImGui::TextUnformatted("Its description file (.desc) too.");
     });
+
+    if (const auto pj_id = app.find_project_window(file_id); is_defined(pj_id))
+        ImGui::TextUnformatted(
+          app.pjs.get(pj_id).modified
+            ? "The project is open: it is closed and its changes are lost."
+            : "The project is open: it is closed.");
+
     ImGui::TextUnformatted("This can not be undone.");
 
     if (ImGui::Button("Delete", ImVec2(120, 0))) {
-        if (is_defined(compo_id))
-            app.component_ed.close(compo_id);
-        else if (const auto pj_id = app.find_project_window(file_id);
-                 is_defined(pj_id))
-            app.request_close_project_window(pj_id);
-
-        app.post_modeling_write(
-          [compo_id, file_id](auto& fs, auto& ids) noexcept {
-              if (is_defined(compo_id))
-                  fs.remove_component_files(file_id);
-              else
-                  fs.remove_file(file_id);
-              ids.free(compo_id);
-          });
+        delete_entry(app, compo_id, file_id);
         ImGui::CloseCurrentPopup();
     }
 
@@ -432,6 +520,9 @@ void library_window::show_menu() noexcept
         { "Descriptions", file_type::txt_file },
         { "Data files", file_type::data_file },
         { "Dot files", file_type::dot_file },
+        { "Binary files (.bin)", file_type::binary_file },
+        { "Real files (.f64)", file_type::real_file },
+        { "Simulation results (.irb)", file_type::irb_file },
     };
 
     auto& app = container_of(this, &application::library_wnd);

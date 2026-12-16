@@ -23,6 +23,34 @@ bool contains_nocase(const std::string_view text,
            word.empty();
 }
 
+name_str make_unique_name(const component_access& ids,
+                          const std::string_view  name) noexcept
+{
+    const auto is_used = [&](const std::string_view str) noexcept {
+        for (const auto id : ids)
+            if (ids.components[id].name.sv() == str)
+                return true;
+        return false;
+    };
+
+    auto ret = name_str(name);
+
+    for (auto i = 2; is_used(ret.sv()); ++i) {
+        const auto suffix = format_n<16>("-{}", i);
+        auto       len    = std::min(name.size(),
+                                     name_str::capacity() - 1 - suffix.size());
+
+        // Do not cut a UTF-8 character.
+        while (len > 0 and len < name.size() and
+               (static_cast<unsigned char>(name[len]) & 0xC0) == 0x80)
+            --len;
+
+        format(ret, "{}{}", name.substr(0, len), suffix.sv());
+    }
+
+    return ret;
+}
+
 bool matches(const component_entry& e, const std::string_view filter) noexcept
 {
     std::string_view rest = filter;

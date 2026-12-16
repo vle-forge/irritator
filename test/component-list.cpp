@@ -229,6 +229,32 @@ int main()
         expect(not unsaved[0].info.is_saved());
     };
 
+    "a copy gets a free name"_test = [] {
+        irt::modeling mod;
+
+        mod.write([](auto&, auto& ids) {
+            const auto add = [&](const std::string_view name) {
+                ids.components[ids.alloc_generic_component()].name = name;
+            };
+
+            expect(irt::make_unique_name(ids, "cell").sv() == "cell");
+            add("cell");
+            expect(irt::make_unique_name(ids, "cell").sv() == "cell-2");
+            add("cell-2");
+            expect(irt::make_unique_name(ids, "cell").sv() == "cell-3");
+
+            // A long name is cut before the number, between two characters.
+            std::string name(irt::name_str::capacity() - 4, 'a');
+            name += "\xC3\xA9";
+            add(name);
+            const auto copy = irt::make_unique_name(ids, name);
+            expect(copy.sv().ends_with("a-2"));
+            expect(copy.sv() != std::string_view(name));
+            add(copy.sv());
+            expect(irt::make_unique_name(ids, name).sv().ends_with("a-3"));
+        });
+    };
+
     "the cells are grouped by component"_test = [] {
         irt::modeling     mod;
         irt::project      pj;

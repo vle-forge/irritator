@@ -249,6 +249,8 @@ public:
      */
     void update(application& app, const file_path_id file_id) noexcept;
 
+    file_path_id file() const noexcept { return file_id; }
+
 private:
     file_path_id file_id = undefined<file_path_id>();
 
@@ -1388,9 +1390,6 @@ public:
 
     void request_to_open(const component_id id) noexcept;
 
-    /// Force to close the opened component @c id.
-    void close(const component_id id) noexcept;
-
     /// Creates a component of this type and opens it.
     void add_component(const component_type type) noexcept;
 
@@ -1454,12 +1453,17 @@ private:
     library_list     m_list;
     small_string<64> m_filter;
 
+    static_assert(std::size(file_type_names) <= bitflags<file_type>::max_bits);
+
     /// The kinds of files shown in the tab of all the files.
     bitflags<file_type> m_kinds = bitflags<file_type>(file_type::component_file,
                                                       file_type::project_file,
                                                       file_type::txt_file,
                                                       file_type::data_file,
-                                                      file_type::dot_file);
+                                                      file_type::dot_file,
+                                                      file_type::binary_file,
+                                                      file_type::real_file,
+                                                      file_type::irb_file);
 
     /// What the user is asked to confirm the deletion of.
     struct deletion {
@@ -1467,6 +1471,13 @@ private:
         file_path_id file_id  = undefined<file_path_id>();
         bool         request  = false;
     } m_to_delete;
+
+    /// Why the file or the component of the opened menu can not be deleted.
+    /// Computed when the menu opens: it browses all the projects.
+    small_string<96> m_obstacle;
+
+    void show_delete_item(const component_access&,
+                          const library_entry&) noexcept;
 
     bool is_shown(const library_entry&       e,
                   const bitflags<file_type>& kinds) const noexcept;
@@ -1488,8 +1499,8 @@ private:
     void show_component(const component_access&, const library_entry&) noexcept;
     void show_component_menu(const component_access&,
                              const library_entry&) noexcept;
-    void show_project(const library_entry&) noexcept;
-    void show_text_file(const library_entry&) noexcept;
+    void show_project(const component_access&, const library_entry&) noexcept;
+    void show_file(const component_access&, const library_entry&) noexcept;
 };
 
 class settings_window
@@ -1800,7 +1811,8 @@ public:
     /// @return The window of the project file, undefined if it is not open.
     project_id find_project_window(const file_path_id file_id) const noexcept;
 
-    /// Opens a window with the content of the file.
+    /// Opens a window with the content of the file, or reads the file again if
+    /// it has one.
     void open_text_file(const file_path_id file_id) noexcept;
 
     /// Closes the project window at the end of the dock: the windows that ask

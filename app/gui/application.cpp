@@ -546,8 +546,22 @@ project_id application::find_project_window(
     return undefined<project_id>();
 }
 
+static small_string<64> make_viewer_title(const text_file_viewer_id id) noexcept
+{
+    return format_n<64>("file-viewer-{}", get_index(id));
+}
+
 void application::open_text_file(const file_path_id file_id) noexcept
 {
+    for (auto& viewer : file_viewers) {
+        if (viewer.file() == file_id) {
+            viewer.update(*this, file_id);
+            ImGui::SetWindowFocus(
+              make_viewer_title(file_viewers.get_id(viewer)).c_str());
+            return;
+        }
+    }
+
     if (file_viewers.can_alloc(1))
         file_viewers.alloc().update(*this, file_id);
     else
@@ -607,6 +621,21 @@ void application::open_project_window(std::unique_ptr<project> pj) noexcept
             ImGui::SetWindowFocus(ed.title.c_str());
             return;
         }
+    }
+
+    // A component can be deleted while a task reads the project.
+    const auto is_complete = mod.read(
+      [&](const auto&, const auto& ids) noexcept -> bool {
+          return std::ranges::all_of(
+            pj->tree_nodes,
+            [&](const auto& tn) noexcept { return ids.exists(tn.id); });
+      });
+
+    if (not is_complete) {
+        log(log_level::error,
+            std::string_view("project: not opened, one of its components is "
+                             "deleted"));
+        return;
     }
 
     if (not pjs.can_alloc(1)) {
@@ -836,8 +865,7 @@ void application::show_dock() noexcept
 
             ImGui::PushID(get_index(file_viewers.get_id(viewer)));
 
-            const auto title = format_n<64>(
-              "file-viewer-{}", get_index(file_viewers.get_id(viewer)));
+            const auto title = make_viewer_title(file_viewers.get_id(viewer));
 
             if (viewer->show(*this, title.c_str()) ==
                 window_status::request_close) {

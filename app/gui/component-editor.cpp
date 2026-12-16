@@ -564,12 +564,6 @@ static auto find_in_tabs(
     return undefined<component_editor::tab_id>();
 }
 
-void component_editor::close(const component_id id) noexcept
-{
-    if (auto* t = tabs.try_to_get(find_in_tabs(tabs, id)))
-        free_tab(*t);
-}
-
 void component_editor::request_to_open(const component_id id) noexcept
 {
     auto& app = container_of(this, &application::component_ed);
