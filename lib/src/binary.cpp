@@ -1265,6 +1265,52 @@ void binary_serialize(Ar& ar, model_store& store) noexcept
  *
  * * * * * * * * * */
 
+/// The bytes by pages, the null pages without their content: a program fills
+/// only a part of its memory and the player keeps hundreds of snapshots.
+template<typename Ar>
+void binary_serialize(Ar& ar, memory_bank& b) noexcept
+{
+    constexpr int page_size = 256;
+    static_assert(memory_bank::size % page_size == 0);
+
+    auto allocated = not b.bytes.empty();
+    ar(allocated);
+
+    if constexpr (Ar::is_reader) {
+        if (not ar.ok() or not allocated)
+            return;
+
+        if (not ar.can_allocate(memory_bank::size) or
+            not b.bytes.resize(memory_bank::size)) {
+            ar.fail();
+            return;
+        }
+    } else if (not allocated) {
+        return;
+    }
+
+    for (int i = 0; i != memory_bank::size and ar.ok(); i += page_size) {
+        const auto page = std::span<u8, page_size>(b.bytes.data() + i,
+                                                   page_size);
+        auto       used = false;
+
+        if constexpr (Ar::is_writer)
+            used = std::ranges::any_of(page, [](const u8 v) { return v != 0; });
+
+        ar(used);
+
+        if constexpr (Ar::is_writer) {
+            if (used)
+                ar.write_span(std::span<const u8>(page));
+        } else {
+            if (used)
+                ar.read_span(std::span<u8>(page));
+            else
+                std::ranges::fill(page, u8{ 0 });
+        }
+    }
+}
+
 template<typename Ar>
 void binary_serialize(Ar& ar, lookup_table& t) noexcept
 {
@@ -1554,6 +1600,15 @@ struct binary_access {
         if constexpr (std::is_same_v<Dynamics, hsm_wrapper>) {
             if (dyn.id != undefined<hsm_id>() and not sim.hsms.exists(dyn.id))
                 return false;
+        }
+
+        if constexpr (std::is_same_v<Dynamics, logical_memory>) {
+            if (dyn.id != undefined<memory_id>()) {
+                const auto* bank = sim.memories.try_to_get(dyn.id);
+
+                if (not bank or bank->bytes.ssize() != memory_bank::size)
+                    return false;
+            }
         }
 
         if constexpr (requires { dyn.knot; }) {
@@ -1913,7 +1968,8 @@ struct binary_access {
             }
         }
 
-        ar(sim.observers, sim.nodes, sim.output_ports, sim.dated_messages);
+        ar(sim.observers, sim.nodes, sim.output_ports, sim.dated_messages,
+           sim.memories);
         ar(sim.sum_inputs, sim.sum_ports, sim.sum_destinations);
         io(ar, sim.sched.m_heap);
         ar(sim.zero_ta_models);
@@ -2083,6 +2139,7 @@ struct binary_access {
         sim.nodes.clear();
         sim.output_ports.clear();
         sim.dated_messages.clear();
+        sim.memories.clear();
         sim.sched.clear();
         sim.zero_ta_models.clear();
         sim.message_buffer.clear();

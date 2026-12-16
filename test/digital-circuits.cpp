@@ -5,6 +5,7 @@
 // Digital circuits built from the logical models and nested components: the
 // expected results are exact, and the size of the circuits grows quickly.
 
+#include <irritator/binary-simulation.hpp>
 #include <irritator/core.hpp>
 #include <irritator/format.hpp>
 #include <irritator/io.hpp>
@@ -1571,6 +1572,75 @@ int main(int argc, const char* argv[])
 
         expect(eq(changed_at, 3.0));
         expect(eq(mem.out, irt::u8{ 1 }));
+    };
+
+    // 0xff is written at the address 0 at 1 then 0 at 3: a snapshot between
+    // these dates finds 0xff again after the second write, a dump too.
+    "memory-content-follows-the-snapshots-and-the-dumps"_test = [] {
+        using irt::logical_memory;
+
+        irt::simulation sim;
+        auto&           mem = sim.alloc<logical_memory>();
+
+        const auto drive = [&](const int port, const irt::real value,
+                               const irt::real date) {
+            auto& cst = sim.alloc<irt::constant>();
+            sim.parameters[sim.get_id(cst)].set_constant(value, date);
+            expect(!!sim.connect_dynamics(cst, 0, mem, port));
+        };
+
+        drive(logical_memory::port_we, 1, 0.5);
+        for (int i = 0; i != 8; ++i) {
+            drive(logical_memory::port_d + i, 1, 0.5);
+            drive(logical_memory::port_d + i, 0, 2.5);
+        }
+        drive(logical_memory::port_clk, 1, 1);
+        drive(logical_memory::port_clk, 0, 2);
+        drive(logical_memory::port_clk, 1, 3);
+
+        const auto run_until = [](irt::simulation& s, const irt::time date) {
+            while (s.next_time() <= date and not s.current_time_expired())
+                expect(fatal(s.run().has_value()));
+        };
+
+        const auto byte = [](const irt::simulation& s) {
+            expect(fatal(eq(s.memories.ssize(), 1)));
+            return static_cast<int>(s.memories.begin()->bytes[0]);
+        };
+
+        sim.limits.set_bound(0_t, 10_t);
+        expect(fatal(sim.initialize().has_value()));
+        sim.memories.begin()->bytes[irt::memory_bank::size - 1] = 42;
+
+        run_until(sim, 1.5_t);
+        expect(eq(byte(sim), 0xff));
+
+        irt::binary_writer snapshot;
+        irt::binary_writer dump;
+        expect(fatal(irt::write_snapshot(snapshot, sim).has_value()));
+        expect(fatal(irt::write_simulation(dump, sim).has_value()));
+
+        // Two pages are not null.
+        expect(lt(snapshot.bytes().size(), 1u << 15));
+
+        run_until(sim, 4_t);
+        expect(eq(byte(sim), 0));
+
+        irt::binary_reader r1(snapshot.bytes());
+        expect(fatal(irt::read_snapshot(r1, sim).has_value()));
+        expect(eq(byte(sim), 0xff));
+        run_until(sim, 4_t);
+        expect(eq(byte(sim), 0));
+
+        irt::simulation    copy;
+        irt::binary_reader r2(dump.bytes());
+        expect(fatal(irt::read_simulation(r2, copy).has_value()));
+        expect(eq(byte(copy), 0xff));
+        expect(eq(static_cast<int>(
+                    copy.memories.begin()->bytes[irt::memory_bank::size - 1]),
+                  42));
+        run_until(copy, 4_t);
+        expect(eq(byte(copy), 0));
     };
 
     "memory-frees-its-bytes-with-its-model"_test = [] {
