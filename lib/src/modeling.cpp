@@ -1102,7 +1102,8 @@ bool component_access::can_alloc_component(int count) noexcept
     return (ids.can_alloc(count) or ids.grow<3, 2>()) and
            components.resize(ids.capacity()) and
            component_colors.resize(ids.capacity()) and
-           component_file_paths.resize(ids.capacity());
+           component_file_paths.resize(ids.capacity()) and
+           component_descriptions.resize(ids.capacity());
 }
 
 bool component_access::can_alloc_grid_component(int count) noexcept

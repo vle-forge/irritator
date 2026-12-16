@@ -5746,6 +5746,24 @@ int main()
         expect(eq(unreadable_dependency, 1));
     };
 
+    "modeling: the descriptions grow with the components"_test = [] {
+        irt::modeling mod;
+
+        mod.write([](auto&, auto& ids) {
+            const auto count = 2 * ids.ids.capacity();
+            auto       last  = irt::undefined<irt::component_id>();
+
+            for (auto i = 0u; i < count; ++i) {
+                last = ids.alloc_component();
+                expect(fatal(irt::is_defined(last)));
+            }
+
+            expect(ge(ids.component_descriptions.size(), count));
+            ids.component_descriptions[last] = "last";
+            expect(ids.component_descriptions[last].sv() == "last");
+        });
+    };
+
     "modeling: the user of a component is found"_test = [] {
         irt::modeling mod;
 
