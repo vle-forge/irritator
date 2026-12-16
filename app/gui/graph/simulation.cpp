@@ -16,6 +16,7 @@
 
 #include "application.hpp"
 #include "internal.hpp"
+#include "observer-widgets.hpp"
 
 namespace irt {
 
@@ -27,7 +28,7 @@ bool show_local_observers(application&            app,
                           const graph_component& /*cgraph*/) noexcept
 {
     auto       to_del      = std::optional<graph_observer_id>();
-    auto       is_modified = 0;
+    auto       is_modified = false;
     const auto can_alloc =
       ed.pj.graph_observers.can_alloc(1) or ed.pj.graph_observers.grow<3, 2>(8);
 
@@ -53,34 +54,13 @@ bool show_local_observers(application&            app,
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
 
-            ImGui::PushItemWidth(-1.0f);
-            if (ImGui::InputFilteredString("##name", graph.name))
-                ++is_modified;
-            ImGui::PopItemWidth();
+            is_modified = show_observer_name(graph) or is_modified;
 
             ImGui::TableNextColumn();
-            if (ImGui::Checkbox("##auto-scale", &graph.auto_scale))
-                is_modified = true;
-            ImGui::SetItemTooltip("Automatic scale");
-            ImGui::SameLine();
-            ImGui::PushItemWidth(-1);
-            if (graph.auto_scale) {
-                const auto [min, max] = graph.color_range();
-                ImGui::TextFormat("{:.6g} .. {:.6g}", min, max);
-            } else {
-                if (ImGui::DragFloatRange2("##scale", &graph.scale_min,
-                                           &graph.scale_max, 0.01f))
-                    is_modified = true;
-            }
-            ImGui::PopItemWidth();
+            is_modified = show_observer_scale(graph) or is_modified;
+
             ImGui::TableNextColumn();
-            if (ImPlot::ColormapButton(ImPlot::GetColormapName(graph.color_map),
-                                       ImVec2(225, 0),
-                                       graph.color_map)) {
-                graph.color_map = (graph.color_map + 1) %
-                                  ImPlot::GetColormapCount();
-                is_modified = true;
-            }
+            is_modified = show_observer_colormap(graph) or is_modified;
 
             ImGui::TableNextColumn();
             if (ImGui::Checkbox("##hide-unobserved", &graph.hide_unobserved))
@@ -88,10 +68,7 @@ bool show_local_observers(application&            app,
             ImGui::SetItemTooltip("Hide the nodes without observer");
 
             ImGui::TableNextColumn();
-            ImGui::PushItemWidth(-1);
-            if (ImGui::DragFraction("##timestep", &graph.timestep))
-                is_modified = true;
-            ImGui::PopItemWidth();
+            show_observer_timestep(graph);
 
             ImGui::TableNextColumn();
             const auto previous = observation_name(ids, ed.pj, graph.compo_id,
@@ -107,40 +84,15 @@ bool show_local_observers(application&            app,
                                                     graph.tn_id, graph.mdl_id));
                 is_modified = true;
 
-                if (auto* mdl = ed.pj.sim.models.try_to_get(graph.mdl_id)) {
-                    graph.auto_scale = mdl->type != dynamics_type::hsm_wrapper;
-
-                    if (mdl->type == dynamics_type::hsm_wrapper) {
-                        const auto& hw = get_dyn<hsm_wrapper>(*mdl);
-                        if (auto* hsm = ed.pj.sim.hsms.try_to_get(hw.id)) {
-                            graph.scale_min = 0.f;
-                            graph.scale_max =
-                              static_cast<float>(hsm->compute_max_state_used());
-                        } else {
-                            graph.scale_min = 0.f;
-                            graph.scale_max = 255.f;
-                        }
-                    }
-
-                    if (not ed.add_visualisation_editor(
-                          ed.pj.tree_nodes.get_id(tn),
-                          ed.pj.graph_observers.get_id(graph))) {
-                        log(log_level::error, [](auto& msg) {
-                            msg = "project: too many graph editor opened. "
-                                  "Close some before to open a new one.";
-                        });
-                    }
-                }
+                init_observer_scale(ed.pj, graph);
             }
 
-            if (auto* mdl = ed.pj.sim.models.try_to_get(graph.mdl_id); mdl) {
-                ImGui::SameLine();
-                ImGui::TextUnformatted(dynamics_type_names[ordinal(mdl->type)]);
-            }
+            ImGui::SameLine();
+            show_model_type(ed.pj, graph.mdl_id);
 
             ImGui::TableNextColumn();
 
-            if (ImGui::Button("del"))
+            if (show_observer_delete(ed))
                 to_del = id;
 
             ImGui::PopID();
@@ -149,7 +101,11 @@ bool show_local_observers(application&            app,
         ImGui::EndTable();
     }
 
-    if (can_alloc and ImGui::Button("+##graph")) {
+    ImGui::BeginDisabled(ed.is_running());
+    const auto add = can_alloc and ImGui::Button("+##graph");
+    ImGui::EndDisabled();
+
+    if (add) {
         auto&      graph    = ed.pj.alloc_graph_observer();
         const auto graph_id = ed.pj.graph_observers.get_id(graph);
 
@@ -160,21 +116,11 @@ bool show_local_observers(application&            app,
         tn.graph_observer_ids.emplace_back(graph_id);
 
         is_modified = true;
-
-        ++is_modified;
     }
 
     if (to_del.has_value()) {
         is_modified = true;
         ed.pj.graph_observers.free(*to_del);
-
-        for_each_cond(ed.visualisation_eds, [&](const auto v) noexcept {
-            if (v.graph_obs_id == *to_del) {
-                ed.graph_eds.free(v.graph_ed_id);
-                return true;
-            }
-            return false;
-        });
     }
 
     return is_modified;

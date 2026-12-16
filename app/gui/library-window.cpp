@@ -68,7 +68,7 @@ static small_string<96> deletion_obstacle(const application&      app,
     for (const auto& ed : app.pjs)
         for (const auto& tn : ed.pj.tree_nodes)
             if (tn.id == id)
-                return format_n<96>("used by the project {}", ed.title.sv());
+                return format_n<96>("used by the project {}", ed.pj.name.sv());
 
     return {};
 }
@@ -203,7 +203,7 @@ void library_window::show_project(const library_entry& e) noexcept
     if (ImGui::BeginPopupContextItem()) {
         if (is_open) {
             if (ImGui::MenuItem("Close project"))
-                app.request_close_project_window(pj_id);
+                app.pjs.get(pj_id).request_close(app);
         } else if (ImGui::MenuItem("Open project")) {
             open();
         }
@@ -281,10 +281,9 @@ void library_window::show_not_saved(const file_access&         fs,
             show_entry(ids, e);
 
     if (kinds[file_type::project_file]) {
-        for (const auto& ed : app.pjs) {
+        for (auto& ed : app.pjs) {
             if (fs.file_paths.try_to_get(ed.pj.project_file) or
-                not matches(component_entry{ .name = ed.pj.name },
-                            m_filter.sv()))
+                not contains_nocase(ed.pj.name.sv(), m_filter.sv()))
                 continue;
 
             const auto pj_id = app.pjs.get_id(ed);
@@ -296,7 +295,7 @@ void library_window::show_not_saved(const file_access&         fs,
 
             if (ImGui::BeginPopupContextItem()) {
                 if (ImGui::MenuItem("Close project"))
-                    app.request_close_project_window(pj_id);
+                    ed.request_close(app);
 
                 ImGui::EndPopup();
             }

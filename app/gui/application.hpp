@@ -1229,7 +1229,10 @@ public:
 
     ~project_editor() noexcept;
 
-    void set_title_name(const std::string_view name) noexcept;
+    /// The titles show the name and a star if the project is not saved. Their
+    /// identifiers come from @a id: two projects can have the same name, and a
+    /// window keeps its place when its project is renamed.
+    void update_titles(const project_id id) noexcept;
 
     /** Display the project window in a @c ImGui::Begin/End window.
      *
@@ -1244,23 +1247,32 @@ public:
      * ImGui::BeginTabBar/End widget. */
     void show_settings_and_hierarchy(application& app) noexcept;
 
-    void display_subwindows(application& app) noexcept;
     void show_observations_window_content(application& app) noexcept;
-    void close_subwindows(application& app) noexcept;
 
-    void finish_simulation(application& app) noexcept;
+    /// Writes the project file in a task.
+    /// @return false if a save is in progress.
+    bool save(application& app) noexcept;
+
+    /// Closes the window, or first asks the user if the project is modified.
+    void request_close(application& app) noexcept;
+
+    /// Call it outside of any window, even if the one of the project is hidden.
+    void show_close_modal(application& app) noexcept;
+
+    /// True if a change made by the user since the last save is stored in the
+    /// project file. It does not store the sources, the time steps of the
+    /// observers nor the observation directory.
+    bool modified = false;
+
+    /// True if the player runs or if its task works: the observers must stay
+    /// as they are.
+    bool is_running() const noexcept;
 
     /// True if the user can edit the simulation: the edits go through the
     /// commands of @c sim_player, applied between two steps.
     bool can_edit() const noexcept;
 
-    enum class raw_data_type : u8 { none, graph, binary, text };
-
-    raw_data_type save_simulation_raw_data = raw_data_type::none;
-
     bool is_dock_init = false;
-
-    real simulation_display_current = 0;
 
     std::chrono::milliseconds one_simulation_time_duration{ 1000 };
 
@@ -1274,7 +1286,7 @@ public:
     /// The observations of the selected component in their own window: they
     /// stay visible while the simulation is edited in the other tabs.
     bool             show_observations_window = false;
-    small_string<80> observations_title;
+    small_string<96> observations_title;
 
     project pj;
 
@@ -1320,6 +1332,21 @@ public:
 
     small_string<64> title;
 
+    enum class close_status : u8 {
+        none,
+        ask,       ///< Opens the modal at the next frame.
+        after_save ///< Closes if the save succeeds.
+    };
+
+    close_status close_state = close_status::none;
+
+    /// The user chooses a new observation directory.
+    bool choose_observation_dir = false;
+
+    /// Rebuilt at each frame, kept to reuse their memory.
+    vector<int>   observable_rows;
+    vector<float> parameter_heights;
+
     std::atomic_flag save_in_progress;
     file_selector    file_select;
 
@@ -1330,6 +1357,12 @@ public:
     name_str           observation_dir_name;
     registred_path_id  new_observation_dir = undefined<registred_path_id>();
 };
+
+inline bool project_editor::is_running() const noexcept
+{
+    return sim_player.current != player_controller::mode::paused or
+           sim_player.busy.test(std::memory_order_acquire);
+}
 
 inline bool project_editor::can_edit() const noexcept
 {

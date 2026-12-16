@@ -14,6 +14,7 @@
 #include "application.hpp"
 #include "editor.hpp"
 #include "internal.hpp"
+#include "observer-widgets.hpp"
 
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -29,7 +30,7 @@ project_editor::project_editor(const modeling&        mod,
   , graph_eds{ 16 }
   , visualisation_eds{ 64, reserve_tag }
 {
-    set_title_name(default_name);
+    pj.name = default_name;
 
     if (const auto ret = pj.simulation_init(mod); ret.has_error()) {
         log(log_level::error, [&](auto& m) {
@@ -40,11 +41,14 @@ project_editor::project_editor(const modeling&        mod,
     }
 }
 
-void project_editor::set_title_name(const std::string_view name) noexcept
+void project_editor::update_titles(const project_id id) noexcept
 {
-    format(title, "{}##project", name);
-    format(observations_title, "Observations - {}##project-observations", name);
-    pj.name = name;
+    const auto* mark = modified ? " *" : "";
+    const auto  idx  = get_index(id);
+
+    format(title, "{}{}###project-{}", pj.name.sv(), mark, idx);
+    format(observations_title, "Observations - {}###project-observations-{}",
+           pj.name.sv(), idx);
 }
 
 project_editor::~project_editor() noexcept
@@ -139,18 +143,6 @@ static auto get_or_add_variable_observer(project&             pj,
     return pj.variable_observers.try_to_get(pj.variable_observers.get_id(v));
 }
 
-static bool is_observable_child(const component_access& ids,
-                                const tree_node&        tn,
-                                const std::string_view  uid) noexcept
-{
-    const auto& compo    = ids.components[tn.id];
-    const auto& gen      = ids.generic_components.get(compo.id.generic_id);
-    const auto  child_id = gen.find_child(uid);
-
-    return is_defined(child_id) and
-           gen.children.get(child_id).flags[child_flags::observable];
-}
-
 /// Draws the 4 cells of the observable model @a mdl_id.
 /// @return The number of changes of the observation.
 static int show_local_simulation_plot_observers_line(
@@ -175,7 +167,7 @@ static int show_local_simulation_plot_observers_line(
         }
     }
 
-    ImGui::BeginDisabled(ed.pj.is_task_running());
+    ImGui::BeginDisabled(ed.is_running());
     if (ImGui::Checkbox("##enable", &enable)) {
         if (enable) {
             if (auto* vobs = get_or_add_variable_observer(ed.pj, vobs_id)) {
@@ -226,8 +218,7 @@ static int show_local_simulation_plot_observers_line(
     }
 
     ImGui::TableNextColumn();
-    const auto dynamics_type = ed.pj.sim.models.get(mdl_id).type;
-    ImGui::TextUnformatted(dynamics_type_names[ordinal(dynamics_type)]);
+    show_model_type(ed.pj, mdl_id);
     ImGui::TableNextColumn();
 
     if (enable) {
@@ -280,43 +271,49 @@ static bool show_local_simulation_plot_observers_table(
 {
     debug::ensure(!component_is_grid_or_graph(ids, tn));
 
-    auto is_modified = 0;
+    if (not ImGui::CollapsingHeader("Plot observers",
+                                    ImGuiTreeNodeFlags_DefaultOpen))
+        return false;
 
-    if (ImGui::CollapsingHeader("Plot observers",
-                                ImGuiTreeNodeFlags_DefaultOpen)) {
-        if (ImGui::BeginTable("Observation table", 4)) {
-            ImGui::TableSetupColumn("enable");
-            ImGui::TableSetupColumn("name");
-            ImGui::TableSetupColumn("model type");
-            ImGui::TableSetupColumn("plot name");
-            ImGui::TableHeadersRow();
+    // The model may be removed by the user during the simulation.
+    const auto& targets = tn.unique_id_to_model_id.data;
+    auto&       rows    = ed.observable_rows;
 
-            for (sz i = 0, e = tn.unique_id_to_model_id.data.size(); i < e;
-                 ++i) {
-                if (not is_observable_child(
-                      ids, tn, tn.unique_id_to_model_id.data[i].id.sv()))
-                    continue;
+    rows.clear();
+    for (auto i = 0; i < targets.ssize(); ++i)
+        if (targets[i].value.observable and
+            ed.pj.sim.models.exists(targets[i].value.mdl_id))
+            rows.push_back(i);
+
+    auto changes = 0;
+
+    if (ImGui::BeginTable("Observation table", 4)) {
+        ImGui::TableSetupColumn("enable");
+        ImGui::TableSetupColumn("name");
+        ImGui::TableSetupColumn("model type");
+        ImGui::TableSetupColumn("plot name");
+        ImGui::TableHeadersRow();
+
+        ImGuiListClipper clipper;
+        clipper.Begin(rows.ssize());
+        while (clipper.Step()) {
+            for (auto i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i) {
+                const auto& target = targets[rows[i]];
 
                 ImGui::TableNextRow();
                 ImGui::TableNextColumn();
 
-                const auto mdl_id = tn.unique_id_to_model_id.data[i]
-                                      .value.mdl_id;
-                const auto uid    = tn.unique_id_to_model_id.data[i].id.sv();
-
-                debug::ensure(ed.pj.sim.models.try_to_get(mdl_id));
-
-                ImGui::PushID(static_cast<int>(i));
-                is_modified += show_local_simulation_plot_observers_line(
-                  ed, ids, tn, mdl_id, uid);
+                ImGui::PushID(rows[i]);
+                changes += show_local_simulation_plot_observers_line(
+                  ed, ids, tn, target.value.mdl_id, target.id.sv());
                 ImGui::PopID();
             }
-
-            ImGui::EndTable();
         }
+
+        ImGui::EndTable();
     }
 
-    return is_modified > 0;
+    return changes > 0;
 }
 
 static memory_observer* find_memory_observer(project&           pj,
@@ -355,7 +352,7 @@ static bool show_local_simulation_memory_observers(project_editor& ed,
         auto* mem    = find_memory_observer(ed.pj, tn_id, mdl_id);
         auto  enable = mem != nullptr;
 
-        ImGui::BeginDisabled(ed.pj.is_task_running());
+        ImGui::BeginDisabled(ed.is_running());
         if (ImGui::Checkbox(tn.unique_id_to_model_id.data[i].id.c_str(),
                             &enable)) {
             if (enable and (ed.pj.memory_observers.can_alloc() or
@@ -383,61 +380,93 @@ static void apply_parameter(project_editor&           ed,
     ed.sim_player.parameters_changed = true;
 }
 
-static bool show_local_simulation_settings(application&    app,
-                                           project_editor& ed,
-                                           tree_node&      tn) noexcept
+/// The parameters of the component @a selected, or of all the project without
+/// selection.
+static bool show_parameters(application&     app,
+                            project_editor&  ed,
+                            const tree_node* selected) noexcept
 {
-    int is_modified = 0;
+    constexpr auto tflags = ImGuiTableFlags_SizingStretchProp;
+    constexpr auto fflags = ImGuiTableColumnFlags_WidthFixed;
+    constexpr auto sflags = ImGuiTableColumnFlags_WidthStretch;
 
-    if (ImGui::CollapsingHeader("Parameters", ImGuiTreeNodeFlags_DefaultOpen)) {
-        if (ImGui::BeginChild("project-local-parameters")) {
-            constexpr auto tflags = ImGuiTableFlags_SizingStretchProp;
-            constexpr auto fflags = ImGuiTableColumnFlags_WidthFixed;
-            constexpr auto sflags = ImGuiTableColumnFlags_WidthStretch;
+    auto  changed = false;
+    auto& heights = ed.parameter_heights;
 
-            if (ImGui::BeginTable("Parameter table", 3, tflags)) {
-                ImGui::TableSetupColumn("name", fflags, 100.f);
-                ImGui::TableSetupColumn("model type", fflags, 120.f);
-                ImGui::TableSetupColumn("parameter", sflags);
-                ImGui::TableHeadersRow();
+    if (ImGui::BeginChild("project-parameters") and
+        ImGui::BeginTable("Parameter table", selected ? 3 : 4, tflags)) {
+        if (not selected)
+            ImGui::TableSetupColumn("uid", fflags, 100.f);
+        ImGui::TableSetupColumn("name", fflags, 100.f);
+        ImGui::TableSetupColumn("model type", fflags, 120.f);
+        ImGui::TableSetupColumn("parameters", sflags);
+        ImGui::TableHeadersRow();
 
-                for (const auto& elem : tn.parameters_ids.data) {
-                    const auto mdl_id = ed.pj.parameters.get<model_id>(
-                      elem.value);
-                    const auto& mdl = ed.pj.sim.models.get(mdl_id);
+        auto row = 0;
 
-                    debug::ensure(ed.pj.parameters.get<name_str>(elem.value) ==
-                                  elem.id);
+        const auto show_row = [&](const global_parameter_id id) noexcept {
+            const auto* mdl = ed.pj.sim.models.try_to_get(
+              ed.pj.parameters.get<model_id>(id));
+            const auto* tn = ed.pj.tree_nodes.try_to_get(
+              ed.pj.parameters.get<tree_node_id>(id));
+            if (not mdl or not tn)
+                return;
 
-                    ImGui::PushID(get_index(elem.value));
+            if (row >= heights.ssize())
+                heights.push_back(0.f);
+            auto& height = heights[row++];
 
-                    ImGui::TableNextRow();
-                    ImGui::TableNextColumn();
-                    ImGui::TextUnformatted(elem.id.c_str());
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
 
-                    ImGui::TableNextColumn();
-                    ImGui::TextUnformatted(
-                      dynamics_type_names[ordinal(mdl.type)]);
-
-                    ImGui::TableNextColumn();
-                    if (show_parameter_editor(
-                          app, ed.pj.sim.srcs, mdl.type,
-                          ed.pj.parameters.get<parameter>(elem.value))) {
-                        apply_parameter(ed, elem.value);
-                        ++is_modified;
-                    }
-
-                    ImGui::PopID();
-                }
-
-                ImGui::EndTable();
+            // The heights of the rows differ, a ImGuiListClipper can not skip
+            // them: a hidden row keeps the height of its last display.
+            if (height > 0.f and
+                not ImGui::IsRectVisible(ImVec2(1.f, height))) {
+                ImGui::Dummy(ImVec2(0.f, height));
+                return;
             }
+
+            ImGui::PushID(get_index(id));
+
+            if (not selected) {
+                ImGui::TextUnformatted(tn->unique_id.c_str());
+                ImGui::TableNextColumn();
+            }
+
+            ImGui::TextUnformatted(ed.pj.parameters.get<name_str>(id).c_str());
+            ImGui::TableNextColumn();
+            ImGui::TextUnformatted(dynamics_type_names[ordinal(mdl->type)]);
+            ImGui::TableNextColumn();
+
+            ImGui::BeginGroup();
+            if (show_parameter_editor(app, ed.pj.sim.srcs, mdl->type,
+                                      ed.pj.parameters.get<parameter>(id))) {
+                apply_parameter(ed, id);
+                changed = true;
+            }
+            ImGui::EndGroup();
+            height = std::max(ImGui::GetItemRectSize().y,
+                              ImGui::GetTextLineHeight());
+
+            ImGui::PopID();
+        };
+
+        if (selected) {
+            for (const auto& elem : selected->parameters_ids.data)
+                if (ed.pj.parameters.exists(elem.value))
+                    show_row(elem.value);
+        } else {
+            for (const auto id : ed.pj.parameters)
+                show_row(id);
         }
 
-        ImGui::EndChild();
+        ImGui::EndTable();
     }
 
-    return is_modified > 0;
+    ImGui::EndChild();
+
+    return changed;
 }
 
 static bool show_local_simulation_specific_observers(application&    app,
@@ -480,45 +509,7 @@ static bool show_local_simulation_specific_observers(application&    app,
     });
 }
 
-static void show_local_variables_plot(application&       app,
-                                      project_editor&    ed,
-                                      variable_observer& v_obs,
-                                      tree_node_id       tn_id) noexcept
-{
-    for (const auto id : v_obs.subs) {
-        const auto obs_id = v_obs.subs.template get<observer_id>(id);
-        auto*      obs    = ed.pj.sim.observers.try_to_get(obs_id);
-
-        if (not obs)
-            continue;
-
-        const auto tn = v_obs.subs.template get<tree_node_id>(id);
-        if (tn_id != tn)
-            continue;
-
-        const auto  opts = v_obs.subs.template get<plot_type_options>(id);
-        const auto& name = v_obs.subs.template get<name_str>(id);
-
-        app.plot_obs.show_plot_line(ed.sim_player.curves.get(obs_id), opts,
-                                    name.c_str());
-    }
-}
-
-// @TODO merge the three next functions with a template on
-// template<typename DataArray>
-// static bool
-// show_simulation_main_observations(application& app, DataArray& d)
-// noexcept {...}
-
-static void show_model_type(const project& pj, const model_id mdl_id) noexcept
-{
-    if (const auto* mdl = pj.sim.models.try_to_get(mdl_id))
-        ImGui::TextUnformatted(dynamics_type_names[ordinal(mdl->type)]);
-    else
-        ImGui::TextUnformatted("-");
-}
-
-static bool show_simulation_table_memory_observers(project_editor& ed) noexcept
+static bool show_memory_observers(project_editor& ed) noexcept
 {
     auto to_delete   = undefined<memory_observer_id>();
     bool is_modified = false;
@@ -543,7 +534,7 @@ static bool show_simulation_table_memory_observers(project_editor& ed) noexcept
             ImGui::PopItemWidth();
 
             // The size of the area is checked when the simulation starts.
-            ImGui::BeginDisabled(ed.pj.is_task_running());
+            ImGui::BeginDisabled(ed.is_running());
             ImGui::TableNextColumn();
             ImGui::PushItemWidth(-1.0f);
             if (ImGui::InputScalar("##address", ImGuiDataType_U16, &mem.address,
@@ -579,7 +570,7 @@ static bool show_simulation_table_memory_observers(project_editor& ed) noexcept
             }
 
             ImGui::TableNextColumn();
-            ImGui::BeginDisabled(ed.pj.is_task_running());
+            ImGui::BeginDisabled(ed.is_running());
             if (ImGui::Button("del"))
                 to_delete = ed.pj.memory_observers.get_id(mem);
             ImGui::EndDisabled();
@@ -598,11 +589,10 @@ static bool show_simulation_table_memory_observers(project_editor& ed) noexcept
     return is_modified;
 }
 
-static bool show_simulation_table_grid_observers(application& /*app*/,
-                                                 project_editor& ed) noexcept
+static bool show_grid_observers(project_editor& ed) noexcept
 {
-    auto to_delete   = undefined<grid_observer_id>();
-    bool is_modified = false;
+    auto to_delete = undefined<grid_observer_id>();
+    auto changed   = false;
 
     if (ImGui::BeginTable("Grid observers", 6)) {
         ImGui::TableSetupColumn("name");
@@ -614,53 +604,23 @@ static bool show_simulation_table_grid_observers(application& /*app*/,
         ImGui::TableHeadersRow();
 
         for (auto& grid : ed.pj.grid_observers) {
-            ImGui::PushID(get_index(ed.pj.grid_observers.get_id(grid)));
+            const auto id = ed.pj.grid_observers.get_id(grid);
+            ImGui::PushID(get_index(id));
 
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
-
-            ImGui::PushItemWidth(-1.0f);
-            if (ImGui::InputFilteredString("##name", grid.name))
-                is_modified = true;
-            ImGui::PopItemWidth();
-
+            changed = show_observer_name(grid) or changed;
             ImGui::TableNextColumn();
             show_model_type(ed.pj, grid.mdl_id);
-
             ImGui::TableNextColumn();
-            if (ImGui::Checkbox("##auto-scale", &grid.auto_scale))
-                is_modified = true;
-            ImGui::SetItemTooltip("Automatic scale");
-            ImGui::SameLine();
-            ImGui::PushItemWidth(-1);
-            if (grid.auto_scale) {
-                const auto [min, max] = grid.color_range();
-                ImGui::TextFormat("{:.6g} .. {:.6g}", min, max);
-            } else {
-                if (ImGui::DragFloatRange2("##scale", &grid.scale_min,
-                                           &grid.scale_max, 0.01f))
-                    is_modified = true;
-            }
-            ImGui::PopItemWidth();
+            changed = show_observer_scale(grid) or changed;
             ImGui::TableNextColumn();
-            if (ImPlot::ColormapButton(ImPlot::GetColormapName(grid.color_map),
-                                       ImVec2(225, 0), grid.color_map)) {
-                grid.color_map = (grid.color_map + 1) %
-                                 ImPlot::GetColormapCount();
-                is_modified = true;
-            }
-
+            changed = show_observer_colormap(grid) or changed;
             ImGui::TableNextColumn();
-            ImGui::PushItemWidth(-1);
-            if (ImGui::DragFraction("##timestep", &grid.timestep))
-                is_modified = true;
-            ImGui::PopItemWidth();
-
+            show_observer_timestep(grid);
             ImGui::TableNextColumn();
-            ImGui::BeginDisabled(ed.pj.is_task_running());
-            if (ImGui::Button("del"))
-                to_delete = ed.pj.grid_observers.get_id(grid);
-            ImGui::EndDisabled();
+            if (show_observer_delete(ed))
+                to_delete = id;
 
             ImGui::PopID();
         }
@@ -670,17 +630,16 @@ static bool show_simulation_table_grid_observers(application& /*app*/,
 
     if (is_defined(to_delete)) {
         ed.pj.grid_observers.free(to_delete);
-        is_modified = true;
+        changed = true;
     }
 
-    return is_modified;
+    return changed;
 }
 
-static bool show_simulation_table_graph_observers(application& /*app*/,
-                                                  project_editor& ed) noexcept
+static bool show_graph_observers(project_editor& ed) noexcept
 {
-    auto to_delete   = undefined<graph_observer_id>();
-    bool is_modified = false;
+    auto to_delete = undefined<graph_observer_id>();
+    auto changed   = false;
 
     if (ImGui::BeginTable("Graph observers", 4)) {
         ImGui::TableSetupColumn("name");
@@ -689,60 +648,39 @@ static bool show_simulation_table_graph_observers(application& /*app*/,
         ImGui::TableSetupColumn("delete");
         ImGui::TableHeadersRow();
 
-        for_each_data(ed.pj.graph_observers, [&](auto& graph) noexcept {
-            ImGui::PushID(get_index(ed.pj.graph_observers.get_id(graph)));
+        for (auto& graph : ed.pj.graph_observers) {
+            const auto id = ed.pj.graph_observers.get_id(graph);
+            ImGui::PushID(get_index(id));
 
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
-
-            ImGui::PushItemWidth(-1.0f);
-            if (ImGui::InputFilteredString("##name", graph.name))
-                is_modified = true;
-            ImGui::PopItemWidth();
-
+            changed = show_observer_name(graph) or changed;
             ImGui::TableNextColumn();
-
             show_model_type(ed.pj, graph.mdl_id);
-
             ImGui::TableNextColumn();
-            ImGui::PushItemWidth(-1);
-            if (ImGui::DragFraction("##timestep", &graph.timestep))
-                is_modified = true;
-            ImGui::PopItemWidth();
-
+            show_observer_timestep(graph);
             ImGui::TableNextColumn();
-            ImGui::BeginDisabled(ed.pj.is_task_running());
-            if (ImGui::Button("del"))
-                to_delete = ed.pj.graph_observers.get_id(graph);
-            ImGui::EndDisabled();
+            if (show_observer_delete(ed))
+                to_delete = id;
 
             ImGui::PopID();
-        });
+        }
 
         ImGui::EndTable();
     }
 
     if (is_defined(to_delete)) {
         ed.pj.graph_observers.free(to_delete);
-        is_modified = true;
+        changed = true;
     }
 
-    return is_modified;
+    return changed;
 }
 
-static bool show_simulation_table_variable_observers(
-  application& /*app*/,
-  project_editor& ed) noexcept
+static bool show_variable_observers(project_editor& ed) noexcept
 {
-    auto       to_delete   = undefined<variable_observer_id>();
-    auto       is_modified = false;
-    const auto can_alloc   = ed.pj.variable_observers.can_alloc(1) or
-                           ed.pj.variable_observers.grow<3, 2>();
-
-    if (not can_alloc)
-        ImGui::TextFormatDisabled(
-          "Can not allocate more multi-plot observers (max reached: {})",
-          ed.pj.variable_observers.capacity());
+    auto to_delete = undefined<variable_observer_id>();
+    auto changed   = false;
 
     if (not ed.pj.variable_observers.empty() and
         ImGui::BeginTable("Plot observers", 4)) {
@@ -752,115 +690,46 @@ static bool show_simulation_table_variable_observers(
         ImGui::TableSetupColumn("delete");
         ImGui::TableHeadersRow();
 
-        for_each_data(ed.pj.variable_observers, [&](auto& variable) noexcept {
-            ImGui::PushID(get_index(ed.pj.variable_observers.get_id(variable)));
+        for (auto& variable : ed.pj.variable_observers) {
+            const auto id = ed.pj.variable_observers.get_id(variable);
+            ImGui::PushID(get_index(id));
 
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
-
-            ImGui::PushItemWidth(-1.0f);
-            if (ImGui::InputFilteredString("##name", variable.name))
-                is_modified = true;
-            ImGui::PopItemWidth();
-
+            changed = show_observer_name(variable) or changed;
             ImGui::TableNextColumn();
-
             ImGui::TextFormat("{}", variable.size());
-
-
             ImGui::TableNextColumn();
-            ImGui::PushItemWidth(-1);
-            if (ImGui::DragFraction("##frac", &variable.timestep))
-                is_modified = true;
-            ImGui::PopItemWidth();
-
+            show_observer_timestep(variable);
             ImGui::TableNextColumn();
-            ImGui::BeginDisabled(ed.pj.is_task_running());
-            if (ImGui::Button("del"))
-                to_delete = ed.pj.variable_observers.get_id(variable);
-            ImGui::EndDisabled();
+            if (show_observer_delete(ed))
+                to_delete = id;
 
             ImGui::PopID();
-        });
+        }
 
         ImGui::EndTable();
     }
 
-    if (can_alloc) {
-        if (ImGui::Button("new plot")) {
-            auto& o = ed.pj.alloc_variable_observer();
-            o.clear();
-            is_modified = true;
+    ImGui::BeginDisabled(ed.is_running());
+    if (ImGui::Button("new plot")) {
+        if (ed.pj.variable_observers.can_alloc(1) or
+            ed.pj.variable_observers.grow<3, 2>()) {
+            ed.pj.alloc_variable_observer().clear();
+            changed = true;
+        } else {
+            log(log_level::error,
+                std::string_view("project: not enough memory for a new plot"));
         }
     }
+    ImGui::EndDisabled();
 
     if (is_defined(to_delete)) {
         ed.pj.variable_observers.free(to_delete);
-        is_modified = true;
+        changed = true;
     }
 
-    return is_modified;
-}
-
-static bool show_project_parameters(application&    app,
-                                    project_editor& ed) noexcept
-{
-    constexpr auto tflags = ImGuiTableFlags_SizingStretchProp;
-    constexpr auto fflags = ImGuiTableColumnFlags_WidthFixed;
-    constexpr auto sflags = ImGuiTableColumnFlags_WidthStretch;
-    auto           up     = 0;
-
-    if (ImGui::BeginChild("project-parameters")) {
-        if (ImGui::BeginTable("Parameter table", 4, tflags)) {
-            ImGui::TableSetupColumn("uid", fflags, 100.f);
-            ImGui::TableSetupColumn("name", fflags, 100.f);
-            ImGui::TableSetupColumn("model type", fflags, 120.f);
-            ImGui::TableSetupColumn("parameters", sflags);
-            ImGui::TableHeadersRow();
-
-            const auto& names   = ed.pj.parameters.get<name_str>();
-            const auto& tn_ids  = ed.pj.parameters.get<tree_node_id>();
-            const auto& mdl_ids = ed.pj.parameters.get<model_id>();
-            auto&       params  = ed.pj.parameters.get<parameter>();
-
-            for (const auto id : ed.pj.parameters) {
-                const auto* mdl = ed.pj.sim.models.try_to_get(mdl_ids[id]);
-                if (not mdl)
-                    continue;
-
-                const auto* tn = ed.pj.tree_nodes.try_to_get(tn_ids[id]);
-                if (not tn)
-                    continue;
-
-                ImGui::PushID(mdl);
-
-                ImGui::TableNextRow();
-                ImGui::TableNextColumn();
-                ImGui::TextUnformatted(tn->unique_id.c_str());
-
-                ImGui::TableNextColumn();
-                ImGui::TextUnformatted(names[id].c_str());
-
-                ImGui::TableNextColumn();
-                ImGui::TextUnformatted(dynamics_type_names[ordinal(mdl->type)]);
-
-                ImGui::TableNextColumn();
-                if (show_parameter_editor(app, ed.pj.sim.srcs, mdl->type,
-                                          params[id])) {
-                    apply_parameter(ed, id);
-                    ++up;
-                }
-
-                ImGui::PopID();
-            }
-
-            ImGui::EndTable();
-        }
-    }
-
-    ImGui::EndChild();
-
-    return up;
+    return changed;
 }
 
 static void show_component_observations_actions(project_editor& sim_ed) noexcept
@@ -925,305 +794,176 @@ bool project_editor::add_visualisation_editor(
     return true;
 }
 
-static int show_all_visualisation_editor(application&    app,
-                                         project_editor& ed,
-                                         int             current_pos,
-                                         const int       max_column) noexcept
+/// Frees the views whose observer is removed and gives one to the others: a
+/// project loaded from its file has graph observers without view.
+static void update_visualisation_editors(project_editor& ed) noexcept
 {
     for_each_cond(ed.visualisation_eds, [&](const auto v) noexcept {
-        auto* g_ed  = ed.graph_eds.try_to_get(v.graph_ed_id);
-        auto* g_obs = ed.pj.graph_observers.try_to_get(v.graph_obs_id);
+        if (ed.pj.graph_observers.try_to_get(v.graph_obs_id) and
+            ed.pj.tree_nodes.try_to_get(v.tn_id))
+            return false;
+
+        ed.graph_eds.free(v.graph_ed_id);
+        return true;
+    });
+
+    for (const auto& graph : ed.pj.graph_observers)
+        if (not ed.add_visualisation_editor(
+              graph.parent_id, ed.pj.graph_observers.get_id(graph)))
+            break;
+}
+
+/// The curves of the component @a selected, or all of them if undefined.
+static void show_variable_plot(application&             app,
+                               project_editor&          ed,
+                               const variable_observer& vobs,
+                               const tree_node_id       selected,
+                               const ImVec2&            size) noexcept
+{
+    if (not begin_plot(vobs.name.c_str(), size))
+        return;
+
+    const auto& limits = ed.pj.sim.limits;
+
+    ImPlot::SetupLegend(ImPlotLocation_NorthWest);
+    ImPlot::SetupAxis(ImAxis_Y1, nullptr,
+                      ImPlotAxisFlags_AutoFit | ImPlotAxisFlags_RangeFit);
+
+    // Without end, the axis follows the curves.
+    if (time_domain::is_infinity(limits.end()))
+        ImPlot::SetupAxis(ImAxis_X1, nullptr, ImPlotAxisFlags_AutoFit);
+    else
+        ImPlot::SetupAxisLimits(ImAxis_X1, time_domain::to_real(limits.begin()),
+                                time_domain::to_real(limits.end()));
+    ImPlot::SetupFinish();
+
+    for (const auto id : vobs.subs) {
+        if (is_defined(selected) and
+            vobs.subs.get<tree_node_id>(id) != selected)
+            continue;
+
+        const auto obs_id = vobs.subs.get<observer_id>(id);
+        if (not ed.pj.sim.observers.try_to_get(obs_id))
+            continue;
+
+        app.plot_obs.show_plot_line(ed.sim_player.curves.get(obs_id),
+                                    vobs.subs.get<plot_type_options>(id),
+                                    vobs.subs.get<name_str>(id).c_str());
+    }
+
+    end_plot();
+}
+
+/// The views of the observers of the component @a selected, or of all the
+/// project if undefined.
+static void show_observation_views(application&       app,
+                                   project_editor&    ed,
+                                   const tree_node_id selected) noexcept
+{
+    const auto in_scope = [&](const tree_node_id id) noexcept {
+        return is_undefined(selected) or id == selected;
+    };
+
+    const auto columns = *ed.tree_node_observation;
+    const auto size    = ImVec2(ImGui::GetContentRegionAvail().x /
+                                  static_cast<float>(columns),
+                                ed.tree_node_observation_height);
+
+    update_visualisation_editors(ed);
+
+    if (not ImGui::BeginTable("##obs-table", columns))
+        return;
+
+    for (auto& grid : ed.pj.grid_observers) {
+        if (in_scope(grid.parent_id)) {
+            ImGui::TableNextColumn();
+            app.grid_obs.show(grid, ed.pj, size);
+        }
+    }
+
+    for (auto& mem : ed.pj.memory_observers) {
+        if (in_scope(mem.tn_id)) {
+            ImGui::TableNextColumn();
+            app.memory_obs.show(mem, ed.pj, size);
+        }
+    }
+
+    for (const auto& v : ed.visualisation_eds) {
+        if (not in_scope(v.tn_id))
+            continue;
+
+        auto* view  = ed.graph_eds.try_to_get(v.graph_ed_id);
+        auto* graph = ed.pj.graph_observers.try_to_get(v.graph_obs_id);
         auto* tn    = ed.pj.tree_nodes.try_to_get(v.tn_id);
 
-        if (not(g_ed and g_obs and tn)) {
-            if (g_ed)
-                ed.graph_eds.free(*g_ed);
-            return true;
-        }
-
-        ImGui::PushID(current_pos);
-        g_ed->show(app, ed, *tn, *g_obs);
-        ImGui::PopID();
-
-        ++current_pos;
-        if (current_pos >= max_column) {
-            current_pos = 0;
-            ImGui::TableNextRow();
-        }
-        ImGui::TableNextColumn();
-        return false;
-    });
-
-    return current_pos;
-}
-
-static int show_part_visualisation_editor(application&    app,
-                                          project_editor& ed,
-                                          tree_node&      tn,
-                                          int             current_pos,
-                                          const int       max_column) noexcept
-{
-    const auto parent = ed.pj.tree_nodes.get_id(tn);
-
-    for_each_cond(ed.visualisation_eds, [&](const auto v) noexcept {
-        if (v.tn_id == parent) {
-            auto* g_ed  = ed.graph_eds.try_to_get(v.graph_ed_id);
-            auto* g_obs = ed.pj.graph_observers.try_to_get(v.graph_obs_id);
-
-            if (not(g_ed and g_obs)) {
-                if (g_ed)
-                    ed.graph_eds.free(*g_ed);
-                return true;
-            }
-
-            ImGui::PushID(current_pos);
-            g_ed->show(app, ed, tn, *g_obs);
-            ImGui::PopID();
-
-            ++current_pos;
-            if (current_pos >= max_column) {
-                current_pos = 0;
-                ImGui::TableNextRow();
-            }
+        if (view and graph and tn) {
             ImGui::TableNextColumn();
+            if (ImGui::BeginChild(get_index(v.graph_obs_id) + 1, size))
+                view->show(app, ed, *tn, *graph);
+            ImGui::EndChild();
         }
-        return false;
-    });
-
-    return current_pos;
-}
-
-static void show_subplots(application&       app,
-                          project_editor&    ed,
-                          const ImVec2&      sub_obs_size,
-                          variable_observer& vobs) noexcept
-{
-    if (begin_plot(vobs.name.c_str(), sub_obs_size)) {
-        ImPlot::SetupLegend(ImPlotLocation_NorthWest);
-        ImPlot::SetupAxisLimits(ImAxis_X1,
-                                time_domain::to_real(ed.pj.sim.limits.begin()),
-                                time_domain::to_real(ed.pj.sim.limits.end()));
-        ImPlot::SetupAxis(ImAxis_Y1, nullptr,
-                          ImPlotAxisFlags_AutoFit | ImPlotAxisFlags_RangeFit);
-        ImPlot::SetupFinish();
-
-        for (const auto id : vobs.subs) {
-            const auto  obs_id = vobs.subs.template get<observer_id>(id);
-            const auto* obs    = ed.pj.sim.observers.try_to_get(obs_id);
-
-            if (not obs)
-                continue;
-
-            const auto  opts = vobs.subs.template get<plot_type_options>(id);
-            const auto& name = vobs.subs.template get<name_str>(id);
-
-            app.plot_obs.show_plot_line(ed.sim_player.curves.get(obs_id), opts,
-                                        name.c_str());
-        }
-
-        end_plot();
     }
+
+    for (const auto& vobs : ed.pj.variable_observers) {
+        if (is_undefined(selected) or vobs.exists(selected)) {
+            ImGui::TableNextColumn();
+            ImGui::PushID(get_index(ed.pj.variable_observers.get_id(vobs)));
+            show_variable_plot(app, ed, vobs, selected, size);
+            ImGui::PopID();
+        }
+    }
+
+    ImGui::EndTable();
 }
 
 static bool show_project_observations(application&    app,
                                       project_editor& ed) noexcept
 {
-    ImGuiContext& g            = *GImGui;
-    const auto    sub_obs_size = ImVec2(
-      (ImGui::GetContentRegionAvail().x - 2.f * g.Style.IndentSpacing) /
-        *ed.tree_node_observation,
-      ed.tree_node_observation_height / *ed.tree_node_observation);
+    auto changed = false;
 
-    auto updated = 0;
+    if (ImGui::CollapsingHeader("Observers")) {
+        changed = show_variable_observers(ed);
 
-    if (ImGui::TreeNodeEx("All", ImGuiTreeNodeFlags_DefaultOpen)) {
-        if (ImGui::TreeNodeEx("Observers")) {
-            updated += show_simulation_table_variable_observers(app, ed);
+        if (not ed.pj.grid_observers.empty())
+            changed = show_grid_observers(ed) or changed;
 
-            if (not ed.pj.grid_observers.empty())
-                updated += show_simulation_table_grid_observers(app, ed);
+        if (not ed.pj.graph_observers.empty())
+            changed = show_graph_observers(ed) or changed;
 
-            if (not ed.pj.graph_observers.empty())
-                updated += show_simulation_table_graph_observers(app, ed);
-
-            if (not ed.pj.memory_observers.empty())
-                updated += show_simulation_table_memory_observers(ed);
-
-            ImGui::TreePop();
-        }
-
-        if (ImGui::TreeNodeEx("Display", ImGuiTreeNodeFlags_DefaultOpen)) {
-            show_component_observations_actions(ed);
-
-            if (ImGui::BeginTable("##obs-table", *ed.tree_node_observation)) {
-                ImGui::TableNextRow();
-                ImGui::TableNextColumn();
-
-                auto pos = 0;
-                for_each_data(ed.pj.grid_observers, [&](auto& grid) noexcept {
-                    app.grid_obs.show(grid, ed.pj, sub_obs_size);
-
-                    ++pos;
-
-                    if (pos >= *ed.tree_node_observation) {
-                        pos = 0;
-                        ImGui::TableNextRow();
-                    }
-                    ImGui::TableNextColumn();
-                });
-
-                for (auto& mem : ed.pj.memory_observers) {
-                    app.memory_obs.show(mem, ed.pj, sub_obs_size);
-
-                    ++pos;
-
-                    if (pos >= *ed.tree_node_observation) {
-                        pos = 0;
-                        ImGui::TableNextRow();
-                    }
-                    ImGui::TableNextColumn();
-                }
-
-                // A project loaded from its file has graph observers without
-                // view.
-                for (const auto& graph : ed.pj.graph_observers)
-                    if (not ed.add_visualisation_editor(
-                          graph.parent_id, ed.pj.graph_observers.get_id(graph)))
-                        break;
-
-                pos = show_all_visualisation_editor(app, ed, pos,
-                                                    *ed.tree_node_observation);
-
-                for (auto& vobs : ed.pj.variable_observers) {
-                    ImGui::PushID(
-                      get_index(ed.pj.variable_observers.get_id(vobs)));
-                    ImGui::BeginChild("##vobs", sub_obs_size);
-
-                    show_subplots(app, ed, sub_obs_size, vobs);
-
-                    ImGui::EndChild();
-                    ImGui::PopID();
-
-                    ++pos;
-                    if (pos >= *ed.tree_node_observation) {
-                        pos = 0;
-                        ImGui::TableNextRow();
-                    }
-                    ImGui::TableNextColumn();
-                }
-                ImGui::EndTable();
-            }
-            ImGui::TreePop();
-        }
-
-        ImGui::TreePop();
+        if (not ed.pj.memory_observers.empty())
+            changed = show_memory_observers(ed) or changed;
     }
-    return updated;
+
+    show_component_observations_actions(ed);
+    show_observation_views(app, ed, undefined<tree_node_id>());
+
+    return changed;
 }
 
-static void show_component_observations(application&    app,
-                                        project_editor& sim_ed,
-                                        tree_node&      selected)
+static void show_simulation_wrappers(const project_editor& ed,
+                                     const tree_node&      selected) noexcept
 {
-    show_local_simulation_specific_observers(app, sim_ed, selected);
-    show_component_observations_actions(sim_ed);
-
-    const auto sub_obs_size = ImVec2(ImGui::GetContentRegionAvail().x /
-                                       *sim_ed.tree_node_observation,
-                                     sim_ed.tree_node_observation_height);
-
-    auto pos = 0;
-    if (ImGui::BeginTable("##obs-table", *sim_ed.tree_node_observation)) {
-        ImGui::TableHeadersRow();
-        ImGui::TableNextRow();
-        ImGui::TableNextColumn();
-
-        for_specified_data(sim_ed.pj.grid_observers, selected.grid_observer_ids,
-                           [&](auto& grid) noexcept {
-                               app.grid_obs.show(grid, sim_ed.pj, sub_obs_size);
-                               ++pos;
-
-                               if (pos >= *sim_ed.tree_node_observation) {
-                                   pos = 0;
-                                   ImGui::TableNextRow();
-                               }
-                               ImGui::TableNextColumn();
-                           });
-
-        const auto selected_id = sim_ed.pj.tree_nodes.get_id(selected);
-        for (auto& mem : sim_ed.pj.memory_observers) {
-            if (mem.tn_id != selected_id)
-                continue;
-
-            app.memory_obs.show(mem, sim_ed.pj, sub_obs_size);
-            ++pos;
-
-            if (pos >= *sim_ed.tree_node_observation) {
-                pos = 0;
-                ImGui::TableNextRow();
-            }
-            ImGui::TableNextColumn();
-        }
-
-        pos = show_part_visualisation_editor(app, sim_ed, selected, pos,
-                                             *sim_ed.tree_node_observation);
-
-        for (auto& vobs : sim_ed.pj.variable_observers) {
-            const auto tn_id = sim_ed.pj.tree_nodes.get_id(selected);
-            if (vobs.exists(tn_id)) {
-                ImGui::PushID(
-                  get_index(sim_ed.pj.variable_observers.get_id(vobs)));
-                if (begin_plot(vobs.name.c_str(), sub_obs_size)) {
-                    ImPlot::SetupLegend(ImPlotLocation_NorthWest);
-                    ImPlot::SetupAxisLimits(
-                      ImAxis_X1,
-                      time_domain::to_real(sim_ed.pj.sim.limits.begin()),
-                      time_domain::to_real(sim_ed.pj.sim.limits.end()));
-                    ImPlot::SetupAxis(ImAxis_Y1, vobs.name.c_str(),
-                                      ImPlotAxisFlags_AutoFit |
-                                        ImPlotAxisFlags_RangeFit);
-                    ImPlot::SetupFinish();
-
-                    if (sim_ed.pj.simulation_state !=
-                        simulation_status::initializing)
-                        show_local_variables_plot(app, sim_ed, vobs, tn_id);
-                    end_plot();
-                }
-                ImGui::PopID();
-
-                ++pos;
-                if (pos >= *sim_ed.tree_node_observation) {
-                    pos = 0;
-                    ImGui::TableNextRow();
-                }
-                ImGui::TableNextColumn();
-            }
-        }
-
-        ImGui::EndTable();
-    }
-
     if (ImGui::TreeNode("simulation-wrappers")) {
         for (const auto& c : selected.children) {
-            if (not(c.is_model() and sim_ed.pj.sim.models.exists(c.mdl) and
-                    sim_ed.pj.sim.models.get(c.mdl).type ==
+            if (not(c.is_model() and ed.pj.sim.models.exists(c.mdl) and
+                    ed.pj.sim.models.get(c.mdl).type ==
                       dynamics_type::simulation_wrapper))
                 continue;
 
             const auto& sim_wrapper = get_dyn<simulation_wrapper>(
-              sim_ed.pj.sim.models.get(c.mdl));
+              ed.pj.sim.models.get(c.mdl));
 
             if (sim_wrapper.state != simulation_wrapper::run_state::finish)
                 continue;
 
-            if (not sim_ed.pj.sim.sims.exists(sim_wrapper.sim_id))
+            if (not ed.pj.sim.sims.exists(sim_wrapper.sim_id))
                 continue;
 
-            auto&       embed_sims = sim_ed.pj.sim.sims.get(sim_wrapper.sim_id);
+            auto&       embed_sims = ed.pj.sim.sims.get(sim_wrapper.sim_id);
             const auto& sub_obs    = embed_sims.embedded_sims.get<
               embedded_simulation::simulation_observation>();
 
-            const auto& sim_src = sim_ed.pj.sim.sims.get(sim_wrapper.sim_id);
+            const auto& sim_src       = ed.pj.sim.sims.get(sim_wrapper.sim_id);
             const auto& select_names  = sim_src.selections.get<name_str>();
             const auto& select_models = sim_src.selections.get<model_id>();
             for (const auto select_id : sim_src.selections) {
@@ -1268,6 +1008,20 @@ static void show_component_observations(application&    app,
         }
         ImGui::TreePop();
     }
+}
+
+static bool show_component_observations(application&    app,
+                                        project_editor& ed,
+                                        tree_node&      selected) noexcept
+{
+    const auto changed = show_local_simulation_specific_observers(app, ed,
+                                                                  selected);
+
+    show_component_observations_actions(ed);
+    show_observation_views(app, ed, ed.pj.tree_nodes.get_id(selected));
+    show_simulation_wrappers(ed, selected);
+
+    return changed;
 }
 
 static void show_simulation_editor_treenode(application&    app,
@@ -1320,10 +1074,11 @@ static void show_scope_observations(application&    app,
                                     project_editor& ed,
                                     tree_node*      selected) noexcept
 {
-    if (selected)
-        show_component_observations(app, ed, *selected);
-    else
-        (void)show_project_observations(app, ed);
+    const auto changed = selected
+                           ? show_component_observations(app, ed, *selected)
+                           : show_project_observations(app, ed);
+
+    ed.modified = ed.modified or changed;
 }
 
 /// "Project > root > ... > selected": the scope of the tabs. A click on the
@@ -1378,8 +1133,63 @@ void project_editor::show_observations_window_content(application& app) noexcept
                             pj.tree_nodes.try_to_get(m_selected_tree_node));
 }
 
+void project_editor::request_close(application& app) noexcept
+{
+    if (modified)
+        close_state = close_status::ask;
+    else
+        app.request_close_project_window(app.pjs.get_id(*this));
+}
+
+void project_editor::show_close_modal(application& app) noexcept
+{
+    constexpr auto modal = "Project not saved###project-close";
+
+    if (close_state == close_status::ask) {
+        ImGui::OpenPopup(modal);
+        close_state = close_status::none;
+    }
+
+    if (not ImGui::BeginPopupModal(modal, nullptr,
+                                   ImGuiWindowFlags_AlwaysAutoResize))
+        return;
+
+    const auto pj_id    = app.pjs.get_id(*this);
+    const auto can_save = app.mod.read(
+      [&](const auto& fs, const auto&) noexcept -> bool {
+          return fs.file_paths.try_to_get(pj.project_file) != nullptr;
+      });
+
+    ImGui::TextFormat("The changes of the project {} are not saved.",
+                      pj.name.sv());
+    if (not can_save)
+        ImGui::TextUnformatted("Choose its file in the settings to save it.");
+
+    ImGui::BeginDisabled(not can_save);
+    if (ImGui::Button("Save and close") and save(app)) {
+        close_state = close_status::after_save;
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndDisabled();
+
+    ImGui::SameLine();
+    if (ImGui::Button("Close without saving")) {
+        app.request_close_project_window(pj_id);
+        ImGui::CloseCurrentPopup();
+    }
+
+    ImGui::SameLine();
+    if (ImGui::Button("Cancel"))
+        ImGui::CloseCurrentPopup();
+    ImGui::SetItemDefaultFocus();
+
+    ImGui::EndPopup();
+}
+
 auto project_editor::show(application& app) noexcept -> show_result_t
 {
+    update_titles(app.pjs.get_id(*this));
+
     // Before the window of the project: its early returns do not skip it.
     if (show_observations_window) {
         ImGui::SetNextWindowSize(ImVec2(600.f, 400.f), ImGuiCond_FirstUseEver);
@@ -1441,10 +1251,8 @@ auto project_editor::show(application& app) noexcept -> show_result_t
                 }
 
                 if (ImGui::BeginTabItem("Parameters")) {
-                    if (selected)
-                        show_local_simulation_settings(app, *this, *selected);
-                    else
-                        show_project_parameters(app, *this);
+                    modified = show_parameters(app, *this, selected) or
+                               modified;
                     ImGui::EndTabItem();
                 }
 

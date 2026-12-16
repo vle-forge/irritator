@@ -51,7 +51,7 @@ auto variable_observer::find(const tree_node_id tn, const model_id mdl) noexcept
     return undefined<variable_observer::sub_id>();
 }
 
-bool variable_observer::exists(const tree_node_id tn) noexcept
+bool variable_observer::exists(const tree_node_id tn) const noexcept
 {
     for (const auto id : subs)
         if (subs.get<tree_node_id>(id) == tn)

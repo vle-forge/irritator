@@ -1267,13 +1267,6 @@ public:
     simulation_status simulation_state = simulation_status::not_started;
     simulation_flags  flags;
 
-    bool is_task_running() const noexcept
-    {
-        return any_equal(simulation_state, simulation_status::initializing,
-                         simulation_status::running,
-                         simulation_status::finishing);
-    }
-
     status simulation_init_observation(const component_access& ids) noexcept;
 
     /// Builds the simulation from the components: for a caller that holds the
@@ -1746,7 +1739,7 @@ public:
 
     //! @brief Search a `sub_id`  `tn` and `mdl`.
     sub_id find(const tree_node_id tn, const model_id mdl) noexcept;
-    bool   exists(const tree_node_id tn) noexcept;
+    bool   exists(const tree_node_id tn) const noexcept;
 
     //! @brief Remove `sub_id` for all ` m_tn_ids` equal to `tn` and
     //! `mdl_ids` equal to `mdl`.

@@ -815,27 +815,14 @@ void application::show_dock() noexcept
 
     component_ed.display();
 
-    {
-        project_editor* pj       = nullptr;
-        project_editor* to_close = nullptr;
-        while (pjs.next(pj)) {
-            if (to_close) {
-                close_project_window(pjs.get_id(*to_close));
-                to_close = nullptr;
-            }
+    for (auto& ed : pjs) {
+        ImGui::PushID(get_index(pjs.get_id(ed)));
 
-            ImGui::PushID(pj);
+        if (ed.show(*this) == project_editor::show_result_t::request_to_close)
+            ed.request_close(*this);
 
-            if (pj->show(*this) ==
-                project_editor::show_result_t::request_to_close) {
-                to_close = pj;
-            }
-
-            ImGui::PopID();
-        }
-
-        if (to_close)
-            close_project_window(pjs.get_id(*to_close));
+        ed.show_close_modal(*this);
+        ImGui::PopID();
     }
 
     {

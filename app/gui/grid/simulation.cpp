@@ -17,6 +17,7 @@
 #include "application.hpp"
 #include "grid/grid-layout.hpp"
 #include "internal.hpp"
+#include "observer-widgets.hpp"
 
 namespace irt {
 
@@ -224,41 +225,16 @@ bool show_local_observers(application&            app,
               ImGui::TableNextRow();
               ImGui::TableNextColumn();
 
-              ImGui::PushItemWidth(-1.0f);
-              if (ImGui::InputFilteredString("##name", grid.name))
-                  is_modified = true;
-              ImGui::PopItemWidth();
+              is_modified = show_observer_name(grid) or is_modified;
 
               ImGui::TableNextColumn();
-              if (ImGui::Checkbox("##auto-scale", &grid.auto_scale))
-                  is_modified = true;
-              ImGui::SetItemTooltip("Automatic scale");
-              ImGui::SameLine();
-              ImGui::PushItemWidth(-1);
-              if (grid.auto_scale) {
-                  const auto [min, max] = grid.color_range();
-                  ImGui::TextFormat("{:.6g} .. {:.6g}", min, max);
-              } else {
-                  if (ImGui::DragFloatRange2("##scale", &grid.scale_min,
-                                             &grid.scale_max, 0.01f))
-                      is_modified = true;
-              }
-              ImGui::PopItemWidth();
-              ImGui::TableNextColumn();
-              if (ImPlot::ColormapButton(
-                    ImPlot::GetColormapName(grid.color_map),
-                    ImVec2(225, 0),
-                    grid.color_map)) {
-                  grid.color_map = (grid.color_map + 1) %
-                                   ImPlot::GetColormapCount();
-                  is_modified = true;
-              }
+              is_modified = show_observer_scale(grid) or is_modified;
 
               ImGui::TableNextColumn();
-              ImGui::PushItemWidth(-1);
-              if (ImGui::DragFraction("##timestep", &grid.timestep))
-                  is_modified = true;
-              ImGui::PopItemWidth();
+              is_modified = show_observer_colormap(grid) or is_modified;
+
+              ImGui::TableNextColumn();
+              show_observer_timestep(grid);
 
               ImGui::TableNextColumn();
               const auto previous = observation_name(ids, ed.pj, grid.compo_id,
@@ -274,34 +250,15 @@ bool show_local_observers(application&            app,
                                                       grid.tn_id, grid.mdl_id));
                   is_modified = true;
 
-                  if (auto* mdl = ed.pj.sim.models.try_to_get(grid.mdl_id)) {
-                      grid.auto_scale = mdl->type != dynamics_type::hsm_wrapper;
-
-                      if (mdl->type == dynamics_type::hsm_wrapper) {
-                          const auto& hw = get_dyn<hsm_wrapper>(*mdl);
-
-                          if (auto* hsm = ed.pj.sim.hsms.try_to_get(hw.id);
-                              hsm) {
-                              grid.scale_min = 0.f;
-                              grid.scale_max = static_cast<float>(
-                                hsm->compute_max_state_used());
-                          } else {
-                              grid.scale_min = 0.f;
-                              grid.scale_max = 255.f;
-                          }
-                      }
-                  }
+                  init_observer_scale(ed.pj, grid);
               }
 
-              if (auto* mdl = ed.pj.sim.models.try_to_get(grid.mdl_id); mdl) {
-                  ImGui::SameLine();
-                  ImGui::TextUnformatted(
-                    dynamics_type_names[ordinal(mdl->type)]);
-              }
+              ImGui::SameLine();
+              show_model_type(ed.pj, grid.mdl_id);
 
               ImGui::TableNextColumn();
 
-              if (ImGui::Button("Delete"))
+              if (show_observer_delete(ed))
                   to_del = id;
 
               ImGui::PopID();
@@ -311,7 +268,11 @@ bool show_local_observers(application&            app,
     }
 
     if (ed.pj.grid_observers.can_alloc() or ed.pj.grid_observers.grow<3, 2>()) {
-        if (ImGui::Button("+##grid")) {
+        ImGui::BeginDisabled(ed.is_running());
+        const auto add = ImGui::Button("+##grid");
+        ImGui::EndDisabled();
+
+        if (add) {
             auto&      grid    = ed.pj.alloc_grid_observer();
             const auto grid_id = ed.pj.grid_observers.get_id(grid);
 

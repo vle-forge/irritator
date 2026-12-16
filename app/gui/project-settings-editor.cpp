@@ -56,12 +56,23 @@ static tree_node_id show_project_hierarchy(application&    app,
               auto        is_selected = tn_id == selection;
               const auto  copy_selected = is_selected;
 
-              const auto name = format_n<127>("{} ({})", compo.name.sv(),
-                                              tn.unique_id.sv());
-
               if (not stack.back().children_read) {
                   stack.back().children_read = true;
-                  if (not tn.tree.get_child()) {
+
+                  const auto is_leaf = tn.tree.get_child() == nullptr;
+                  const auto height  = ImGui::GetTextLineHeight();
+
+                  // A large grid has thousands of leaves, most are hidden.
+                  if (is_leaf and
+                      not ImGui::IsRectVisible(ImVec2(1.f, height))) {
+                      ImGui::Dummy(ImVec2(0.f, height));
+                      continue;
+                  }
+
+                  const auto name = format_n<127>("{} ({})", compo.name.sv(),
+                                                  tn.unique_id.sv());
+
+                  if (is_leaf) {
                       if (ImGui::SelectableWithHint(
                             name.c_str(),
                             component_type_names[ordinal(compo.type)],
@@ -110,12 +121,6 @@ static tree_node_id show_project_hierarchy(application&    app,
       });
 }
 
-static inline constexpr std::string_view simulation_status_names[] = {
-    "not_started", "initializing", "initialized",  "run_requiring",
-    "running",     "paused",       "pause_forced", "finish_requiring",
-    "finishing",   "finished",     "debugged",
-};
-
 static constexpr bool project_name_already_exists(
   const application&     app,
   const project_id       exclude,
@@ -131,12 +136,9 @@ static constexpr bool project_name_already_exists(
     return false;
 }
 
-static bool show_registred_obseravation_path(application&    app,
-                                             project_editor& ed) noexcept
+static void show_registred_observation_path(application&    app,
+                                            project_editor& ed) noexcept
 {
-    static auto show_registred_path = false;
-    const auto  old_observation_dir = ed.pj.observation_dir;
-
     if (is_defined(ed.new_observation_dir))
         ed.pj.observation_dir = std::exchange(ed.new_observation_dir,
                                               undefined<registred_path_id>());
@@ -169,11 +171,11 @@ static bool show_registred_obseravation_path(application&    app,
             HelpMarker(rr->path.c_str());
         } else {
             if (ImGui::Button("+"))
-                show_registred_path = true;
+                ed.choose_observation_dir = true;
         }
     });
 
-    if (show_registred_path) {
+    if (ed.choose_observation_dir) {
         ImGui::OpenPopup("Select new output path");
         if (app.f_dialog.show_select_directory("Select new output path")) {
             if (app.f_dialog.state == file_dialog::status::ok) {
@@ -205,12 +207,10 @@ static bool show_registred_obseravation_path(application&    app,
                         reg);
                   });
             }
-            show_registred_path = false;
+            ed.choose_observation_dir = false;
             app.f_dialog.clear();
         }
     }
-
-    return old_observation_dir != ed.pj.observation_dir;
 }
 
 /// The journal of the commands beside the project file: "name.pirt" gives
@@ -797,75 +797,107 @@ static void show_simulation_player(application&     app,
     }
 }
 
-static bool show_project_simulation_settings(application&    app,
+bool project_editor::save(application& app) noexcept
+{
+    if (save_in_progress.test_and_set())
+        return false;
+
+    // Before the task: a change made during the save is then not saved.
+    modified = false;
+
+    add_view_task(app, [this, &app, pj_id = app.pjs.get_id(*this)]() noexcept {
+        // The task of the simulation can add a model to a tree node.
+        const auto structure = sim_player.player.lock_structure();
+
+        const auto saved = app.mod.read(
+          [&](const auto& fs, const auto& ids) noexcept -> bool {
+              const auto* f    = fs.file_paths.try_to_get(pj.project_file);
+              const auto  name = f ? f->path.sv() : std::string_view{ "-" };
+
+              if (auto ret = pj.save(fs, ids); ret.has_error()) {
+                  log(log_level::error, [&](auto& msg) noexcept {
+                      format(msg, "project: saving project file {} error {}",
+                             name, ret.error());
+                  });
+                  return false;
+              }
+
+              log(log_level::info, [&](auto& msg) noexcept {
+                  format(msg, "project: saving project file {} success", name);
+              });
+              return true;
+          });
+
+        save_in_progress.clear();
+
+        app.post_to_frame([&app, pj_id, saved]() noexcept {
+            auto* ed = app.pjs.try_to_get(pj_id);
+            if (not ed)
+                return;
+
+            const auto state = std::exchange(ed->close_state,
+                                             close_status::none);
+
+            if (not saved)
+                ed->modified = true;
+            else if (state == close_status::after_save)
+                ed->request_close(app);
+        });
+    });
+
+    return true;
+}
+
+static void show_project_simulation_settings(application&    app,
                                              project_editor& ed) noexcept
 {
-    auto up     = 0;
     auto begin  = ed.pj.sim.limits.begin();
     auto end    = ed.pj.sim.limits.end();
     auto is_inf = time_domain::is_infinity(end);
 
     name_str name = ed.pj.name;
-    if (ImGui::InputFilteredString("Name", name,
-                                   ImGuiInputTextFlags_EnterReturnsTrue)) {
-        if (not project_name_already_exists(app, app.pjs.get_id(ed),
-                                            name.sv())) {
-            ed.pj.name      = name;
-            ed.is_dock_init = false;
-        }
+    if (ImGui::InputFilteredString("Name", name)) {
+        if (project_name_already_exists(app, app.pjs.get_id(ed), name.sv()))
+            log(log_level::error, [&](auto& msg) noexcept {
+                format(msg, "project: a project is already named {}",
+                       name.sv());
+            });
+        else
+            ed.pj.name = name;
     }
 
     app.mod.read([&](const auto& fs, const auto&) noexcept {
         const auto selected = ed.file_select.combobox(
           app, fs, file_type::project_file,
           file_selector::flags(file_selector::flag::show_save_button));
-        if (selected.save and not ed.save_in_progress.test_and_set()) {
+        if (selected.save and not ed.save_in_progress.test()) {
             ed.pj.project_file = selected.file_id;
-
-            ed.add_view_task(app, [&app, &ed]() noexcept {
-                // The task of the simulation can add a model to a tree node.
-                const auto structure = ed.sim_player.player.lock_structure();
-
-                app.mod.read([&](const auto& fs, const auto& ids) noexcept {
-                    if (auto ret = ed.pj.save(fs, ids); ret) {
-                        log(log_level::info,
-                            [&](auto& msg) noexcept {
-                                {
-                                    format(
-                                      msg,
-                                      "project: saving project file {} success",
-                                      fs.file_paths.get(ed.pj.project_file)
-                                        .path.sv());
-                                }
-                            });
-                    } else {
-                        log(log_level::error, [&](auto& msg) noexcept {
-                            const auto* f = fs.file_paths.try_to_get(
-                              ed.pj.project_file);
-
-                            format(msg,
-                                   "project: saving project file {} error {}",
-                                   f ? f->path.sv() : std::string_view{ "-" },
-                                   ret.error());
-                        });
-                    }
-
-                    ed.save_in_progress.clear();
-                });
-            });
+            ed.save(app);
         }
     });
 
-    if (ImGui::InputTime("Begin", &begin))
-        ed.pj.sim.limits.set_bound(begin, end);
+    ImGui::BeginDisabled(ed.is_running());
 
-    if (ImGui::Checkbox("No time limit", &is_inf))
-        ed.pj.sim.limits.set_bound(
-          begin, is_inf ? time_domain::infinity : time_domain::from_real(100.));
+    auto changed = ImGui::InputTime("Begin", &begin);
+
+    if (ImGui::Checkbox("No time limit", &is_inf)) {
+        end     = is_inf ? time_domain::infinity
+                         : begin + time_domain::from_real(100.);
+        changed = true;
+    }
 
     ImGui::BeginDisabled(is_inf);
-    if (ImGui::InputTime("End", &end))
-        ed.pj.sim.limits.set_bound(begin, end);
+    changed = ImGui::InputTime("End", &end) or changed;
+    ImGui::EndDisabled();
+
+    if (changed and ed.pj.sim.limits.set_bound(begin, end))
+        ed.modified = true;
+
+    auto write_irb = ed.pj.flags[project::simulation_flag::write_irtb];
+    if (ImGui::Checkbox("Write on disk", &write_irb))
+        ed.pj.flags.set(project::simulation_flag::write_irtb, write_irb);
+    ImGui::SetItemTooltip("Used by the next start of the simulation");
+
     ImGui::EndDisabled();
 
     ImGui::BeginDisabled(ed.sim_player.view !=
@@ -874,11 +906,9 @@ static bool show_project_simulation_settings(application&    app,
         i64 value = ed.one_simulation_time_duration.count();
 
         if (ImGui::InputScalar("ms/u.t.", ImGuiDataType_S64, &value)) {
-            if (value > 1) {
+            if (value > 1)
                 ed.one_simulation_time_duration = std::chrono::milliseconds(
                   value);
-                ++up;
-            }
         }
 
         ImGui::SameLine();
@@ -889,61 +919,14 @@ static bool show_project_simulation_settings(application&    app,
 
     ImGui::EndDisabled();
 
-    auto flags     = ed.pj.flags;
-    auto write_irb = ed.pj.flags[project::simulation_flag::write_irtb];
-
-    if (ImGui::Checkbox("Write on disk", &write_irb))
-        flags.set(project::simulation_flag::write_irtb, write_irb);
-
-    if (flags != ed.pj.flags) {
-        ed.pj.flags            = flags; /* Disable start button */
-        ed.pj.simulation_state = simulation_status::not_started;
-    }
-
-    ImGui::LabelFormat("time", "{:.6f}", ed.simulation_display_current);
-    ImGui::SameLine();
-    HelpMarker("Display the simulation current time.");
-
-    ImGui::LabelFormat(
-      "phase", "{}", simulation_status_names[ordinal(ed.pj.simulation_state)]);
-
-    ImGui::SameLine();
-    HelpMarker("Display the simulation phase. Only for debug.");
-
     ed.sim_player.unit_duration = ed.one_simulation_time_duration;
     show_simulation_player(app, ed, app.pjs.get_id(ed));
 
     ImGui::SeparatorText("Observation");
 
-    up += show_registred_obseravation_path(app, ed);
-
-    static const char* raw_data_type_str[] = {
-        "None", "Graph (dot file)", "Binary (dot file + all transitions)",
-        "Text (dot file + all transitions)"
-    };
-
-    int current = ordinal(ed.save_simulation_raw_data);
-
-    if (ImGui::Combo("Type", &current, raw_data_type_str,
-                     IM_ARRAYSIZE(raw_data_type_str))) {
-        if (current != ordinal(ed.save_simulation_raw_data)) {
-            ed.save_simulation_raw_data = enum_cast<
-              project_editor::raw_data_type>(current);
-            ++up;
-        }
-    }
-
-    ImGui::SameLine();
-    HelpMarker("None: do nothing.\n Graph: writes the simulation graph using a "
-               " dot format into the  observation directory path defined "
-               "above.\n Binary or Text: writes graph  and all transition for "
-               "all models during the simulation. A csv file  format is used "
-               "and the file is opened  into the observation directroy  "
-               "defined above.\nPlease note, the file may be large.");
+    show_registred_observation_path(app, ed);
 
     app.sim_to_cpp.show(std::as_const(ed));
-
-    return up > 0;
 }
 
 void project_editor::show_settings_and_hierarchy(application& app) noexcept

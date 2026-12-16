@@ -312,7 +312,7 @@ void output_editor::display_project(const project_id pj_id) noexcept
 
     const auto pj_idx     = get_index(pj_id);
     const auto checkbox_x = ImGui::GetContentRegionAvail().x - 30.0f;
-    const auto j_name     = format_n<32>("{}##{}", pj->title.sv(), pj_idx);
+    const auto j_name     = format_n<64>("{}##{}", pj->pj.name.sv(), pj_idx);
     const auto c_name     = format_n<32>("##chkbox-{}", pj_idx);
 
     ImGui::PushID(pj_idx);

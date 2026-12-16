@@ -1297,8 +1297,10 @@ struct generic_simulation_editor::graph {
                 auto&      p      = pj_ed.pj.sim.parameters[get_index(mdl_id)];
                 if (show_parameter_editor(app, pj_ed.pj.sim.srcs, m.type, p)) {
                     const auto id = pj_ed.pj.get_parameter(ed.current, mdl_id);
-                    if (is_defined(id))
+                    if (is_defined(id)) {
                         pj_ed.pj.parameters.get<parameter>(id) = p;
+                        pj_ed.modified                         = true;
+                    }
 
                     pj_ed.sim_player.parameters_changed = true;
                 }
