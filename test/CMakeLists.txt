@@ -42,7 +42,17 @@ function(irritator_add_test test_name)
     threads
     libirritator)
 
-  add_test(${test_name} ${test_name})
+  # The tests run with node on the real file system. main() runs in a pthread
+  # to be allowed to wait for the other threads.
+  if (EMSCRIPTEN)
+    target_link_options(${test_name} PRIVATE
+      -sNODERAWFS=1 -sPROXY_TO_PTHREAD=1 -sEXIT_RUNTIME=1
+      -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=128MB -sMAXIMUM_MEMORY=4GB
+      -sSTACK_SIZE=8MB -sDEFAULT_PTHREAD_STACK_SIZE=8MB
+      -Wno-pthreads-mem-growth)
+  endif ()
+
+  add_test(NAME ${test_name} COMMAND ${test_name})
 endfunction()
 
 irritator_add_test(test-api public-api.cpp)

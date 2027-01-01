@@ -41,6 +41,13 @@ function(irritator_add_tool name)
   target_compile_options(irritator-${name} PRIVATE
     $<$<CXX_COMPILER_ID:MSVC>:/utf-8 /EHsc /Zc:__cplusplus>)
 
+  # The tools run at build time with node on the real file system.
+  if (EMSCRIPTEN)
+    target_link_options(irritator-${name} PRIVATE
+      -sNODERAWFS=1 -sALLOW_MEMORY_GROWTH=1 -sSTACK_SIZE=8MB
+      -Wno-pthreads-mem-growth)
+  endif ()
+
   if (NOT tool_COMPONENTS_OUTPUT)
     return()
   endif ()

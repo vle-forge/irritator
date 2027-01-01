@@ -38,12 +38,20 @@ elseif (NOT WITH_TIME STREQUAL "double")
   message(FATAL_ERROR "WITH_TIME must be double, strict or fixed")
 endif ()
 
+# WebAssembly: every object needs the same threads and exceptions model.
+if (EMSCRIPTEN)
+  add_compile_options(-pthread -fwasm-exceptions)
+  add_link_options(-pthread -fwasm-exceptions)
+endif ()
+
 find_package(Threads REQUIRED)
 add_library(threads INTERFACE IMPORTED)
 set_property(TARGET threads PROPERTY
   INTERFACE_LINK_LIBRARIES ${CMAKE_THREAD_LIBS_INIT})
 
-find_package(Fontconfig)
+if (NOT EMSCRIPTEN)
+  find_package(Fontconfig)
+endif ()
 
 # Each MSVC compiler takes several gigabytes on the largest sources: Ninja
 # runs one per logical core and exhausts the memory. The pools limit the

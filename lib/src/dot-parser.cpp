@@ -341,7 +341,7 @@ private:
         return false;
     }
 
-#if !defined(__APPLE__)
+#if !defined(__APPLE__) && !defined(__EMSCRIPTEN__)
     auto to_float_str(const std::string_view sv) noexcept
       -> std::optional<std::pair<float, std::string_view>>
     {

@@ -8,7 +8,7 @@
 #include <windows.h>
 #endif
 
-#if defined(__linux__)
+#if defined(__linux__) || defined(__EMSCRIPTEN__)
 #include <pwd.h>
 #include <unistd.h>
 #elif defined(__APPLE__)
@@ -61,7 +61,7 @@ constexpr std::string_view get_irritator_dir_name() noexcept
     return irritator_dir_name;
 }
 
-#if defined(__linux__) || defined(__APPLE__)
+#if defined(__linux__) || defined(__APPLE__) || defined(__EMSCRIPTEN__)
 static expected<path> get_local_home_directory() noexcept
 {
     if (auto* home = std::getenv("HOME"); home)
@@ -156,7 +156,14 @@ expected<path> get_home_directory() noexcept
     return make_error(std::errc::not_enough_memory);
 }
 
-#if defined(__linux__)
+#if defined(__EMSCRIPTEN__)
+expected<path> get_executable_directory() noexcept
+{
+    // No executable in a browser: the root of the virtual file system where
+    // the linker (--preload-file) places the share directory.
+    return path{ std::string_view{ "/irritator/irritator" } };
+}
+#elif defined(__linux__)
 expected<path> get_executable_directory() noexcept
 {
     vector<char> buf(PATH_MAX, '\0');
@@ -208,7 +215,7 @@ expected<path> get_executable_directory() noexcept
 }
 #endif
 
-#if defined(__linux__) || defined(__APPLE__)
+#if defined(__linux__) || defined(__APPLE__) || defined(__EMSCRIPTEN__)
 expected<path> get_system_component_dir() noexcept
 {
     auto exe = get_executable_directory();
@@ -311,7 +318,7 @@ expected<path> get_system_prefix_component_dir() noexcept
 }
 #endif
 
-#if defined(__linux__) || defined(__APPLE__)
+#if defined(__linux__) || defined(__APPLE__) || defined(__EMSCRIPTEN__)
 expected<path> get_default_user_component_dir() noexcept
 {
     auto home_path = get_home_directory();

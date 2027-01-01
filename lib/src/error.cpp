@@ -20,7 +20,7 @@ void breakpoint() noexcept
 #elif (defined(__alpha__) && !defined(__osf__) && defined(__GNUC__) &&         \
        __GNUC__ >= 2)
     __asm__ __volatile__("bpt");
-#elif defined(__APPLE__)
+#elif defined(__APPLE__) || defined(__EMSCRIPTEN__)
     __builtin_trap();
 #else  /* !__i386__ && !__alpha__ */
     raise(SIGTRAP);

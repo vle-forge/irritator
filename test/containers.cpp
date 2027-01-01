@@ -1464,8 +1464,10 @@ int main()
           std::is_same_v<irt::small_storage_size_t<65536>, std::uint32_t>);
         static_assert(std::is_same_v<irt::small_storage_size_t<4294967295ull>,
                                      std::uint32_t>);
+#if SIZE_MAX > 4294967295u
         static_assert(std::is_same_v<irt::small_storage_size_t<4294967296ull>,
                                      std::uint64_t>);
+#endif
     };
 
     "small_string layout"_test = [] {

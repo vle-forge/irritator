@@ -328,7 +328,7 @@ private:
         }
     }
 
-#if !defined(__APPLE__)
+#if !defined(__APPLE__) && !defined(__EMSCRIPTEN__)
     static bool parse_real(std::string_view& str, irt::real& r) noexcept
     {
         const auto ret = std::from_chars(str.data(), str.data() + str.size(),
