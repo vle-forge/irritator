@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Irritator</title>
+<!-- Gives COOP/COEP when the server does not (GitHub Pages): SharedArrayBuffer,
+     hence the threads, needs them. Without effect otherwise. -->
+<script src="coi-serviceworker.min.js"></script>
+<style>
+html, body { margin: 0; height: 100%; overflow: hidden; background: #1e2226; color: #ddd; font: 15px sans-serif; }
+canvas { position: fixed; inset: 0; width: 100%; height: 100%; outline: none; }
+[hidden] { display: none !important; }
+a { color: #8ab4f8; }
+#status, #recovery, #drop { position: fixed; inset: 0; display: grid; place-content: center; gap: 12px; text-align: center; }
+#status { background: #1e2226; }
+#recovery { background: #1e2226; }
+#recovery button { font: inherit; padding: 8px 16px; }
+#drop { background: #1e2226cc; border: 3px dashed #8ab4f8; pointer-events: none; font-size: 20px; }
+#notice { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); max-width: 80%; padding: 10px 16px; border-radius: 6px; background: #30363d; border: 1px solid #8ab4f8; pointer-events: none; }
+</style>
+</head>
+<body>
+<canvas id="canvas" tabindex="-1" oncontextmenu="event.preventDefault()"></canvas>
+<div id="drop" hidden>Drop .irt, .pirt, .dot, .zip or a directory</div>
+<div id="notice" role="status" hidden></div>
+<div id="status">Loading Irritator…</div>
+<div id="recovery" hidden></div>
+<script src="irritator-web.js"></script>
+{{{ SCRIPT }}}
+</body>
+</html>

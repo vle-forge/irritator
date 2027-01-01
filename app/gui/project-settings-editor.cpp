@@ -5,6 +5,7 @@
 #include "application.hpp"
 #include "editor.hpp"
 #include "internal.hpp"
+#include "web/web.hpp"
 
 #include <irritator/archiver.hpp>
 #include <irritator/file.hpp>
@@ -837,6 +838,11 @@ bool project_editor::save(application& app) noexcept
 
             const auto state = std::exchange(ed->close_state,
                                              close_status::none);
+
+#if defined(__EMSCRIPTEN__)
+            if (saved)
+                web::download_file(app, ed->pj.project_file);
+#endif
 
             if (not saved)
                 ed->modified = true;

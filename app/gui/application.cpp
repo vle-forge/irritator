@@ -10,6 +10,7 @@
 
 #include "application.hpp"
 #include "internal.hpp"
+#include "web/web.hpp"
 
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -461,7 +462,12 @@ void simulation_to_cpp::show(const project_editor& ed) noexcept
 }
 
 application::application(log_history& jn_) noexcept
+#if defined(__EMSCRIPTEN__)
+  // Six threads whatever the hardware: see PTHREAD_POOL_SIZE.
+  : task_mgr{ task_manager_options{ .list_count = 4, .worker_count = 2 } }
+#else
   : task_mgr{ task_manager_options{ .list_count = 4, .worker_count = 0 } }
+#endif
   , config(get_config_home(true))
   , jn{ jn_ }
   , pjs(16)
@@ -756,8 +762,15 @@ auto application::show_menu() noexcept -> show_result_t
 
     if (ImGui::BeginMainMenuBar()) {
         if (ImGui::BeginMenu("Irritator")) {
+#if defined(__EMSCRIPTEN__)
+            if (ImGui::MenuItem("Import files..."))
+                web::import_files();
+            if (ImGui::MenuItem("Download my files (.zip)"))
+                web::download_user_files();
+#else
             if (ImGui::MenuItem("Quit") and request_quit())
                 ret = show_result_t::request_to_close;
+#endif
             ImGui::EndMenu();
         }
 

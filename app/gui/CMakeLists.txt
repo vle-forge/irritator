@@ -47,6 +47,14 @@ if (WIN32)
         ${PROJECT_SOURCE_DIR}/../../external/imgui/backends/imgui_impl_win32.h
         ${PROJECT_SOURCE_DIR}/../../external/imgui/backends/imgui_impl_dx12.h
         ${PROJECT_SOURCE_DIR}/../../external/imgui/backends/imgui_impl_dx12.cpp)
+elseif (EMSCRIPTEN)
+    list(APPEND gui_sources
+        web/main-emscripten.cpp
+        web/web.hpp
+        ${PROJECT_SOURCE_DIR}/../../external/imgui/backends/imgui_impl_glfw.cpp
+        ${PROJECT_SOURCE_DIR}/../../external/imgui/backends/imgui_impl_glfw.h
+        ${PROJECT_SOURCE_DIR}/../../external/imgui/backends/imgui_impl_opengl3.cpp
+        ${PROJECT_SOURCE_DIR}/../../external/imgui/backends/imgui_impl_opengl3.h)
 else ()
     set(OpenGL_GL_PREFERENCE GLVND)
     find_package(OpenGL REQUIRED)
@@ -127,6 +135,43 @@ target_compile_definitions(irritator-gui
 set_target_properties(irritator-gui PROPERTIES
     OUTPUT_NAME "irritator-${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}"
     CXX_STANDARD 20)
+
+if (EMSCRIPTEN)
+    set(web_share share/irritator-${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}/components)
+
+    set_target_properties(irritator-gui PROPERTIES
+        OUTPUT_NAME index
+        SUFFIX .html
+        LINK_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/web/shell.html)
+    target_compile_definitions(irritator-gui PRIVATE IMGUI_IMPL_OPENGL_ES3)
+
+    # The pool must hold every thread of the task_manager: a Worker only
+    # starts when the main thread returns to the browser, and
+    # task_manager::start() waits for the threads without returning.
+    target_link_options(irritator-gui PRIVATE
+        -sUSE_GLFW=3
+        -sMIN_WEBGL_VERSION=2
+        -sMAX_WEBGL_VERSION=2
+        -sPTHREAD_POOL_SIZE=8
+        -sSTACK_SIZE=4MB
+        -sDEFAULT_PTHREAD_STACK_SIZE=2MB
+        -sINITIAL_MEMORY=256MB
+        -sALLOW_MEMORY_GROWTH=1
+        -sEXPORTED_RUNTIME_METHODS=FS,IDBFS,addRunDependency,removeRunDependency
+        -lidbfs.js
+        -Wno-pthreads-mem-growth
+        "SHELL:--shell-file ${CMAKE_CURRENT_SOURCE_DIR}/web/shell.html"
+        "SHELL:--preload-file ${CMAKE_CURRENT_BINARY_DIR}/${web_share}@/irritator/${web_share}"
+        "SHELL:--preload-file ${CMAKE_SOURCE_DIR}/external/imgui/misc/fonts/Roboto-Medium.ttf@/irritator/fonts/Roboto-Medium.ttf")
+
+    # The components written by the tools must exist before the link.
+    add_dependencies(irritator-gui digital-components dama-components
+        leaf-components)
+
+    configure_file(web/irritator-web.js irritator-web.js COPYONLY)
+    configure_file(web/coi-serviceworker.min.js coi-serviceworker.min.js COPYONLY)
+    configure_file(web/coi-serviceworker.LICENSE coi-serviceworker.LICENSE COPYONLY)
+endif ()
 
 install(TARGETS irritator-gui
     ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}

@@ -11,6 +11,7 @@
 #include "editor.hpp"
 #include "imgui.h"
 #include "internal.hpp"
+#include "web/web.hpp"
 
 namespace irt {
 
@@ -375,6 +376,11 @@ void application::save_component(file_access&       fs,
             if (not saved and ids.exists(id))
                 ids.components[id]
                   .file_status = component_file_status::modified;
+
+#if defined(__EMSCRIPTEN__)
+            if (saved and ids.exists(id))
+                web::download_file(*this, ids.component_file_paths[id].file);
+#endif
         });
     });
 }

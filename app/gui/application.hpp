@@ -1831,6 +1831,9 @@ public:
     /// must stop.
     bool request_quit() noexcept;
 
+    /// @return true if a project or a component is modified.
+    bool has_unsaved_changes() const noexcept;
+
     /// Writes the files of the component in a task. Call it from a write
     /// posted with post_modeling_write(), which gives @a fs and @a ids.
     void save_component(file_access&       fs,
@@ -1854,8 +1857,6 @@ private:
 
     // Lists what is not saved. Returns true if everything has a file.
     bool show_unsaved_list() noexcept;
-
-    bool has_unsaved_changes() const noexcept;
 
     // A save can fail and a posted write can change a component: what is not
     // saved is only known after them.
