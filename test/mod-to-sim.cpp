@@ -1010,6 +1010,77 @@ int main()
         });
     };
 
+    "fill-components-again-reads-only-the-new-files"_test = [] {
+        const irt::temp_directory temp{ "fill-again" };
+        expect(fatal(temp.success()));
+
+        {
+            irt::modeling mod;
+            const auto    reg = irt::make_registred_dir(mod, "temp", temp.sv());
+            expect(fatal(reg.has_value()));
+            const auto dir = irt::make_dir(mod, *reg, "out");
+            expect(fatal(dir.has_value()));
+
+            const auto child = mod.write([&](auto&, auto& ids) {
+                const auto id = ids.alloc_generic_component();
+                (void)ids.generic_components.get(ids.components[id].id.generic_id)
+                  .alloc(irt::dynamics_type::constant);
+                return id;
+            });
+            expect(fatal(
+              irt::save_component(mod, *dir, child, "child.irt").has_value()));
+
+            const auto parent = mod.write([&](auto&, auto& ids) {
+                const auto id = ids.alloc_generic_component();
+                (void)ids.generic_components.get(ids.components[id].id.generic_id)
+                  .alloc(child);
+                return id;
+            });
+            expect(
+              fatal(irt::save_component(mod, *dir, parent, "parent.irt")
+                      .has_value()));
+        }
+
+        auto out = temp.get();
+        out /= "out";
+        const auto      root = out.to_std_path();
+        std::error_code ec;
+        std::filesystem::rename(root / "child.irt", root / "child.hidden", ec);
+        expect(fatal(not ec));
+
+        irt::modeling mod;
+        expect(
+          fatal(irt::make_registred_dir(mod, "temp", temp.sv()).has_value()));
+
+        const auto count = [&](const irt::component_file_status s) {
+            return mod.read([&](const auto&, const auto& ids) {
+                return std::ranges::count_if(ids, [&](const auto id) {
+                    return ids.components[id].file_status == s;
+                });
+            });
+        };
+
+        // The parent waits for a file that does not exist.
+        auto old_cb = std::exchange(irt::on_error_callback, nullptr);
+        expect(fatal(mod.fill_components().has_value()));
+        std::exchange(irt::on_error_callback, old_cb);
+        expect(eq(count(irt::component_file_status::unreadable), 1));
+        expect(eq(count(irt::component_file_status::saved), 0));
+
+        std::filesystem::rename(root / "child.hidden", root / "child.irt", ec);
+        expect(fatal(not ec));
+
+        for (int i = 0; i < 2; ++i) {
+            expect(fatal(mod.fill_components().has_value()));
+            expect(eq(count(irt::component_file_status::unreadable), 0));
+            expect(eq(count(irt::component_file_status::saved), 2));
+            mod.read([&](const auto& fs, const auto& ids) {
+                expect(eq(ids.ssize(), 2));
+                expect(eq(fs.dir_paths.ssize(), 1));
+            });
+        }
+    };
+
     "internal-component"_test = [] {
         {
             irt::modeling mod;

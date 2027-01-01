@@ -1944,6 +1944,8 @@ struct file_access {
     data_array<file_path, file_path_id>           file_paths;
     vector<registred_path_id>                     recorded_paths;
 
+    /// Adds the directories and the files of the registry not already known.
+    /// @return the number of new files.
     int browse_registred(const registred_path_id id) noexcept;
     int browse_registreds() noexcept;
 
@@ -2049,7 +2051,8 @@ public:
     modeling(const modeling_reserve_definition& res =
                modeling_reserve_definition()) noexcept;
 
-    /// Browse the file system then reads the content of all components.
+    /// Browse the file system then reads the content of the components and the
+    /// graphs not already read: call it again to add new files.
     status fill_components() noexcept;
 
     status save(const component_access& ids,
@@ -2155,7 +2158,7 @@ private:
         modeling& mod;
     };
 
-    void fill_graphs() noexcept;
+    void fill_graphs(std::span<const graph_id> graph_ids) noexcept;
     void fill_pending_components() noexcept;
 
     std::thread::id           m_owner = std::this_thread::get_id();

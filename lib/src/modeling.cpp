@@ -181,19 +181,25 @@ static status browse_directory(file_access&          fs,
             if (type == file_type::undefined_file)
                 continue;
 
+            const auto  u8str = it->path().filename().u8string();
+            const auto* cstr  = reinterpret_cast<const char*>(u8str.c_str());
+            const file_path_str name(cstr);
+
+            if (is_defined(fs.find_file_in_directory(fs.dir_paths.get_id(dir),
+                                                     name.sv(), type)))
+                continue;
+
             if (not(fs.file_paths.can_alloc(1) or fs.file_paths.grow<3, 2>()))
                 return make_error(modeling_errc::memory_error);
 
             if (not(dir.children.can_alloc(1) or dir.children.grow<3, 2>()))
                 return make_error(modeling_errc::memory_error);
 
-            const auto u8str   = it->path().filename().u8string();
-            auto*      cstr    = reinterpret_cast<const char*>(u8str.c_str());
-            auto&      file    = fs.file_paths.alloc();
-            auto       file_id = fs.file_paths.get_id(file);
-            file.path          = cstr;
-            file.parent        = fs.dir_paths.get_id(dir);
-            file.type          = type;
+            auto& file    = fs.file_paths.alloc();
+            auto  file_id = fs.file_paths.get_id(file);
+            file.path     = name;
+            file.parent   = fs.dir_paths.get_id(dir);
+            file.type     = type;
             dir.children.emplace_back(file_id);
         }
         return success();
@@ -220,22 +226,25 @@ static status browse_dirs_registred(file_access&                 fs,
             while (it != et) {
                 if (it->is_directory() and
                     not it->path().filename().string().starts_with('.')) {
-                    if (not(fs.dir_paths.can_alloc(1) or
-                            fs.dir_paths.grow<3, 2>()))
-                        return make_error(modeling_errc::memory_error);
+                    const auto  u8str = it->path().filename().u8string();
+                    const auto* cstr  = reinterpret_cast<const char*>(
+                      u8str.c_str());
+                    const directory_path_str name(cstr);
+                    const auto reg_id = fs.registred_paths.get_id(reg_dir);
 
-                    if (not(reg_dir.children.can_alloc(1) or
-                            reg_dir.children.grow<3, 2>()))
-                        return make_error(modeling_errc::memory_error);
+                    auto dir_id = fs.find_directory_in_registry(reg_id,
+                                                                name.sv());
+                    if (is_undefined(dir_id)) {
+                        if (not(reg_dir.children.can_alloc(1) or
+                                reg_dir.children.grow<3, 2>()))
+                            return make_error(modeling_errc::memory_error);
 
-                    auto  u8str  = it->path().filename().u8string();
-                    auto  cstr   = reinterpret_cast<const char*>(u8str.c_str());
-                    auto& dir    = fs.dir_paths.alloc();
-                    auto  dir_id = fs.dir_paths.get_id(dir);
-                    dir.path     = cstr;
-                    dir.parent   = fs.registred_paths.get_id(reg_dir);
+                        dir_id = fs.alloc_dir(reg_id, name.sv());
+                        if (is_undefined(dir_id))
+                            return make_error(modeling_errc::memory_error);
+                    }
 
-                    reg_dir.children.emplace_back(dir_id);
+                    auto& dir = fs.dir_paths.get(dir_id);
                     if (auto ret = browse_directory(fs, reg_dir, dir,
                                                     it->path());
                         ret.has_error()) {
@@ -379,24 +388,53 @@ status modeling::fill_components() noexcept
 {
     // Short writes: a reader, the GUI first, gets the modeling between two of
     // them and sees the components arrive one by one.
+    vector<graph_id> new_graphs;
+
     if (auto
           ret = write(
             [&](auto& fs, auto& ids) noexcept -> status {
-                fs.browse_registreds();
+                const auto nb_new = fs.browse_registreds();
+
+                // The files already read by a previous call.
+                vector<file_path_id> known(ids.ssize() + ids.graphs.ssize(),
+                                           reserve_tag);
+                for (const auto id : ids)
+                    if (is_defined(ids.component_file_paths[id].file))
+                        known.emplace_back(ids.component_file_paths[id].file);
+                for (const auto& g : ids.graphs)
+                    if (is_defined(g.file))
+                        known.emplace_back(g.file);
+                std::ranges::sort(known);
+
+                const auto is_new = [&](const auto& f) noexcept {
+                    return not std::ranges::binary_search(
+                      known, fs.file_paths.get_id(f));
+                };
+
+                // A new file may be the missing dependency of a component.
+                if (nb_new > 0)
+                    for (const auto id : ids)
+                        if (ids.components[id].file_status ==
+                              component_file_status::unreadable and
+                            fs.file_paths.try_to_get(
+                              ids.component_file_paths[id].file))
+                            ids.components[id]
+                              .file_status = component_file_status::pending;
 
                 for (auto& f : fs.file_paths) {
-                    if (f.type == file_type::dot_file) {
+                    if (f.type == file_type::dot_file and is_new(f)) {
                         if (not(ids.graphs.can_alloc(1) or
                                 ids.graphs.template grow<3, 2>()))
                             return make_error(modeling_errc::memory_error);
 
                         auto& g = ids.graphs.alloc();
                         g.file  = fs.file_paths.get_id(f);
+                        new_graphs.emplace_back(ids.graphs.get_id(g));
                     }
                 }
 
                 for (auto& f : fs.file_paths) {
-                    if (f.type == file_type::component_file) {
+                    if (f.type == file_type::component_file and is_new(f)) {
                         if (not ids.can_alloc_component(1))
                             return make_error(modeling_errc::memory_error);
 
@@ -413,7 +451,7 @@ status modeling::fill_components() noexcept
         ret.has_error())
         return ret.error();
 
-    fill_graphs();
+    fill_graphs(new_graphs);
     fill_pending_components();
 
     return success();
@@ -421,15 +459,8 @@ status modeling::fill_components() noexcept
 
 // A graph is parsed under a read, the longest part, then stored by a short
 // write.
-void modeling::fill_graphs() noexcept
+void modeling::fill_graphs(const std::span<const graph_id> graph_ids) noexcept
 {
-    const auto graph_ids = read([](const auto&, const auto& ids) noexcept {
-        vector<graph_id> ret(ids.graphs.ssize(), reserve_tag);
-        for (const auto& g : ids.graphs)
-            ret.emplace_back(ids.graphs.get_id(g));
-        return ret;
-    });
-
     for (const auto g_id : graph_ids) {
         auto file_id = undefined<file_path_id>();
         path file_name;
