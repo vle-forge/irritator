@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <string_view>
 
 // The functions of irritator-web.js.
 // clang-format off
@@ -30,6 +31,10 @@ EM_JS(void, irt_js_download_file, (const char* ptr, int len), {
 });
 EM_JS(void, irt_js_download_user_files, (), { Module.irtDownloadUserFiles(); });
 EM_JS(void, irt_js_pick_files, (), { Module.irtPickFiles(); });
+EM_JS(void, irt_js_started, (), { Module.irtStarted(); });
+EM_JS(void, irt_js_failed, (const char* ptr, int len), {
+    Module.irtFailed(UTF8ToString(ptr, len));
+});
 // clang-format on
 
 namespace irt::web {
@@ -58,6 +63,16 @@ struct web_state {
     irt::application app{ jn };
     GLFWwindow*      window = nullptr;
 };
+
+/// The page shows the @a reason. Returns the exit code of main().
+int fail(const std::string_view reason) noexcept
+{
+    irt_js_failed(reason.data(), static_cast<int>(reason.size()));
+    return 1;
+}
+
+constexpr std::string_view
+  no_webgl = "it needs WebGL 2, which this browser does not provide";
 
 // Set once the application runs: the page calls the functions below between
 // two frames, in the main thread.
@@ -147,7 +162,7 @@ int main()
     });
 
     if (!glfwInit())
-        return 1;
+        return fail("GLFW does not start");
 
     glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
     glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 0);
@@ -155,7 +170,7 @@ int main()
 
     auto* window = glfwCreateWindow(1280, 800, "irritator", nullptr, nullptr);
     if (window == nullptr)
-        return 1;
+        return fail(no_webgl);
     glfwMakeContextCurrent(window);
 
     IMGUI_CHECKVERSION();
@@ -172,7 +187,8 @@ int main()
 
     ImGui_ImplGlfw_InitForOpenGL(window, true);
     ImGui_ImplGlfw_InstallEmscriptenCallbacks(window, "#canvas");
-    ImGui_ImplOpenGL3_Init("#version 300 es");
+    if (not ImGui_ImplOpenGL3_Init("#version 300 es"))
+        return fail(no_webgl);
 
     ImFontConfig font_cfg;
     font_cfg.MergeMode  = false;
@@ -189,13 +205,14 @@ int main()
         irt_js_set_user_dir(dir->c_str(), static_cast<int>(dir->sv().size()));
 
     if (not state->app.init())
-        return 1;
+        return fail("the application does not start");
 
     const auto icons_fonts = irt::get_font_icons();
     state->app.icons       = io.Fonts->AddFontFromMemoryCompressedTTF(
       icons_fonts.first, icons_fonts.second, 0.f, &font_cfg);
 
     g_state = state;
+    irt_js_started();
     emscripten_set_main_loop_arg(frame, state, 0, false);
     return 0;
 }

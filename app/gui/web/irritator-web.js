@@ -17,6 +17,7 @@ var Module = (() => {
   const byId = id => document.getElementById(id);
   const bytes = str => new TextEncoder().encode(str);
 
+  let started = false;   // main() succeeds.
   let ready = false;     // The application runs.
   let reloading = false; // The page reloads itself: no question to the user.
 
@@ -244,6 +245,7 @@ var Module = (() => {
 
   const importFiles = async sources => {
     const { FS } = Module;
+    if (!Module.irtUserDir) throw new Error('no directory for your files');
     const { files, ignored } = await prepare(sources);
     const added = [], replaced = [];
     let identical = 0;
@@ -357,6 +359,7 @@ var Module = (() => {
 
   const downloadUserFiles = () => {
     const { FS } = Module;
+    if (!Module.irtUserDir) { notice('No directory for your files'); return; }
     const files = [];
     const walk = (dir, prefix) => {
       for (const name of FS.readdir(dir)) {
@@ -432,7 +435,9 @@ var Module = (() => {
   const stopped = what => {
     if (reloading || byId('stopped')) return;
     ready = false;
-    status('Irritator stopped (' + what + '). ');
+    // A crash in a thread gives no message.
+    status('Irritator stopped (' +
+           (what || 'unexpected error, perhaps not enough memory') + '). ');
     const link = document.createElement('a');
     link.id = 'stopped';
     link.href = '?recovery';
@@ -463,7 +468,8 @@ var Module = (() => {
 
   return {
     canvas: byId('canvas'),
-    setStatus: status,
+    // Emscripten clears the status after main(), even if it failed.
+    setStatus: text => { if (!byId('stopped')) status(text); },
     onAbort: stopped,
     preRun: [() => {
       // The files are there before main(). Never removed for the recovery: the
@@ -474,10 +480,7 @@ var Module = (() => {
         .finally(() => Module.removeRunDependency('irritator-storage'));
     }],
     postRun: [() => setTimeout(() => {
-      if (!Module.irtUserDir) { // main() failed.
-        status('Irritator needs WebGL 2, which this browser does not provide.');
-        return;
-      }
+      if (!started) { stopped('it does not start'); return; }
       ready = true;
       fit();
       setInterval(() => storage.tick(), 1000);
@@ -485,7 +488,9 @@ var Module = (() => {
         notice('Your files are not kept in this tab (Irritator is open in another one, ' +
                'or your browser refuses to store them). Download them before you leave.');
     }, 0)],
-    irtUserDir: '', // Set by main() once the window is open.
+    irtUserDir: '', // Set by main(), empty without directory.
+    irtStarted: () => { started = true; },
+    irtFailed: stopped,
     irtPickFiles: pickFiles,
     irtDownloadFile: downloadFile,
     irtDownloadUserFiles: downloadUserFiles,
