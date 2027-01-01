@@ -184,6 +184,9 @@ versioned and edited without recompiling anything.
 * *Unreal Engine 5 plugin* (under development), to run Irritator simulations
   directly inside UE5.
 
+The graphical user interface also runs in a browser, compiled to WebAssembly:
+see link:app/gui/web/README.md[its documentation].
+
 == Requirements and recommended
 
 Irritator works for Linux, Windows and MacOS.
