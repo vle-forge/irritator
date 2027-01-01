@@ -31,10 +31,10 @@ inline void mulhilo(u64 a, u64 b, u64& lo, u64& hi) noexcept
     lo = _umul128(a, b, &hi);
 #else
     /* First calculate all of the cross products. */
-    u64 lo_lo = (lhs & 0xffffffff) * (rhs & 0xffffffff);
-    u64 hi_lo = (lhs >> 32) * (rhs & 0xffffffff);
-    u64 lo_hi = (lhs & 0xffffffff) * (rhs >> 32);
-    u64 hi_hi = (lhs >> 32) * (rhs >> 32);
+    u64 lo_lo = (a & 0xffffffff) * (b & 0xffffffff);
+    u64 hi_lo = (a >> 32) * (b & 0xffffffff);
+    u64 lo_hi = (a & 0xffffffff) * (b >> 32);
+    u64 hi_hi = (a >> 32) * (b >> 32);
 
     /* Now add the products together. These will never overflow. */
     u64 cross = (lo_lo >> 32) + (hi_lo & 0xffffffff) + lo_hi;
