@@ -370,28 +370,26 @@ private:
     auto to_float_str(const std::string_view sv) noexcept
       -> std::optional<std::pair<float, std::string_view>>
     {
-        auto* str     = sv.data();
-        auto* str_end = const_cast<char*>(sv.data()) + sv.size();
+        /* strtof needs a null-terminated string and its second parameter is
+         * only an output: without a copy, it reads after the end of sv. */
+        const small_string<128> copy(sv);
+        char*                   end = nullptr;
 
-        const auto flt = std::strtof(str, &str_end);
-        if (flt == 0.0 and str_end == str) {
+        const auto f = std::strtof(copy.c_str(), &end);
+        if (end == copy.c_str())
             return std::nullopt;
-        } else {
-            return std::make_pair(flt, sv.substr(str_end - str));
-        }
+
+        return std::make_pair(f, sv.substr(end - copy.c_str()));
     }
 
     auto to_float(const std::string_view sv) noexcept -> float
     {
-        auto* str     = sv.data();
-        auto* str_end = const_cast<char*>(sv.data()) + sv.size();
+        if (const auto ret = to_float_str(sv); ret.has_value())
+            return ret->first;
 
-        const auto ret = std::strtof(str, &str_end);
-        if (ret == 0.f and errno != 0) {
-            warning<msg_id::parse_real>(sv);
-            return 0.f;
-        }
-        return ret;
+        warning<msg_id::parse_real>(sv);
+
+        return 0.f;
     }
 #endif
 
