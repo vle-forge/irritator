@@ -350,11 +350,13 @@ var Module = (() => {
     setTimeout(() => URL.revokeObjectURL(a.href), 10000);
   };
 
-  const downloadFile = path => {
-    // slice(): a Blob refuses a view on a SharedArrayBuffer.
-    save(new Blob([Module.FS.readFile(path).slice()]),
-         path.substring(path.lastIndexOf('/') + 1));
-    storage.flush();
+  // A download only if the browser does not keep the file.
+  const fileSaved = async path => {
+    const name = path.substring(path.lastIndexOf('/') + 1);
+    if (await storage.flush())
+      notice('Saved in this browser: ' + name);
+    else // slice(): a Blob refuses a view on a SharedArrayBuffer.
+      save(new Blob([Module.FS.readFile(path).slice()]), name);
   };
 
   const downloadUserFiles = () => {
@@ -492,7 +494,8 @@ var Module = (() => {
     irtStarted: () => { started = true; },
     irtFailed: stopped,
     irtPickFiles: pickFiles,
-    irtDownloadFile: downloadFile,
+    irtFileSaved: path => fileSaved(path)
+      .catch(e => notice('The browser does not save the file: ' + e.message)),
     irtDownloadUserFiles: downloadUserFiles,
   };
 })();

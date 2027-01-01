@@ -379,7 +379,7 @@ void application::save_component(file_access&       fs,
 
 #if defined(__EMSCRIPTEN__)
             if (saved and ids.exists(id))
-                web::download_file(*this, ids.component_file_paths[id].file);
+                web::file_saved(*this, ids.component_file_paths[id].file);
 #endif
         });
     });

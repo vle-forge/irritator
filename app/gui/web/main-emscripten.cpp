@@ -26,8 +26,8 @@
 EM_JS(void, irt_js_set_user_dir, (const char* ptr, int len), {
     Module.irtUserDir = UTF8ToString(ptr, len);
 });
-EM_JS(void, irt_js_download_file, (const char* ptr, int len), {
-    Module.irtDownloadFile(UTF8ToString(ptr, len));
+EM_JS(void, irt_js_file_saved, (const char* ptr, int len), {
+    Module.irtFileSaved(UTF8ToString(ptr, len));
 });
 EM_JS(void, irt_js_download_user_files, (), { Module.irtDownloadUserFiles(); });
 EM_JS(void, irt_js_pick_files, (), { Module.irtPickFiles(); });
@@ -39,13 +39,12 @@ EM_JS(void, irt_js_failed, (const char* ptr, int len), {
 
 namespace irt::web {
 
-void download_file(application& app, const file_path_id id) noexcept
+void file_saved(application& app, const file_path_id id) noexcept
 {
     app.post_to_frame([&app, id]() noexcept {
         app.mod.read([&](const auto& fs, const auto&) noexcept {
             if (const auto p = make_file(fs, id); p.has_value())
-                irt_js_download_file(p->c_str(),
-                                     static_cast<int>(p->sv().size()));
+                irt_js_file_saved(p->c_str(), static_cast<int>(p->sv().size()));
         });
     });
 }

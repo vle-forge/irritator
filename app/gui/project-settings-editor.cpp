@@ -841,7 +841,7 @@ bool project_editor::save(application& app) noexcept
 
 #if defined(__EMSCRIPTEN__)
             if (saved)
-                web::download_file(app, ed->pj.project_file);
+                web::file_saved(app, ed->pj.project_file);
 #endif
 
             if (not saved)

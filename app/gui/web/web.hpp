@@ -15,9 +15,9 @@ class application;
 
 namespace irt::web {
 
-/// Gives a file of the virtual file system to the browser, as a download.
-/// Any thread: the download starts in the next frame.
-void download_file(application& app, file_path_id id) noexcept;
+/// To call after the save of a file. The browser stores it, or downloads it if
+/// it does not keep the files of this page. Any thread.
+void file_saved(application& app, file_path_id id) noexcept;
 
 /// Gives a zip of the files of the user to the browser. Main thread only.
 void download_user_files() noexcept;
