@@ -157,6 +157,7 @@ if (EMSCRIPTEN)
         -sDEFAULT_PTHREAD_STACK_SIZE=2MB
         -sINITIAL_MEMORY=256MB
         -sALLOW_MEMORY_GROWTH=1
+        -sMAXIMUM_MEMORY=4GB
         -sEXPORTED_RUNTIME_METHODS=ENV,FS,IDBFS,addRunDependency,removeRunDependency
         -lidbfs.js
         -Wno-pthreads-mem-growth
