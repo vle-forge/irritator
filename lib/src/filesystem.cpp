@@ -492,14 +492,15 @@ private:
     {
         std::error_code ec;
 
+        // libc++ also sets ec when the file does not exist: the type first.
         auto status = std::filesystem::status(path, ec);
-        if (ec)
-            return false;
-
         if (status.type() == std::filesystem::file_type::not_found) {
             std::ofstream ofs(path.string());
             return ofs.is_open();
         }
+
+        if (ec)
+            return false;
 
         if (status.type() != std::filesystem::file_type::regular)
             return false;
