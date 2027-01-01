@@ -157,7 +157,7 @@ if (EMSCRIPTEN)
         -sDEFAULT_PTHREAD_STACK_SIZE=2MB
         -sINITIAL_MEMORY=256MB
         -sALLOW_MEMORY_GROWTH=1
-        -sEXPORTED_RUNTIME_METHODS=FS,IDBFS,addRunDependency,removeRunDependency
+        -sEXPORTED_RUNTIME_METHODS=ENV,FS,IDBFS,addRunDependency,removeRunDependency
         -lidbfs.js
         -Wno-pthreads-mem-growth
         "SHELL:--shell-file ${CMAKE_CURRENT_SOURCE_DIR}/web/shell.html"

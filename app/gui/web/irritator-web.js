@@ -7,9 +7,8 @@
 'use strict';
 
 var Module = (() => {
-  const home = '/home/web_user'; // Also the name of the IndexedDB database.
-  const store = 'FILE_DATA';     // From IDBFS, as the version of the database.
-  const version = 21;
+  // Given to the application as HOME. IDBFS also names its database after it.
+  const home = '/home/web_user';
   const known = ['.irt', '.pirt', '.dot', '.desc', '.csv', '.irb', '.bin', '.f64'];
   const nameMax = 63; // Bytes in irt::file_path_str and directory_path_str.
 
@@ -381,18 +380,24 @@ var Module = (() => {
   // A stored file may stop Irritator at each visit: with ?recovery, the page
   // reads IndexedDB without the application.
   const openDatabase = () => new Promise((ok, ko) => {
-    const request = indexedDB.open(home, version);
+    const request = indexedDB.open(home); // In the version of IDBFS.
     request.onupgradeneeded = () => request.transaction.abort(); // No file.
     request.onsuccess = () => ok(request.result);
     request.onerror = () => ko(request.error);
   });
+
+  // IDBFS creates a single store.
+  const openStore = (db, mode) => {
+    const name = db.objectStoreNames[0];
+    return db.transaction(name, mode).objectStore(name);
+  };
 
   const storedFiles = async () => {
     const db = await openDatabase().catch(() => null);
     if (!db) return [];
     return new Promise((ok, ko) => {
       const files = [];
-      const request = db.transaction(store).objectStore(store).openCursor();
+      const request = openStore(db, 'readonly').openCursor();
       request.onerror = () => ko(request.error);
       request.onsuccess = () => {
         const cursor = request.result;
@@ -425,9 +430,9 @@ var Module = (() => {
         return;
       const db = await openDatabase().catch(() => null);
       if (!db) return start();
-      const transaction = db.transaction(store, 'readwrite');
-      transaction.objectStore(store).clear();
-      transaction.oncomplete = start;
+      const files = openStore(db, 'readwrite');
+      files.clear();
+      files.transaction.oncomplete = start;
     }));
     status('');
     byId('recovery').append(...list);
@@ -476,6 +481,7 @@ var Module = (() => {
     preRun: [() => {
       // The files are there before main(). Never removed for the recovery: the
       // application does not start.
+      Module.ENV.HOME = home;
       Module.addRunDependency('irritator-storage');
       if (recovery) { showRecovery(); return; }
       storage.load().catch(e => console.error('storage: ' + e))
